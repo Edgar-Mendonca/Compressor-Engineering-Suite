@@ -61,4 +61,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # leave without interpreter teardown: the server runs in a daemon thread, and tearing it down while it
+    # still writes can fail at exit (exit code 120) after every page has passed
+    import os
+    os._exit(code)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from compsuite.core.model import BookCase, CaseBook, GasComposition, OperatingCase, Project, SectionCase
+from compsuite.core.model import CaseBook, GasComposition, OperatingCase, Project, SectionCase
 from compsuite.thermo.components import COMPONENTS
 from compsuite.thermo.pseudo import PREFIX
 
