@@ -53,6 +53,13 @@ export const api = {
   parametric: (body: Json) => req("POST", "/api/studies/parametric", body),
   sensitivity: (body: Json) => req("POST", "/api/studies/sensitivity", body),
   optimize: (body: Json) => req("POST", "/api/studies/optimize", body),
+  // datasheet import and case book (0.6.0)
+  casebookImport: (body: { filename: string; data_b64?: string; import_id?: string; client?: string }) => req("POST", "/api/casebook/import", body),
+  casebookLearn: (client: string, key: string, field: string) => req("POST", "/api/casebook/learn", { client, key, field }),
+  casebookClients: () => req("GET", "/api/casebook/clients"),
+  casebookFields: () => req("GET", "/api/casebook/fields"),
+  casebookApply: (project: Json, bundle?: number, section?: number) => req("POST", "/api/casebook/apply", { project, bundle, section }),
+  casebookPageUrl: (importId: string, page: number) => `/api/casebook/page/${importId}/${page}.png`,
 };
 
 export async function download(kind: string, project: Json) {
