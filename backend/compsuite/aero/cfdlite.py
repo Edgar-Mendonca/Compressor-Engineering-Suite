@@ -347,17 +347,17 @@ def _steps(rec, imp: dict, gas: dict, mer: dict, b2b: dict, st: dict, cas: dict,
     rec.step("Blade loading (Stanitz)", r"W_{ss,ps} = W \pm \frac{\pi}{Z_b}\,\frac{d(r\,c_u)}{dm}", {"Z_b": imp["blades"]}, max(sl[jd]["W_ss"]), "m/s", "W_{ss}",
              note=f"On hub, mid and shroud streamlines; highest suction-side velocity ({jd}) shown")
     rec.step("Diffusion ratio", r"DR = W_{ss,\max} / W_2", {"W_{ss}": (max(sl[jd]["W_ss"]), "m/s"), "W_2": (sl[jd]["W"][-1], "m/s")},
-             b2b["max_diffusion_ratio"], "", "DR", note=f"Largest of the three streamlines ({jd})", ui="Max diffusion ratio W_ss,max / W2 <= 2.0 (Rodgers)")
-    rec.step("Lowest pressure-side velocity", r"\min W_{ps} > 0", {}, min(v["min_ps"] for v in sl.values()), "m/s", "W_{ps}", ui="No pressure-side flow reversal")
+             b2b["max_diffusion_ratio"], "", "DR", note=f"Largest of the three streamlines ({jd})", ui=["Max diffusion ratio W_ss,max / W2 <= 2.0 (Rodgers)", "Max diffusion ratio"])
+    rec.step("Lowest pressure-side velocity", r"\min W_{ps} > 0", {}, min(v["min_ps"] for v in sl.values()), "m/s", "W_{ps}", ui=["No pressure-side flow reversal", "Pressure-side flow reversal"])
     t = imp["triangles"]["inlet"]
     rec.step("Choke margin", r"CM = \frac{A_{th}}{A^*},\quad \frac{A_1}{A^*} = \frac{1}{M_1}\left[\frac{2}{k+1}\left(1+\frac{k-1}{2}M_1^2\right)\right]^{\frac{k+1}{2(k-1)}}",
              {"A_{th}": (b2b["throat_area_mm2"] / 1e6, "m²"), "M_1": t["mean"]["relative_mach"], "k": 1.33}, b2b["choke_margin"], "", "CM",
-             note="Throat = blades × (pitch × sin of blade angle − 4 mm) × blade height", ui="Inducer throat choke margin >= 1.05")
+             note="Throat = blades × (pitch × sin of blade angle − 4 mm) × blade height", ui=["Inducer throat choke margin >= 1.05", "Inducer throat choke margin"])
     Mr = raw["Mrel"]
     im, jm = np.unravel_index(int(np.argmax(Mr)), Mr.shape)
     rec.step("Peak relative Mach number", r"M_{rel} = \frac{W}{a},\quad a = \sqrt{k\,Z\,R\,T}",
              {"W": (raw["W"][im, jm], "m/s"), "k": gas["k"], "Z": gas["Z"], "R": (gas["R"], "J/(kg K)"), "T": (raw["T_c"][im, jm] + 273.15, "K")}, float(Mr.max()), "", "M_{rel}",
-             note=f"Highest over the meridional grid (station {im}, streamline {jm})", ui="Max relative Mach number < 0.9")
+             note=f"Highest over the meridional grid (station {im}, streamline {jm})", ui=["Max relative Mach number < 0.9", "Max relative Mach number"])
     d0, d1 = st["diffuser"][0], st["diffuser"][-1]
     b = imp["b2_mm"] / 1e3
     rec.step("Vaneless diffuser", r"\frac{d(r c_u)}{dr} = -\frac{c_f\,r\,C\,c_u}{b\,c_m},\quad \frac{dp_0}{dr} = -\frac{c_f\,\rho\,C^3}{c_m\,b}",

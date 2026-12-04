@@ -251,23 +251,23 @@ def _steps(rec, row, g, st, m, omega, shaft_d, mat, yf):
              note="Bounded one-variable search; the eye is kept at or below 0.75 D2", ui="Eye mm")
     rec.step("Inlet meridional velocity", r"c_{m1} = \frac{Q_1}{(\pi/4)(D_1^2 - d_h^2)}", {"Q_1": (st["Q_in_m3_s"], "m³/s"), "D_1": (D1, "m"), "d_h": (dh, "m")},
              tip["cm"], "m/s", "c_{m1}", row, note="Axial inflow, no pre-swirl", ui="cm1 m/s")
-    rec.step("Blade speed at the eye tip", r"U_1 = \omega\,D_1/2", {r"\omega": (omega, "rad/s"), "D_1": (D1, "m")}, tip["U"], "m/s", "U_1", row, ui="U1 tip")
-    rec.step("Inlet relative velocity at the tip", r"w_{1t} = \sqrt{c_{m1}^2 + U_1^2}", {"c_{m1}": (tip["cm"], "m/s"), "U_1": (tip["U"], "m/s")}, tip["w"], "m/s", "w_{1t}", row, ui="w1 tip")
+    rec.step("Blade speed at the eye tip", r"U_1 = \omega\,D_1/2", {r"\omega": (omega, "rad/s"), "D_1": (D1, "m")}, tip["U"], "m/s", "U_1", row, ui=["U1 tip", "U1 tip m/s"])
+    rec.step("Inlet relative velocity at the tip", r"w_{1t} = \sqrt{c_{m1}^2 + U_1^2}", {"c_{m1}": (tip["cm"], "m/s"), "U_1": (tip["U"], "m/s")}, tip["w"], "m/s", "w_{1t}", row, ui=["w1 tip", "w1 tip m/s"])
     for nm, lab in (("hub", "β1 hub°"), ("mean", "β1 mean°"), ("tip", "β1 tip°")):
         x = ti[nm]
         rec.step(f"Inlet flow angle at the {nm.replace('mean', 'mean radius')}", r"\beta_1 = \arctan(c_{m1}/U),\quad U = \omega\,r", {"c_{m1}": (x["cm"], "m/s"), r"\omega": (omega, "rad/s"), "r": (x["r_mm"] / 1e3, "m")},
                  x["beta_deg"], "°", r"\beta_1", row, note="Mean radius is the root-mean-square of hub and tip" if nm == "mean" else "", ui=lab)
     rec.step("Inlet blade angle at the tip", r"\beta_{1b} = \beta_1 + i", {r"\beta_1": (tip["beta_deg"], "°"), "i": (tip["incidence_deg"], "°")}, tip["beta_blade_deg"], "°", r"\beta_{1b}", row, ui="β1b tip°")
     rec.step("Inlet relative Mach number", r"M_{w1} = w_{1t}/a_1", {"w_{1t}": (tip["w"], "m/s"), "a_1": (st.get("sound_in"), "m/s")}, tip["relative_mach"], "", "M_{w1}", row, ui="Mrel1")
-    rec.step("Tip speed U2", r"U_2 = \omega\,D_2/2", {r"\omega": (omega, "rad/s"), "D_2": (D2, "m")}, to["U"], "m/s", "U_2", row, ui="U2")
+    rec.step("Tip speed U2", r"U_2 = \omega\,D_2/2", {r"\omega": (omega, "rad/s"), "D_2": (D2, "m")}, to["U"], "m/s", "U_2", row, ui=["U2", "U2 m/s"])
     rec.step("Outlet meridional velocity", r"c_{m2} = \frac{Q_2}{\pi\,D_2\,b_2\,(1-B)}", {"Q_2": (Q2, "m³/s"), "D_2": (D2, "m"), "b_2": (b2, "m"), "B": BLOCKAGE},
-             to["cm"], "m/s", "c_{m2}", row, ui="cm2")
+             to["cm"], "m/s", "c_{m2}", row, ui=["cm2", "cm2 m/s"])
     rec.step("Slip factor", r"\sigma = 1 - \frac{\sqrt{\cos\beta_{bs}}}{Z_b^{0.7}}", {r"\beta_{bs}": (BACKSWEEP_DEG, "°"), "Z_b": g["blades"]},
              to["slip_factor"], "", r"\sigma", row, ui="Slip σ")
     rec.step("Outlet swirl velocity", r"c_{u2} = U_2\left(\sigma - \frac{c_{m2}}{U_2}\tan\beta_{bs}\right)", {"U_2": (to["U"], "m/s"), r"\sigma": to["slip_factor"],
-             "c_{m2}": (to["cm"], "m/s"), r"\beta_{bs}": (BACKSWEEP_DEG, "°")}, to["cu"], "m/s", "c_{u2}", row, ui="cu2")
+             "c_{m2}": (to["cm"], "m/s"), r"\beta_{bs}": (BACKSWEEP_DEG, "°")}, to["cu"], "m/s", "c_{u2}", row, ui=["cu2", "cu2 m/s"])
     rec.step("Outlet relative velocity", r"w_2 = \sqrt{c_{m2}^2 + (U_2 - c_{u2})^2}", {"c_{m2}": (to["cm"], "m/s"), "U_2": (to["U"], "m/s"), "c_{u2}": (to["cu"], "m/s")},
-             to["w"], "m/s", "w_2", row, ui="w2")
+             to["w"], "m/s", "w_2", row, ui=["w2", "w2 m/s"])
     rec.step("Outlet flow angle", r"\beta_2 = \arctan\frac{c_{m2}}{U_2 - c_{u2}}", {"c_{m2}": (to["cm"], "m/s"), "U_2": (to["U"], "m/s"), "c_{u2}": (to["cu"], "m/s")},
              to["beta_deg"], "°", r"\beta_2", row, ui="β2 flow°")
     rec.step("de Haller ratio", r"DH = w_2 / w_{1t}", {"w_2": (to["w"], "m/s"), "w_{1t}": (tip["w"], "m/s")}, t["de_haller"], "", "DH", row, ui="de Haller")

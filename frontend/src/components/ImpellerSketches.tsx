@@ -53,7 +53,7 @@ export function MeridionalSketch({ g }: { g: Json }) {
     <text x={x + 4} y={(ya + yb) / 2} fontSize={10.5} fill="var(--muted)">{t}</text></g>;
   return (
     <svg viewBox={`0 0 ${X(W) + 60} ${Y(0) + 30}`} style={{ width: "100%", maxHeight: 420 }} role="img" aria-label="Meridional section">
-      <path d={hub} fill={`color-mix(in srgb, ${SERIES[0]} 25%, transparent)`} stroke={SERIES[0]} strokeWidth={1.4} />
+      <path d={hub} fill="color-mix(in srgb, var(--accent) 32%, transparent)" stroke="var(--accent)" strokeWidth={1.4} />
       <path d={shroud} fill={`color-mix(in srgb, ${SERIES[2]} 25%, transparent)`} stroke={SERIES[2]} strokeWidth={1.4} />
       <line x1={X(-0.05 * r2)} y1={Y(0)} x2={X(W)} y2={Y(0)} stroke="var(--muted)" strokeDasharray="6 4" />
       <text x={X(W) - 4} y={Y(0) - 4} fontSize={10} fill="var(--muted)" textAnchor="end">axis</text>
@@ -64,7 +64,7 @@ export function MeridionalSketch({ g }: { g: Json }) {
       {dim(X(W) + 10, Y(r2), Y(0), `D2 ${fmt(g.D2_mm, 0)}`)}
       {dim(X(L) + 34, Y(r1), Y(0), `D1 ${fmt(g.D1_eye_mm, 0)}`)}
       {dim(X(L * 0.5), Y(rb), Y(0), `bore ${fmt(2 * rb, 0)}`)}
-      <text x={X(0.02 * r2)} y={Y(r2) + 14} fontSize={10.5} fill={SERIES[0]}>hub / disk</text>
+      <text x={X(0.02 * r2)} y={Y(r2) + 14} fontSize={11} fontWeight={600} fill="var(--ink)">hub / disk</text>
       <text x={X(tb + b2 + ts) + 4} y={Y(r1 + ts + 0.25 * (r2 - r1))} fontSize={10.5} fill={SERIES[2]}>shroud</text>
     </svg>
   );

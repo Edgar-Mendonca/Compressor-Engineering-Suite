@@ -963,11 +963,11 @@ def _steps(rec, v: dict) -> None:
     vm = s["peak_vm_mcs_mpa"]
     rec.step("Peak von Mises stress at MCS", r"\sigma_{vm} = \sqrt{\tfrac12\left[(\sigma_1-\sigma_2)^2+(\sigma_2-\sigma_3)^2+(\sigma_3-\sigma_1)^2\right]}",
              {r"\omega": (v["w"], "rad/s"), "S_y": MPa(v["Sy"])}, vm, "MPa", r"\sigma_{vm}",
-             note=f"Peak of the nodal field, MCS with fit, gas pressure and temperature; at {s['peak_location_mm']} mm ({s['peak_zone']})", ui="Max σvm @ MCS (yield)")
+             note=f"Peak of the nodal field, MCS with fit, gas pressure and temperature; at {s['peak_location_mm']} mm ({s['peak_zone']})", ui=["Max σvm @ MCS (yield)", "Max σvm at MCS"])
     rec.step("Peak hoop stress at MCS", r"\sigma_\theta = \max_{r,z}\,\sigma_\theta(r, z)", {r"\omega": (v["w"], "rad/s")}, s["peak_hoop_mcs_mpa"], "MPa", r"\sigma_\theta",
-             note="Stresses turned to cylindrical axes, MCS combined case", ui="Max hoop @ MCS")
+             note="Stresses turned to cylindrical axes, MCS combined case", ui=["Max hoop @ MCS", "Max hoop stress at MCS"])
     rec.step("Overspeed stress, scaled from MCS", r"\sigma_{vm,os} = \sigma_{vm}\,(N_{os}/N_{mcs})^2",
-             {r"\sigma_{vm}": (vm, "MPa"), "N_{os}": (v["os_f"] * v["n_mcs"], "rpm"), "N_{mcs}": (v["n_mcs"], "rpm")}, s["peak_vm_overspeed_scaled_mpa"], "MPa", r"\sigma_{vm}", ui="Max σvm @ overspeed (scaled)")
+             {r"\sigma_{vm}": (vm, "MPa"), "N_{os}": (v["os_f"] * v["n_mcs"], "rpm"), "N_{mcs}": (v["n_mcs"], "rpm")}, s["peak_vm_overspeed_scaled_mpa"], "MPa", r"\sigma_{vm}", ui=["Max σvm @ overspeed (scaled)", "Max σvm at overspeed, scaled"])
     pi = v["pinfo"]
     rec.step("Overspeed stress, elastic-plastic", r"K(E_s)\,u = F,\quad E_s = \frac{\sigma(\varepsilon_{eq})}{E\,\varepsilon_{eq}}",
              {"S_y": MPa(v["Sy"]), "S_u": MPa(v["Su"]), "N_{os}": (v["os_f"] * v["n_mcs"], "rpm"), r"\Delta E_s": pi.get("change")}, s["peak_vm_overspeed_mpa"], "MPa", r"\sigma_{vm}",
@@ -987,7 +987,7 @@ def _steps(rec, v: dict) -> None:
     rec.step("Bore growth against interference", r"u_r \;\text{vs}\; \delta", {r"\delta": (v["d_ref"] * 1e3, "mm")}, s["max_bore_ur_mm"], "mm", "u_r", ui="Bore growth / min interference")
     rec.step("Bore contact length at MCS", r"L_c = \frac{\text{length where } u_r - u_{sh} \le \delta}{\text{bore length}}",
              {"u_{sh}": (v["ur_sh"] * 1e3, "mm"), r"\delta": (v["d_ref"] * 1e3, "mm")}, s["contact_length_pct"], "%", "L_c",
-             note="Bore growth relative to the shaft interpolated on 2001 points along the bore", ui="Contact length @ MCS (≥ 50 %)")
+             note="Bore growth relative to the shaft interpolated on 2001 points along the bore", ui=["Contact length @ MCS (≥ 50 %)", "Contact length at MCS"])
     rec.step("Burst margin", r"N_b = N_{mcs}\sqrt{0.9\,S_u / \bar\sigma_\theta}",
              {"N_{mcs}": (v["n_mcs"], "rpm"), "S_u": MPa(v["Su"]), r"\bar\sigma_\theta": MPa(v["sig_th_avg"])}, s["burst_margin"], "", "N_b",
              note=f"Burst speed {s['burst_speed_rpm']:.0f} rpm; margin = N_b / N_mcs", ui="Burst margin (average hoop)")

@@ -381,12 +381,12 @@ export function FeaExplorer({ r, body, name }: { r: Json; body: Json; name: stri
         {tab === 3 && <div className="toolbar">
           <button className="btn primary" onClick={() => setAnim({ kind: "spin", playing: true, rate: anim?.rate ?? 1, speed: 0 })}>{anim?.playing ? "Restart" : "Play spin test"}</button>
           <label className="muted">Speed ×{anim?.rate ?? 1}<input type="range" min={0.25} max={3} step={0.25} value={anim?.rate ?? 1} onChange={(e) => setAnim({ ...(anim ?? { kind: "spin" }), rate: Number(e.target.value) })} /></label>
-          {anim && <span className="gauge mono">{anim.residual ? "STOPPED · permanent growth ×2000" : `${Math.round((anim.speed ?? 0) * 100)} % MCS · ${Math.round((anim.speed ?? 0) * nmcs)} rpm`}</span>}
+          {anim && <span className="gauge mono">{anim.residual ? "Stopped · permanent growth ×2000" : `${Math.round((anim.speed ?? 0) * 100)} % MCS · ${Math.round((anim.speed ?? 0) * nmcs)} rpm`}</span>}
           <span className="muted small">White = yielded zones at overspeed</span></div>}
         <div className="grid" style={{ gridTemplateColumns: "1fr 280px" }}>
           <Viewer r={r} v={tab === 3 ? { ...v, field: "von_mises_mpa", caseName: "Centrifugal MCS", mode: null } : v} setProbe={setProbe} anim={tab === 3 ? anim : null} />
           <div className="probe">
-            <div className="mono caps label">Probe — click the model</div>
+            <strong className="small">Probe: click the model</strong>
             {probe ? <><div className="mono small">node {probe.node} · r {fmt(probe.r_mm, 1)} mm · z {fmt(probe.z_mm, 1)} mm</div>
               <table className="t"><tbody>{Object.entries(probe.values).map(([k, x]) => <tr key={k}><td className="muted">{k}</td><td className="n">{fmt(x as number, 2)}</td></tr>)}</tbody></table></>
               : <p className="muted small">Values at the nearest node for the selected load case. Red sphere = maximum, cyan = minimum.</p>}
