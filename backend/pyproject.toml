@@ -18,6 +18,8 @@ dependencies = [
   "openpyxl>=3.1",
   "jinja2>=3.1",
   "matplotlib>=3.7",
+  "pdfplumber>=0.11",
+  "pypdfium2>=4.20",
 ]
 
 [project.optional-dependencies]
@@ -28,7 +30,7 @@ ross = ["ross-rotordynamics"]
 fluids = ["fluids"]
 cad = ["cadquery"]
 desktop = ["pywebview>=5,<7"]
-test = ["pytest>=7", "httpx>=0.24"]
+test = ["pytest>=7", "httpx>=0.24", "reportlab>=4"]
 
 [project.scripts]
 compsuite = "compsuite.cli:main"

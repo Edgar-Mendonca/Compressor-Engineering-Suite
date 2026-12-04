@@ -34,12 +34,28 @@ class Checked(BaseModel):
 FlowUnit = Literal["kg/s", "kg/h", "Am3/h", "Nm3/h", "Sm3/h", "MMSCFD"]
 
 
+class PseudoComponent(BaseModel):
+    """A petroleum fraction from a process simulation report (e.g. "C7*"); it appears in the composition as "PS:<name>"."""
+    name: str
+    mw: float = Field(description="Molecular weight kg/kmol")
+    liquid_density_kg_m3: Optional[float] = Field(None, description="Liquid density at standard conditions")
+    tb_c: Optional[float] = Field(None, description="Normal boiling point; blank = estimated from MW and density")
+
+
 class GasComposition(BaseModel):
     components: dict[str, float] = Field(
         default_factory=lambda: {"CH4": 85.0, "C2H6": 6.0, "C3H8": 3.0, "iC4H10": 0.6, "nC4H10": 0.9,
                                  "nC5H12": 0.3, "N2": 1.2, "CO2": 2.5, "H2S": 0.5},
         description="Mole fractions or percentages (normalised internally)")
     backend: Literal["pr", "coolprop"] = "pr"
+    pseudo: list[PseudoComponent] = Field(default_factory=list, description="Pseudo-components used in the composition (key PS:<name>)")
+
+    @model_validator(mode="after")
+    def _register_pseudo(self):
+        if self.pseudo:
+            from compsuite.thermo.pseudo import register
+            register(self.pseudo)
+        return self
 
 
 class OperatingCase(Checked):
@@ -479,6 +495,63 @@ class ImpellerVendor(BaseModel):
     min_radial_interference_mm: Optional[float] = Field(None, description="Minimum radial shrink-fit interference")
 
 
+PressureUnit = Literal["bara", "barg", "kPa(a)", "kPa(g)", "MPa(a)", "MPa(g)", "psia", "psig"]
+TemperatureUnit = Literal["°C", "°F", "K"]
+BookFlowUnit = Literal["kg/s", "kg/h", "Am3/h", "Nm3/h", "Sm3/h", "MMSCFD", "MMSCMD", "lb/h"]
+
+
+class SectionCase(BaseModel):
+    """One compressor section (stage) of one operating case, as given on the client datasheet."""
+    components: dict[str, float] = Field(default_factory=dict, description="Mol % (engine keys or PS:<pseudo name>)")
+    flow_value: Optional[float] = None
+    flow_unit: BookFlowUnit = "MMSCFD"
+    flow_basis: Literal["wet", "dry"] = Field("wet", description="Dry = standard flow excludes the water in the gas")
+    mass_flow_kg_h: Optional[float] = None
+    suction_pressure: Optional[float] = None
+    suction_pressure_unit: PressureUnit = "bara"
+    suction_temperature: Optional[float] = None
+    discharge_pressure: Optional[float] = None
+    discharge_pressure_unit: PressureUnit = "bara"
+    temperature_unit: TemperatureUnit = "°C"
+    discharge_temperature: Optional[float] = Field(None, description="Expected discharge temperature from the datasheet")
+    mw: Optional[float] = Field(None, description="Molecular weight stated on the datasheet (cross-check)")
+    z1: Optional[float] = None
+    k1: Optional[float] = None
+    inlet_flow_am3_h: Optional[float] = None
+    vendor: dict[str, float] = Field(default_factory=dict, description="Vendor values: power_kw, head_kj_kg, eta_p_pct, speed_rpm, surge_flow_m3_h, turndown_pct, train_power_kw")
+
+
+class BookCase(BaseModel):
+    name: str = "Case 1"
+    group: str = Field("", description="e.g. MW+3, Summer")
+    use: bool = Field(True, description="Include in run-all")
+    sections: list[SectionCase] = Field(default_factory=list)
+
+
+class Bundle(BaseModel):
+    name: str = "Bundle 1"
+    section_names: list[str] = Field(default_factory=lambda: ["Stage 1"])
+    cases: list[BookCase] = Field(default_factory=list)
+
+
+class CaseBook(BaseModel):
+    """Every case of the project: bundles (rotors) x cases x sections, each section with its own gas.
+    The active bundle and section drive the single-machine analysis."""
+    barometer_bara: float = Field(1.01325, description="Site barometric pressure, used for gauge pressures")
+    bundles: list[Bundle] = Field(default_factory=list)
+    active_bundle: int = 0
+    active_section: int = 0
+    pseudo: list[PseudoComponent] = Field(default_factory=list)
+    source: dict[str, Any] = Field(default_factory=dict, description="Imported file name, client template, date")
+
+    @model_validator(mode="after")
+    def _register_pseudo(self):
+        if self.pseudo:
+            from compsuite.thermo.pseudo import register
+            register(self.pseudo)
+        return self
+
+
 class Project(BaseModel):
     name: str = "Example export gas compressor"
     description: str = "Single-casing centrifugal compressor, preliminary study"
@@ -502,6 +575,7 @@ class Project(BaseModel):
     impeller_vendor: list[ImpellerVendor] = Field(default_factory=list, description="Optional vendor impeller data (overrides estimates)")
     test_tags: dict[str, Any] = Field(default_factory=dict, description="User instrument tags for the shop test pages and reports (key -> tag or {tag, description})")
     test_doc: dict[str, Any] = Field(default_factory=dict, description="Test report document data: number, revision, client, equipment tag, sign-off names")
+    case_book: CaseBook = Field(default_factory=CaseBook, description="Bundles, cases and sections from the datasheet")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
 
     def design_case(self) -> OperatingCase:
