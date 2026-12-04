@@ -4,7 +4,7 @@ import { num } from "./modules";
 export const STEPS: { page: string; title: string; text: string; run?: boolean }[] = [
   { page: "project", title: "Design basis", text: "Every project starts with the design basis: driver, tip-speed and Mach limits, temperature limits and the acceptance criteria every check uses. Fields left blank are estimated." },
   { page: "gas", title: "Gas & operating cases", text: "Enter the gas composition (normalised automatically) and every operating case. Mark one case as the design case; the machine is sized for it and checked against all others." },
-  { page: "gas", title: "Run the analysis", text: "Click Run analysis (top right) whenever inputs change. One run updates every module: thermodynamics, sizing, mechanics, rotordynamics, materials and the checklist.", run: true },
+  { page: "gas", title: "Run the analysis", text: "Click Run all (top right) whenever inputs change. One run updates every module: thermodynamics, sizing, mechanics, rotordynamics, materials and the checklist.", run: true },
   { page: "thermo", title: "Thermodynamics", text: "Check compressibility, k and the phase envelope. The dew-point margin tells you whether liquid can form at suction or in the coolers." },
   { page: "compressor", title: "Selection & performance", text: "The selected casing, stages and speed, with the performance map. Hover over the chart to read values; use Edit chart to change axes, labels and styles, and export PNG, SVG, PDF or CSV." },
   { page: "materials", title: "Material assessment", text: "Sour and wet service at every stage: SSC domain, CO2 corrosion and the acceptance criteria per component. A material only passes with recorded evidence." },

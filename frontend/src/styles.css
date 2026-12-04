@@ -438,3 +438,6 @@ header.top .crumb { display: none; }
 header.top > label { white-space: nowrap; }
 nav.side .group { font: 600 12.5px var(--sans); letter-spacing: .02em; }
 .dash .attn button { display: inline; }
+/* launcher: tighter tiles, buttons that do not look disabled */
+.tile .body { padding: 12px 16px 6px; } .tile h3 { font-size: 18px; } .tile footer { padding: 0 16px 14px; }
+.tile footer .btn:disabled { opacity: .8; cursor: not-allowed; }

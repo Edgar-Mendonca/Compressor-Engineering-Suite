@@ -3,6 +3,18 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.5.9 - 2026-12-04
+- Easier to read: no more forced capitals (kJ/kg, kW, MPa, φ, ψ, σ, β now show correctly), larger sans-serif labels, units on their own line under column headers, numbers right-aligned under right-aligned headers
+- New **Project dashboard**: inputs filled, checks, highest power, smallest surge margin, speed range, every operating case, what needs attention (each linked to the page that fixes it) and the next steps
+- The same layout on every module page: title with pass / attention / fail counts, then Results, Inputs, Checks and How it is calculated tabs; long pages split into tabs with an "On this page" list
+- Top bar: the full project name and revision, an operating case picker used by every page, Search (Ctrl+K) for modules, cases and inputs, Save, and one Run all button
+- Sidebar: a status dot per module (pass, attention, fail)
+- Plain input labels with units instead of field names (for example "Unbalance multiple Ua/Ur", "Gas viscosity Pa·s"); °C and ≤ instead of degC and <=
+- Status always shown with a word, not colour alone; tables that scroll sideways show a shadow on the hidden side
+- Dark mode: charts and drawings follow the theme
+- Text size setting (normal, large, small) in the top bar
+- Theory handbook in module order, opening on the module you came from; results with a calculation show a small ƒ
+
 ## 0.5.8 - 2026-11-10
 - Calculation transparency: click any underlined result to see how it is calculated: the formula, the values put into it (each linked to the step that produced it) and the result
 - Every module's "How this is calculated" panel lists its calculation steps (per stage, case or bearing) and a symbols table with each symbol's meaning and unit
