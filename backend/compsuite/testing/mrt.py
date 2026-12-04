@@ -271,7 +271,7 @@ def acceptance(sp: dict, pred: dict, plan: dict, oil: dict, t_des: float, ev: di
         {"check": "Critical-speed separation margin", "criterion": "API 617: SM >= required for AF >= 2.5", "limit": None,
          "predicted": len(pred["critical_speeds"]) - len(sm_bad), "measured": None, "status": "fail" if sm_bad else ("review" if sm_rev else "pass"), "reference": "API 617 4.6.2"},
     ]
-    return extra[3:] + [
+    rows = extra[3:] + [
         row("Shaft vibration, unfiltered, MSS-MCS", f"<= min(25.4, 25.4 sqrt(12000/MCS)) = {lim:.1f} um pk-pk", lim, vmax, m.get("max_vib_um"), lambda v: v <= lim),
         row("Increase MCS -> trip", "<= 12.7 um over the MCS value", 12.7, inc, m.get("trip_increase_um"), lambda v: v <= 12.7),
         row("Mechanical + electrical runout", f"<= max(6.35 um, 25 % of limit) = {runout_lim:.2f} um", runout_lim, pred["runout_um"],
@@ -286,6 +286,13 @@ def acceptance(sp: dict, pred: dict, plan: dict, oil: dict, t_des: float, ev: di
          "status": ("pass" if len(m["sequences"]) >= 5 else "fail") if has and m.get("sequences") else ("pass" if len(seqs) == 5 else "fail") if not has else "review",
          "reference": "API 617 8.3.2 / API 614"},
     ] + extra[:3]
+    units = {"Critical-speed separation margin": "criticals", "Shaft vibration, unfiltered, MSS-MCS": "µm pk-pk", "Increase MCS -> trip": "µm",
+             "Mechanical + electrical runout": "µm", "Non-synchronous components (0.05-8 x MCS)": "µm", "Bearing metal temperature": "°C",
+             "Axial position change": "µm", "Noise at 1 m": "dBA", "4 h run at MCS": "min", "Lube-oil sequences": "sequences",
+             "Oil temperature rise across the bearings": "K", "Dry gas seal primary vent flow": "Nm³/h", "Overspeed trip test": "rpm"}
+    for r in rows:
+        r["unit"] = units.get(r["check"], "")
+    return rows
 
 
 def evaluate_log(rows: list[dict], pred: dict, sp: dict, t_des: float, temp_lim: float) -> dict:
@@ -363,15 +370,15 @@ def urt(cas: dict, sp: dict, ctx, pred: dict, options: dict, measured: dict | No
             tv = _interp_ext(n, speeds, r[k]["amp_um"])
             rv = _interp_ext(n, speeds, pred["probes"][k]["amp_1x_um"])
             rng.setdefault(k, {})[lab] = [max(tv - rv, 0.0), tv, tv + rv]
-    checks = [{"check": "Trial unbalance 2-8 x Ur", "value": mult, "status": "pass" if 2 <= mult <= 8 else "fail"}]
+    checks = [{"check": "Trial unbalance 2-8 x Ur", "value": mult, "unit": "× Ur", "status": "pass" if 2 <= mult <= 8 else "fail"}]
     meas = measured or {}
     if meas.get("critical_rpm"):
         d = (float(meas["critical_rpm"]) / crit - 1) * 100
-        checks.append({"check": "Measured critical within +-5 % of predicted", "value": d, "status": "pass" if abs(d) <= 5 else "fail"})
+        checks.append({"check": "Measured critical within +-5 % of predicted", "value": d, "unit": "%", "status": "pass" if abs(d) <= 5 else "fail"})
     for k, v in (meas.get("amplitudes_um") or {}).items():
         if k in rng and v not in (None, ""):
             lo, _, hi = rng[k]["mcs"]
-            checks.append({"check": f"{k} at MCS within predicted range {lo:.1f}-{hi:.1f} um", "value": float(v), "status": "pass" if lo <= float(v) <= hi else "fail"})
+            checks.append({"check": f"{k} at MCS within predicted range {lo:.1f}-{hi:.1f} um", "value": float(v), "unit": "µm", "status": "pass" if lo <= float(v) <= hi else "fail"})
     done = len(checks) > 1
     ok = all(c["status"] == "pass" for c in checks)
     return {"ur_g_mm": ur, "journal_load_kg": w1, "coupling_half_mass_kg": cpl.get("mass_kg"), "coupling_z_m": ub[0]["z"], "radius_mm": radius,
@@ -395,12 +402,12 @@ def leak_test(project, leak: dict | None) -> dict:
     gaps = max((b - a for a, b in zip(ts, ts[1:])), default=0)
     dgs = [float(r[k]) for r in filled for k in ("dgs_de_nm3h", "dgs_nde_nm3h") if r.get(k) not in (None, "")]
     drop = (float(filled[0]["pressure_barg"]) - min(float(r["pressure_barg"]) for r in filled)) / p * 100 if filled else None
-    checks = [{"check": f"Hold >= {hold:.0f} min at test pressure", "value": span, "status": _st(span >= hold, bool(filled))},
-              {"check": "Readings at <= 15 min intervals", "value": gaps, "status": _st(gaps <= 15.01, len(filled) > 1)},
-              {"check": "Test pressure maintained (drop <= 1 %)", "value": drop, "status": _st(drop is not None and drop <= 1.0, bool(filled))},
+    checks = [{"check": f"Hold >= {hold:.0f} min at test pressure", "value": span, "unit": "min", "status": _st(span >= hold, bool(filled))},
+              {"check": "Readings at <= 15 min intervals", "value": gaps, "unit": "min", "status": _st(gaps <= 15.01, len(filled) > 1)},
+              {"check": "Test pressure maintained (drop <= 1 %)", "value": drop, "unit": "%", "status": _st(drop is not None and drop <= 1.0, bool(filled))},
               {"check": "No leakage at casing joints / connections (soap or helium sniffer)", "value": any(r.get("joint_leak") for r in filled),
                "status": _st(not any(r.get("joint_leak") for r in filled), bool(filled))},
-              {"check": f"DGS primary leakage <= {ref:.1f} Nm3/h (reference)", "value": max(dgs) if dgs else None, "status": _st(bool(dgs) and max(dgs) <= ref, bool(dgs))}]
+              {"check": f"DGS primary leakage <= {ref:.1f} Nm3/h (reference)", "value": max(dgs) if dgs else None, "unit": "Nm³/h", "status": _st(bool(dgs) and max(dgs) <= ref, bool(dgs))}]
     st = "review" if not filled else ("fail" if any(c["status"] == "fail" for c in checks[:4]) else "pass")
     return {"gas": lk.get("gas", "Helium"), "test_pressure_barg": p, "default_pressure_barg": p_def, "hold_min": hold, "dgs_primary_ref_nm3h": ref,
             "readings": rows, "checks": checks, "status": st,

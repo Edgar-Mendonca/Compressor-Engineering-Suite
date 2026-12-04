@@ -199,7 +199,7 @@ export default function App() {
           <button className={page !== "home" ? "on" : ""} disabled={!project} title={project ? "" : "Start or open a project first"}
             onClick={() => open(current ? current.id : "dashboard")}>Workspace</button>
         </nav>
-        <span className="mono caps muted hide-sm">Compressor engineering suite</span>
+        <span className="muted hide-sm">Compressor engineering suite</span>
         <span className="spacer" />
         {running && <span className="pill attention run-pill"><i style={{ width: `${Math.min(95, elapsed * 3.5)}%` }} />Running analysis · {elapsed} s
           <button className="chip" onClick={cancel}>Cancel</button></span>}

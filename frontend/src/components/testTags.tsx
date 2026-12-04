@@ -69,9 +69,47 @@ export function TagsPanel({ project, setProject, groups = GROUPS, keys }: { proj
   );
 }
 
-/** Result summary chips (criterion, value, status). */
+const WORDS: Record<string, string> = { pass: "Pass", fail: "Fail", attention: "Check", review: "Review" };
+/** Status as a word (Pass / Fail / Check / Review), never as a raw code or colour alone. */
+export const statusWord = (s: string) => WORDS[s] ?? String(s ?? "–");
+export const StatusWord = ({ s }: { s: string }) => <span className={`status ${s}`}>{statusWord(s)}</span>;
+/** Test status mapped to a Kpi status ("review" shows as "Check"). */
+export const kpiStatus = (s: string): "pass" | "fail" | "attention" | "" => (s === "pass" ? "pass" : s === "fail" ? "fail" : s === "attention" || s === "review" ? "attention" : "");
+/** Backend criterion text in plain symbols: ≤ ≥ ± µm °C ×. */
+export const tidy = (s: unknown) => String(s ?? "").replace(/degC/g, "°C").replace(/<=/g, "≤").replace(/>=/g, "≥").replace(/\+-/g, "±").replace(/\bum\b/g, "µm")
+  .replace(/Nm3\/h/g, "Nm³/h").replace(/(\d) C\b/g, "$1 °C").replace(/ x /g, " × ").replace(/->/g, "→").replace(/\bsqrt\b/g, "√");
+
+/** Result summary chips (criterion, value, status word). */
 export function Summary({ rows }: { rows: [string, string, string][] }) {
-  return <div className="sumchips">{rows.map(([k, v, s]) => <div key={k} className={`sumchip ${s}`}><span>{k}</span><b>{v}</b><i>{s}</i></div>)}</div>;
+  return <div className="sumchips">{rows.map(([k, v, s]) => <div key={k} className={`sumchip ${s}`}><span>{k}</span><b>{v}</b><i>{statusWord(s)}</i></div>)}</div>;
+}
+
+/** Page-scoped layout for the two shop-test pages: animation full width with the side panel below it, live charts two per row,
+ * chart and legend text at least 11 px on screen, and an HTML instrument read-out. */
+const CSS = `
+.tpage .mrt-anim{grid-template-columns:minmax(0,1fr)}
+.tpage .mrt-side{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start}
+.mrtpage .mrt-side{grid-template-columns:260px minmax(0,1fr) minmax(0,1.3fr)}
+.tpage .mrt-live-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.tpage .lc-tick{font-size:12px}.tpage .lc-label{font-size:12.5px}.tpage .lc-title{font-size:13px}
+.tpage .mrt-legend{font-size:11px;letter-spacing:0}
+.tpage .lc-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin-top:4px}
+.tpage .lc-legend i{display:inline-block;width:14px;height:3px;margin-right:5px;vertical-align:3px}
+.tpage .lc-legend i.dash{background:none!important;border-top:2px dashed var(--fail)}
+.tpage .mrt-read{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:10px}
+.tpage .mrt-read>div{border:1px solid var(--line);background:var(--panel);padding:6px 8px;font-size:12px}
+.tpage .mrt-read b{display:block;color:var(--muted);font-weight:600;margin-bottom:2px}
+.tpage .mrt-read .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.tpage .kv td:first-child{color:var(--muted)}
+.tpage .mrt-orbits{align-self:start}.tpage .mrt-orbits svg{max-width:200px;justify-self:center}
+@media (max-width:1100px){.tpage .mrt-side,.mrtpage .mrt-side{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.tpage .mrt-live-row{grid-template-columns:minmax(0,1fr)}}`;
+export const TestPageStyle = () => <style>{CSS}</style>;
+
+/** Sub-section selector inside a tab (instead of stacking every table). */
+export function SubTabs({ items, value, onChange }: { items: [string, string][]; value: string; onChange: (k: string) => void }) {
+  return <div className="seg" role="tablist" style={{ marginBottom: 12, flexWrap: "nowrap", overflowX: "auto", maxWidth: "100%" }}>{items.map(([k, l]) =>
+    <button key={k} role="tab" aria-selected={value === k} className={value === k ? "on" : ""} onClick={() => onChange(k)}>{l}</button>)}</div>;
 }
 
 /** Rasterise an on-screen SVG (light theme, computed styles inlined) to a PNG data URL for the PDF reports. */

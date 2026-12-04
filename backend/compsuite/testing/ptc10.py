@@ -680,9 +680,9 @@ def _steps(sec: dict, test_type: int, method: str):
         if method == "sandberg_colby":
             st("Polytropic head (test)", r"H_p = (h_2 - h_1) - (s_2 - s_1)\,\frac{T_{02} - T_{01}}{\ln(T_{02}/T_{01})}", {"h_1": (t["h1"], "J/kg"), "h_2": (t["h2"], "J/kg"),
                "s_1": (t["s1"], "J/(kg K)"), "s_2": (t["s2"], "J/(kg K)"), "T_{01}": (t["T01_c"] + 273.15, "K"), "T_{02}": (t["T02_c"] + 273.15, "K")},
-               t["head_kj_kg"], "kJ/kg", "H_p", row=0, ui="Hp test")
+               t["head_kj_kg"], "kJ/kg", "H_p", row=0, ui=["Hp test", "Hp test kJ/kg"])
         else:
-            st("Polytropic head (test)", r"H_p = \int v\,dP", {}, t["head_kj_kg"], "kJ/kg", "H_p", row=0, ui="Hp test", note=f"Method {method}")
+            st("Polytropic head (test)", r"H_p = \int v\,dP", {}, t["head_kj_kg"], "kJ/kg", "H_p", row=0, ui=["Hp test", "Hp test kJ/kg"], note=f"Method {method}")
         st("Casing heat loss", r"Q_l = h_c\,A_c\,(\bar T_0 - T_a)", {"h_c": (9.0, "W/(m² K)")}, t["heat_loss_kw"], "kW", "Q_l",
            note="Natural convection and radiation from a bare casing" if t["heat_loss_estimated"] else "Entered value")
         st("Work input", r"w = (h_2 - h_1) + Q_l / \dot m", {"h_1": (t["h1"], "J/kg"), "h_2": (t["h2"], "J/kg"), "Q_l": (t["heat_loss_kw"] * 1e3, "W"),
@@ -701,7 +701,7 @@ def _steps(sec: dict, test_type: int, method: str):
                ui="p2 conv bara", note="P2 solved on the specified gas so the polytropic head matches")
             st("Converted shaft power", r"P_{sh} = \dot m\,\Delta h + P_m\,(N/N_{sp})^{2.5}", {r"\dot m": (cv["m_kg_s"], "kg/s"), "P_m": (cv["mech_loss_kw"], "kW")},
                cv["shaft_power_kw"], "kW", "P_{sh}", row=i, ui="Power kW")
-            st("Head uncertainty", r"u = \sqrt{\sum u_i^2}", {}, r["uncertainty_pct"]["head_kj_kg"], "%", "u", row=i, ui="U(Hp)",
+            st("Head uncertainty", r"u = \sqrt{\sum u_i^2}", {}, r["uncertainty_pct"]["head_kj_kg"], "%", "u", row=i, ui=["U(Hp)", "Uncertainty Hp %"],
                note="Each instrument moved by its 95 % uncertainty and the point reduced again; method uncertainty added")
     acc = sec.get("acceptance") or {}
     for i, c in enumerate(acc.get("checks", [])):
@@ -729,13 +729,13 @@ def acceptance(sp: dict, lines: list, adj: float, o: dict) -> dict:
     surge_test = min(q)
     tol_p = float(o.get("power_tolerance_pct", 4.0))
     checks = [
-        {"check": "Head at guarantee flow (0 % negative tolerance)", "guarantee": sp["head"] / 1e3, "test": h, "deviation_pct": (h / (sp["head"] / 1e3) - 1) * 100,
+        {"check": "Head at guarantee flow (0 % negative tolerance)", "guarantee": sp["head"] / 1e3, "test": h, "deviation_pct": (h / (sp["head"] / 1e3) - 1) * 100, "unit": "kJ/kg",
          "status": "pass" if h >= sp["head"] / 1e3 * 0.9999 else "fail"},
-        {"check": f"Shaft power at guarantee flow (<= {100 + tol_p:.0f} %)", "guarantee": sp["power_kw"], "test": pw, "deviation_pct": (pw / sp["power_kw"] - 1) * 100,
+        {"check": f"Shaft power at guarantee flow (<= {100 + tol_p:.0f} %)", "guarantee": sp["power_kw"], "test": pw, "deviation_pct": (pw / sp["power_kw"] - 1) * 100, "unit": "kW",
          "status": "pass" if pw <= sp["power_kw"] * (1 + tol_p / 100) else "fail"},
-        {"check": "Surge flow not above predicted (0 % positive tolerance)", "guarantee": surge_pred, "test": surge_test, "deviation_pct": (surge_test / surge_pred - 1) * 100,
+        {"check": "Surge flow not above predicted (0 % positive tolerance)", "guarantee": surge_pred, "test": surge_test, "deviation_pct": (surge_test / surge_pred - 1) * 100, "unit": "m³/h",
          "status": "pass" if surge_test <= surge_pred * 1.0001 else "fail"},
-        {"check": "Polytropic efficiency at guarantee flow (information)", "guarantee": sp["eta"] * 100, "test": eta * 100, "deviation_pct": (eta - sp["eta"]) * 100,
+        {"check": "Polytropic efficiency at guarantee flow (information)", "guarantee": sp["eta"] * 100, "test": eta * 100, "deviation_pct": (eta - sp["eta"]) * 100, "unit": "%",
          "status": "pass" if eta >= sp["eta"] - 0.02 else "review"},
     ]
     return {"checks": checks, "line": ln["speed_frac"], "basis": key, "guarantee_qv_m3_h": qg}
