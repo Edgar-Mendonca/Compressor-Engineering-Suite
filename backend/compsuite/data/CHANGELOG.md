@@ -3,6 +3,18 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.0 - 2026-12-05
+- New **Datasheet import**: open the client's datasheet (PDF with text, or Excel) and the operating cases are read on this PC; nothing is sent anywhere
+- Review screen: every value next to the page and box it came from; values whose unit had to be assumed are marked; missing values are left empty to fill in
+- Rows the reader does not know are listed; tell it once what a row means and it is remembered for that client
+- Checks on import: molecular weight from the composition against the datasheet value, composition totals, site barometer
+- New **Cases & bundles**: all cases in one place: bundles (rotors) × cases × sections (stages), each section with its own gas
+- Gauge pressures (barg, kPa(g), psig) made absolute with the site barometer; standard flow on a dry basis made wet with the water in the gas; mass flow used when given
+- Pseudo-components (C7*, C20+ …) from their molecular weight and liquid density: boiling point, critical constants and acentric factor estimated (Riazi-Daubert, Kesler-Lee)
+- Vendor values per case and section kept with the cases (power, head, efficiency, speed, surge flow, turndown, recycle flow, φ, ψ) for the comparison in the next release
+- Use any bundle and section for the analysis in one click
+- Theory handbook page for the import and the conversions
+
 ## 0.5.9 - 2026-12-04
 - Easier to read: no more forced capitals (kJ/kg, kW, MPa, φ, ψ, σ, β now show correctly), larger sans-serif labels, units on their own line under column headers, numbers right-aligned under right-aligned headers
 - New **Project dashboard**: inputs filled, checks, highest power, smallest surge margin, speed range, every operating case, what needs attention (each linked to the page that fixes it) and the next steps
