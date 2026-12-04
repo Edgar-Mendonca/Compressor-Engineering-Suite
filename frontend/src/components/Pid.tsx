@@ -41,14 +41,14 @@ export const Pid = forwardRef<SVGSVGElement, { net: Json; res?: Json; f?: number
         {l.type === "compressor" ? <g>
           <path d={`M${mx - 30},${my - 26} L${mx + 30},${my - 13} L${mx + 30},${my + 13} L${mx - 30},${my + 26} Z`} fill="#c9d6e3" stroke={isSel("link", l.id) ? "#e5732e" : "#0c1a2b"} strokeWidth={isSel("link", l.id) ? 2.5 : 1.4} />
           <text x={mx} y={my - 34} fontSize={11} fontWeight={700} textAnchor="middle">{l.id}</text>
-          {res && <text x={mx} y={my + 42} fontSize={10} textAnchor="middle" fill="#0b5cad">{`${(res.compressor.speed_frac[f] * 100).toFixed(0)} % · ${m.toFixed(1)} kg/s`}</text>}
+          {res && <text x={mx} y={my + 42} fontSize={11} textAnchor="middle" fill="#0b5cad">{`${(res.compressor.speed_frac[f] * 100).toFixed(0)} % · ${m.toFixed(1)} kg/s`}</text>}
         </g> : l.type === "pipe" ? null : <g>
           <path d={`M${mx - 13},${my - 9} L${mx + 13},${my + 9} L${mx + 13},${my - 9} L${mx - 13},${my + 9} Z`}
             fill={l.type === "check" ? "#2b3440" : `url(#pid-open-${l.id})`} stroke={isSel("link", l.id) ? "#e5732e" : "#2b3440"} strokeWidth={isSel("link", l.id) ? 2.4 : 1.1} />
           <defs><linearGradient id={`pid-open-${l.id}`} x1="0" x2="0" y1="1" y2="0"><stop offset={op ?? l.open ?? 0} stopColor="#30a46c" /><stop offset={op ?? l.open ?? 0} stopColor="#fff" /></linearGradient></defs>
           {l.type !== "check" && <path d={`M${mx},${my} L${mx},${my - 18} M${mx - 8},${my - 18} L${mx + 8},${my - 18} L${mx},${my - 25} Z`} stroke="#2b3440" fill="#2b3440" />}
           <text x={mx} y={my + (l.type === "check" ? -14 : -30)} fontSize={10} fontWeight={700} textAnchor="middle">{l.id}</text>
-          {res && <text x={mx} y={my + 22} fontSize={9.5} textAnchor="middle" fill="#0b5cad">{l.type === "check" ? `${m.toFixed(1)} kg/s` : `${((op ?? 0) * 100).toFixed(0)} % · ${m.toFixed(1)}`}</text>}
+          {res && <text x={mx} y={my + 22} fontSize={11} textAnchor="middle" fill="#0b5cad">{l.type === "check" ? `${m.toFixed(1)} kg/s` : `${((op ?? 0) * 100).toFixed(0)} % · ${m.toFixed(1)}`}</text>}
         </g>}
       </g>;
     });
@@ -60,10 +60,10 @@ export const Pid = forwardRef<SVGSVGElement, { net: Json; res?: Json; f?: number
           : n.type === "cooler" ? <g><circle cx={x} cy={y} r={28} fill="#e8f4fb" stroke={st} strokeWidth={sw} /><path d={`M${x - 20},${y + 6} L${x - 9},${y - 9} L${x},${y + 9} L${x + 9},${y - 9} L${x + 20},${y + 6}`} fill="none" stroke="#0b5cad" strokeWidth={1.6} /></g>
             : <rect x={x - 17} y={y - 36} width={34} height={72} rx={16} fill="#eef2f6" stroke={st} strokeWidth={sw} />}
         <text x={x} y={y - 46} fontSize={11} fontWeight={700} textAnchor="middle">{n.id}</text>
-        <text x={x} y={y + 52} fontSize={9.5} textAnchor="middle" fill="#5b6878">{n.label}</text>
+        <text x={x} y={y + 52} fontSize={11} textAnchor="middle" fill="#5b6878">{n.label}</text>
         {P != null && <g><rect x={x - 38} y={y + 58} width={76} height={30} rx={3} fill="#0c1a2b" opacity={0.88} />
-          <text x={x} y={y + 71} fontSize={10} textAnchor="middle" fill="#9fe6b8" fontFamily="monospace">{`${P.toFixed(1)} bara`}</text>
-          <text x={x} y={y + 84} fontSize={10} textAnchor="middle" fill="#ffd27a" fontFamily="monospace">{`${T.toFixed(0)} °C`}</text></g>}
+          <text x={x} y={y + 71} fontSize={11} textAnchor="middle" fill="#9fe6b8" fontFamily="monospace">{`${P.toFixed(1)} bara`}</text>
+          <text x={x} y={y + 84} fontSize={11} textAnchor="middle" fill="#ffd27a" fontFamily="monospace">{`${T.toFixed(0)} °C`}</text></g>}
       </g>;
     });
     const ctls = (net.controllers ?? []).map((c: Json) => {
@@ -78,7 +78,7 @@ export const Pid = forwardRef<SVGSVGElement, { net: Json; res?: Json; f?: number
         <text x={mx + 52} y={my - 58} fontSize={8} textAnchor="middle" fill="#c0392b">{c.id.split("-")[1] ?? ""}</text>
       </g>;
     });
-    return <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="pid" onPointerMove={move} onPointerUp={() => { drag.current = null; }} onPointerDown={() => onSel(null)}
+    return <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="pid darkable" onPointerMove={move} onPointerUp={() => { drag.current = null; }} onPointerDown={() => onSel(null)}
       style={{ width: "100%", background: "#fff", border: "1px solid #dfe4e8", borderRadius: 6, touchAction: "none", userSelect: "none" }} role="img" aria-label="P&ID">
       <defs><pattern id="pid-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0 L0 0 0 20" fill="none" stroke="#eef1f4" strokeWidth={1} /></pattern></defs>
       <rect width={W} height={H} fill="url(#pid-grid)" />

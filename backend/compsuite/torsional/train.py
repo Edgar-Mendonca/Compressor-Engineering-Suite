@@ -526,8 +526,14 @@ def _steps(rec, train, meta, info, res, components, tr, s, N) -> None:
              "Allowable MPa": "Allowable alternating shear stress", "SF": "Coupling Goodman safety factor",
              "Peak incl. rated MPa": "Peak shear stress in the short circuit", "Peak incl. rated kN·m": "Peak coupling torque in the short circuit"}
 
+    # labels the Torsional page shows for the same values (plain words with units)
+    more = {"Max transient kN·m": ["Max transient torque kN·m"], "Allow. alt. kN·m": ["Allowable alternating torque kN·m"],
+            "TNF cpm": ["Natural frequency cpm"], "TNF Hz": ["Natural frequency Hz"], "SF": ["Safety factor"],
+            "Peak incl. rated MPa": ["Peak shear incl. rated torque MPa"], "Peak incl. rated kN·m": ["Peak torque incl. rated kN·m"]}
+
     def st(label, *a, ui="", **k):
-        return rec.step(names.get(label, label), *a, ui=ui or (label if label in names else ""), **k)
+        u = ui or (label if label in names else "")
+        return rec.step(names.get(label, label), *a, ui=[u, *more[label]] if label in more and isinstance(u, str) else u, **k)
     for ln, (lab, rpm) in info["lines"].items():
         st("Rated torque", r"M_r = 9549\,P/N", {"P": (info["rated_power_kw"], "kW"), "N": (rpm, "rpm")}, res["rated_torque_nm"][ln] / 1e3, "kN·m", "M_r", note=lab)
     rows = [c for c in components if c["kind"] != "mesh"]
