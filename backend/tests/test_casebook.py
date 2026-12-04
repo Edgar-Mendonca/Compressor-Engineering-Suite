@@ -2,6 +2,8 @@
 Uses an invented datasheet (tests/fixtures/sample_datasheet.py); no client document is used."""
 
 import base64
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +14,8 @@ from compsuite.casebook.tokens import read
 from compsuite.core.model import Project
 from compsuite.thermo.components import COMPONENTS
 from compsuite.thermo.pseudo import estimate
-from tests.fixtures.sample_datasheet import BAROMETER, CASES, pdf, xlsx
+sys.path.insert(0, str(Path(__file__).parent))   # works whichever folder pytest is started from
+from fixtures.sample_datasheet import BAROMETER, CASES, pdf, xlsx  # noqa: E402
 
 
 @pytest.fixture(scope="module", params=["pdf", "xlsx"])
