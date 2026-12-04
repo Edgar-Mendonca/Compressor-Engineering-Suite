@@ -43,9 +43,9 @@ def main() -> int:
         pg.wait_for_selector(".excard", timeout=60000)
         pg.click("text=Export gas compressor")
         pg.wait_for_timeout(500)
-        pg.click("header.top >> text=Run analysis")
+        pg.click("header.top >> text=Run all")
         time.sleep(2)
-        pg.wait_for_selector("header.top >> text=Run analysis", timeout=600000)
+        pg.wait_for_selector("header.top >> text=Run all", timeout=600000)
         for lab in labels:
             errs.clear()
             pg.click(f"nav.side >> text={lab}")

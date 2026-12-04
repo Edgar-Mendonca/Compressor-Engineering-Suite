@@ -151,7 +151,7 @@ export function Launcher({ results, project, open, running, actions }: { results
           {s ? <div className="counts">{(["pass", "fail", "attention", "review"] as const).map((k) =>
             <span key={k} className={`pill ${k}`}>{s.checklist[k]} {k}</span>)}</div> : <span className="muted">{running ? "Running analysis…" : "Not run yet"}</span>}
         </div>
-        <div className="cell"><button className="btn primary wide" onClick={() => open("project")}>Open workspace</button></div>
+        <div className="cell"><button className="btn primary wide" onClick={() => open("dashboard")}>Open workspace</button></div>
       </section>}
 
       <div className="mono caps label" style={{ marginTop: 22 }}>Modules{!project && " · start or open a project to use them"}</div>

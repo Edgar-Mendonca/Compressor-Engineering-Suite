@@ -3,6 +3,7 @@
 
 export type Group = { id: string; label: string; color: string };
 export const GROUPS: Group[] = [
+  { id: "overview", label: "Overview", color: "#0C1A2B" },
   { id: "inputs", label: "Inputs", color: "#0B5CAD" },
   { id: "process", label: "Process & aero", color: "#0E8A91" },
   { id: "materials", label: "Materials", color: "#2E9E6B" },
@@ -16,6 +17,9 @@ export const GROUPS: Group[] = [
 
 export type Module = { id: string; label: string; group: string; desc: string; how: string; checks: string[] };
 export const MODULES: Module[] = [
+  { id: "dashboard", label: "Project dashboard", group: "overview", checks: [],
+    desc: "Inputs filled, checks, highest power, smallest surge margin and every case on one page, with what needs attention.",
+    how: "Start and finish here: it lists what is missing or failing, with a link to the page that fixes it." },
   { id: "project", label: "Design basis", group: "inputs", checks: [],
     desc: "Project data, driver, speed limits, criteria and the standards basis.",
     how: "Start here: set the design limits and acceptance criteria every later check uses." },

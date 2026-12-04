@@ -7,6 +7,8 @@ import { NewProject } from "./NewProject";
 import { bridge, onToast, openProject, recent, saveBlob, saveProject, type Toast } from "./files";
 import { STEPS, TutorialCard } from "./Tutorial";
 import * as P from "./pages/Pages";
+import { DashboardPage } from "./pages/Dashboard";
+import { checksFor, counts } from "./pages/common";
 /** Project inputs that change results (report labels such as test tags and document data excluded). */
 const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined } : p);
 
@@ -26,8 +28,12 @@ const RENDER: Record<string, (c: P.Ctx) => JSX.Element> = {
   shoptest: (c) => <ShopTestsPage {...c} />, mrt: (c) => <MechRunTestPage {...c} />, perftest: (c) => <PerfTestPage {...c} />, verify: (c) => <P.VerificationPage {...c} />, theory: () => <><h2>Theory handbook</h2><p className="lead">How each module calculates: the method, the key formulas, what each check means and the limits. Click any underlined result in a module to see its own formula and numbers.</p><div className="card"><Handbook /></div></>, reports: (c) => <P.ReportsPage {...c} />,
 };
 
+/** Theory page for each module page (the handbook opens on the module the user came from). */
+const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"]]));
+
 const DRAFT_KEY = "compsuite.draft.v1";
 const THEMES = ["auto", "light", "dark"] as const;
+const SIZES = ["normal", "large", "small"] as const;
 const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } },
@@ -50,6 +56,14 @@ export default function App() {
   const [menu, setMenu] = useState(false);
   const [toasts, setToasts] = useState<(Toast & { id: number })[]>([]);
   const [theme, setTheme] = useState<string>(() => store.get("centriforge.theme") ?? "auto");
+  const [size, setSize] = useState<string>(() => store.get("centriforge.size") ?? "normal");
+  const [caseIdx, setCaseIdx] = useState(0);
+  const [search, setSearch] = useState<string | null>(null);
+  useEffect(() => {
+    if (size === "normal") document.documentElement.removeAttribute("data-size");
+    else document.documentElement.setAttribute("data-size", size);
+    store.set("centriforge.size", size);
+  }, [size]);
 
   useEffect(() => {
     if (theme === "auto") document.documentElement.removeAttribute("data-theme");
@@ -124,7 +138,10 @@ export default function App() {
     if (r) { await start(r.project); setFilePath(r.path); }
   };
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); fileSave(e.shiftKey); } };
+    const k = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); fileSave(e.shiftKey); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && project) { e.preventDefault(); setSearch(""); }
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   });
@@ -140,10 +157,17 @@ export default function App() {
   };
 
   const stale = useMemo(() => !!results && runKey(project) !== ranWith, [project, results, ranWith]);
-  const ctx: P.Ctx = { schema, project, setProject, results, casing, setCasing, run, running, savedId, setSavedId,
+  const ctx: P.Ctx = { schema, project, setProject, results, casing, setCasing, run, running, savedId, setSavedId, caseIdx, setCaseIdx,
     setResults: (r: Json, p: Json) => { setResults(r); setRanWith(runKey(p)); } };
   const current = MODULES.find((m) => m.id === page);
-  const open = (id: string) => { setPage(id); document.querySelector("main")?.scrollTo(0, 0); };
+  const from = useRef("thermo");
+  const open = (id: string) => { if (id === "theory" && page !== "theory") from.current = page; setPage(id); document.querySelector("main")?.scrollTo(0, 0); };
+  const caseNames: string[] = (results?.operating_points ?? project?.cases ?? []).map((x: Json, i: number) => x.case ?? x.name ?? `Case ${i + 1}`);
+  const dot = (m: (typeof MODULES)[number]) => {
+    if (!results || !m.checks.length || m.checks.includes("*")) return "";
+    const n = counts(checksFor(results, m.checks));
+    return !n.total ? "" : n.fail ? "fail" : n.attention ? "attention" : "pass";
+  };
 
   return (
     <div className="shell">
@@ -169,12 +193,14 @@ export default function App() {
         <nav className="tabs">
           <button className={page === "home" ? "on" : ""} onClick={() => open("home")}>Launcher</button>
           <button className={page !== "home" ? "on" : ""} disabled={!project} title={project ? "" : "Start or open a project first"}
-            onClick={() => open(current ? current.id : "project")}>Workspace</button>
+            onClick={() => open(current ? current.id : "dashboard")}>Workspace</button>
         </nav>
         <span className="mono caps muted hide-sm">Compressor engineering suite</span>
         <span className="spacer" />
         {running && <span className="pill attention run-pill"><i style={{ width: `${Math.min(95, elapsed * 3.5)}%` }} />Running analysis · {elapsed} s
           <button className="chip" onClick={cancel}>Cancel</button></span>}
+        <button className="tab-btn" onClick={() => setSize(SIZES[(SIZES.indexOf(size as never) + 1) % 3])} title="Text size">
+          Text · {size}</button>
         <button className="tab-btn" onClick={() => setTheme(THEMES[(THEMES.indexOf(theme as never) + 1) % 3])} title="Theme">
           Theme · {theme}</button>
       </header>
@@ -184,6 +210,8 @@ export default function App() {
           {t.path && bridge() && <><button className="chip" onClick={() => bridge()!.open_path(t.path!)}>Open file</button>
             <button className="chip" onClick={() => bridge()!.reveal(t.path!)}>Show in folder</button></>}</div>))}</div>
       <CalcHost />
+      {search !== null && project && <Search q={search} setQ={setSearch} schema={schema} project={project} cases={caseNames}
+        go={(page, ci) => { setSearch(null); if (ci !== undefined) setCaseIdx(ci); open(page); }} />}
       {wizard && <NewProject onClose={() => setWizard(false)} onCreate={(p) => { setWizard(false); setTour(null); start(p); }} />}
       {tour !== null && page !== "home" && <TutorialCard step={tour} setStep={setTour} open={open} run={() => project && run(project)} running={running} />}
       {page === "home" || !project ? (
@@ -198,6 +226,7 @@ export default function App() {
                 {MODULES.filter((m) => m.group === g.id).map((m) => (
                   <button key={m.id} className={m.id === page ? "active" : ""} onClick={() => open(m.id)}>
                     <span className="step mono">{num(m.id)}</span>{m.label}
+                    {dot(m) && <i className={`dot ${dot(m)}`} title={({ pass: "All checks pass", fail: "A check fails", attention: "A check needs attention" } as Record<string, string>)[dot(m)]} />}
                   </button>
                 ))}
               </div>
@@ -208,8 +237,16 @@ export default function App() {
               <span className="crumb mono caps">{current && `${num(current.id)} · ${current.label}`}</span>
               <input className="title" aria-label="Project name" value={project?.name ?? ""}
                 onChange={(e) => project && setProject({ ...project, name: e.target.value })} />
-              <span className="muted mono small" title={filePath ?? ""}>rev {project?.revision ?? 0}{filePath ? ` · ${filePath.split(/[\\/]/).pop()}` : savedId ? ` · saved #${savedId}` : " · unsaved draft"}</span>
+              <span className="rev" title={filePath ?? ""}>Rev {project?.revision ?? 0}{filePath ? ` · ${filePath.split(/[\\/]/).pop()}` : savedId ? ` · saved #${savedId}` : " · not saved yet"}</span>
               <span className="spacer" />
+              {caseNames.length > 1 && (
+                <label className="small muted">Case{" "}
+                  <select className="inp" value={Math.min(caseIdx, caseNames.length - 1)} onChange={(e) => setCaseIdx(Number(e.target.value))} aria-label="Operating case">
+                    {caseNames.map((n, i) => <option key={i} value={i}>{n}</option>)}
+                  </select></label>
+              )}
+              <button className="btn" onClick={() => setSearch("")} title="Search modules, cases and inputs (Ctrl+K)">Search</button>
+              <button className="btn" disabled={!project} onClick={() => fileSave(false)} title="Save (Ctrl+S)">Save</button>
               {results && results.casings?.length > 1 && (
                 <select className="inp" value={casing} onChange={(e) => setCasing(Number(e.target.value))} aria-label="Casing">
                   {results.casings.map((_: Json, i: number) => <option key={i} value={i}>Casing {i + 1}</option>)}
@@ -217,17 +254,53 @@ export default function App() {
               )}
               {stale && <span className="pill attention">Inputs changed</span>}
               <button className="btn primary" disabled={running || !project} onClick={() => run(project)}>
-                {running ? "Running analysis…" : "Run analysis"}
+                {running ? "Running…" : "Run all"}
               </button>
             </header>
             <div className="content">
               {error && <div className="error">{error}</div>}
               <Suspense fallback={<p className="muted">Loading module…</p>}>
-                {project && schema && current ? RENDER[current.id](ctx) : !error && <p className="muted">Loading…</p>}</Suspense>
+                {project && schema && current ? (current.id === "dashboard" ? <DashboardPage {...ctx} open={open} stale={stale} />
+                  : current.id === "theory" ? <><h2>Theory handbook</h2><p className="lead">How each module calculates: the method, the key formulas, what each check means and the limits. Click any result with a small ƒ to see its own formula and numbers.</p>
+                    <div className="card"><Handbook page={THEORY_OF[from.current] ?? undefined} /></div></> : RENDER[current.id](ctx))
+                  : !error && <p className="muted">Loading…</p>}</Suspense>
             </div>
           </main>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Ctrl+K search over modules, operating cases and input fields. */
+function Search({ q, setQ, schema, project, cases, go }: { q: string; setQ: (s: string | null) => void; schema: Json; project: Json;
+  cases: string[]; go: (page: string, caseIdx?: number) => void }) {
+  const [sel, setSel] = useState(0);
+  const hits = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    const out: { label: string; kind: string; page: string; ci?: number }[] = [];
+    MODULES.forEach((m) => out.push({ label: m.label, kind: "Module", page: m.id }));
+    cases.forEach((c, i) => out.push({ label: c, kind: "Case", page: "compressor", ci: i }));
+    const props = schema?.properties ?? {};
+    const where: Record<string, string> = { gas: "gas", cases: "gas", criteria: "project", driver: "project", design_basis: "project", materials: "materials",
+      material_assessment: "materials", bearings: "bearings", seals: "bearings", lube: "aux", piping: "aux", rotor: "rotor", torsional: "torsional", dynamics: "dynamics" };
+    Object.keys(props).forEach((k) => out.push({ label: props[k].title ?? k.replace(/_/g, " "), kind: "Input", page: where[k] ?? "project" }));
+    void project;
+    return (t ? out.filter((h) => h.label.toLowerCase().includes(t) || h.kind.toLowerCase().startsWith(t)) : out).slice(0, 14);
+  }, [q, schema, project, cases]);
+  return (
+    <div className="palette" onMouseDown={(e) => e.target === e.currentTarget && setQ(null)}>
+      <div role="dialog" aria-label="Search">
+        <input autoFocus placeholder="Search modules, cases and inputs…" value={q} onChange={(e) => { setQ(e.target.value); setSel(0); }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQ(null);
+            if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(s + 1, hits.length - 1)); }
+            if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+            if (e.key === "Enter" && hits[sel]) go(hits[sel].page, hits[sel].ci);
+          }} />
+        <ul>{hits.map((h, i) => <li key={h.kind + h.label + i} className={i === sel ? "on" : ""} onMouseEnter={() => setSel(i)} onClick={() => go(h.page, h.ci)}>
+          {h.label}<small>{h.kind}</small></li>)}{!hits.length && <li className="muted">Nothing found</li>}</ul>
+      </div>
     </div>
   );
 }

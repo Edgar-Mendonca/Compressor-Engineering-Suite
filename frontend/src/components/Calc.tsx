@@ -1,5 +1,6 @@
 // Calculation transparency: formulas (KaTeX), step cards, symbols, the theory handbook and references.
 // Traces register their steps while shown; Kpis and Table cells whose label matches a step open its card.
+import { MODULES } from "../modules";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
@@ -198,7 +199,11 @@ export function Handbook({ page }: { page?: string }) {
   const [list, setList] = useState<Json[]>([]);
   const [cur, setCur] = useState(page ?? "");
   const [text, setText] = useState("");
-  useEffect(() => { api.theory().then((l: Json[]) => { setList(l); if (!cur && l.length) setCur(l[0].id); }).catch(() => undefined); }, []);
+  useEffect(() => { api.theory().then((l: Json[]) => {
+    // module order, as in the sidebar, not alphabetical
+    const at = (id: string) => { const i = MODULES.findIndex((m) => m.id === (id === "auxiliary" ? "aux" : id)); return i < 0 ? 99 : i; };
+    const sorted = [...l].sort((x, y) => at(x.id) - at(y.id));
+    setList(sorted); if (!cur && sorted.length) setCur(sorted[0].id); }).catch(() => undefined); }, []);
   useEffect(() => { if (cur) api.theoryPage(cur).then(setText).catch((e) => setText(`# Not available\n\n${e}`)); }, [cur]);
   return (
     <div className="handbook">

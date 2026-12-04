@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { fmt, type Json } from "../api";
 import { Steps, Val, openTheory, pageOf } from "../components/Calc";
 
@@ -11,6 +11,8 @@ export type Ctx = {
   schema: Json; project: Json; setProject: (p: Json) => void; results: Json; casing: number; setCasing: (n: number) => void;
   run: (p: Json) => Promise<void>; running: boolean; savedId: number | null; setSavedId: (n: number | null) => void;
   setResults: (r: Json, p: Json) => void;
+  /** The case picked in the top bar; pages show it highlighted and the others in grey. */
+  caseIdx: number; setCaseIdx: (n: number) => void;
 };
 
 export const Disclaimer = () => (
@@ -20,27 +22,48 @@ export const Disclaimer = () => (
 
 export const NeedRun = ({ results }: { results: Json }) => (results ? null : <p className="muted">Run the analysis to see results.</p>);
 
-export function Kpis({ items }: { items: [string, string][] }) {
+const UNIT = /^[([]?(kW|MW|W|kJ\/kg|J\/kg|bar|bara|barg|Pa|kPa|MPa|GPa|°C|K|rpm|Hz|cpm|mm|m|µm|μm|m\/s|kg|t|kg\/s|kg\/h|Am³\/h|m³\/h|Nm³\/h|%|N|kN|N\/m|kN\/m|MN\/m|N·m|kN·m|N·s\/m|s|h|y|mm\/y|°|deg|L\/min|l\/min|MMSCFD|kg·m²|kgm²|µm p-p|mm\/s|dB|g|g\/mm|kJ|MJ)[)\]]?$/;
+/** Split "Power kW" into ["Power", "kW"] so the unit can sit on its own line. */
+export function splitUnit(h: string): [string, string] {
+  const i = h.lastIndexOf(" ");
+  if (i > 0 && UNIT.test(h.slice(i + 1))) return [h.slice(0, i), h.slice(i + 1).replace(/^[([]|[)\]]$/g, "")];
+  return [h, ""];
+}
+
+/** A key number: [label, value, sub-text (limit, vendor value, unit note), status]. Status adds a word, not only a colour. */
+export type Kpi = [string, string, string?, ("pass" | "fail" | "attention" | "")?];
+const WORD = { pass: "OK", fail: "Fail", attention: "Check" } as const;
+export function Kpis({ items }: { items: Kpi[] }) {
   return (
     <div className="kpis">
-      {items.map(([l, v]) => (
-        <div className="kpi" key={l}><div className={`v ${v.length > 16 ? "long" : ""}`}><Val label={l}>{v}</Val></div><div className="l">{l}</div></div>
-      ))}
+      {items.map(([l, v, sub, st]) => {
+        const [name, unit] = splitUnit(l);
+        const m = unit ? null : /^(-?[\d.,]+(?:e[+-]?\d+)?)\s+(\S.*)$/.exec(v);
+        return (
+          <div className={`kpi ${st ?? ""}`} key={l}>
+            <div className={`v ${v.length > 16 ? "long" : ""}`}><Val label={l}>{m ? m[1] : v}</Val>{(unit || m) && <span className="u">{unit || m![2]}</span>}
+              {st && <span className={`st ${st}`}>{WORD[st]}</span>}</div>
+            <div className="l">{name}</div>{sub && <div className="s">{sub}</div>}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-export function Table({ cols, rows }: { cols: [string, (r: Json) => unknown, number?][]; rows: Json[] }) {
+const clean = (v: string) => (v === "-0" || /^-0[.,]0*$/.test(v) ? v.slice(1) : v);
+export function Table({ cols, rows, rowClass }: { cols: [string, (r: Json) => unknown, number?][]; rows: Json[]; rowClass?: (r: Json) => string }) {
+  const numeric = cols.map(([, f]) => rows.some((r) => typeof f(r) === "number"));
   return (
     <div className="scroll">
       <table className="t">
-        <thead><tr>{cols.map(([h]) => <th key={h}>{h}</th>)}</tr></thead>
+        <thead><tr>{cols.map(([h], j) => { const [n, u] = splitUnit(h); return <th key={h} className={numeric[j] ? "n" : ""}>{n}{u && <span className="u">{u}</span>}</th>; })}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={i}>
+            <tr key={i} className={rowClass?.(r) ?? ""}>
               {cols.map(([h, f, nd]) => {
                 const v = f(r);
-                return <td key={h} className={typeof v === "number" ? "n" : ""}>{typeof v === "number" ? <Val label={h} row={i}>{fmt(v, nd ?? 1)}</Val> : (v as string) ?? "–"}</td>;
+                return <td key={h} className={typeof v === "number" ? "n" : ""}>{typeof v === "number" ? <Val label={h} row={i}>{clean(fmt(v, nd ?? 1))}</Val> : (v as string) ?? "–"}</td>;
               })}
             </tr>
           ))}
@@ -50,11 +73,77 @@ export function Table({ cols, rows }: { cols: [string, (r: Json) => unknown, num
   );
 }
 
+/** Checks from the project checklist for the given module ids (prefix match). */
+export function checksFor(results: Json, modules: string[]): Json[] {
+  const all: Json[] = results?.checklist?.items ?? [];
+  return modules.includes("*") ? all : all.filter((i) => modules.some((c) => i.module === c || i.module.startsWith(c + ".")));
+}
+export function counts(items: Json[]) {
+  const n = (s: string) => items.filter((i) => i.status === s).length;
+  return { pass: n("pass"), fail: n("fail"), attention: n("attention"), review: n("review"), total: items.length };
+}
+const tidy = (s: string) => String(s ?? "").replace(/degC/g, "°C").replace(/<=/g, "≤").replace(/>=/g, "≥");
+const STATUS_WORD: Record<string, string> = { pass: "Pass", fail: "Fail", attention: "Attention", review: "Review" };
+
+/** Pass / fail list for a module, failures first. */
+export function Checks({ items, empty = "No checks for this module." }: { items: Json[]; empty?: string }) {
+  const order = { fail: 0, attention: 1, review: 2, pass: 3 } as Record<string, number>;
+  const sorted = [...items].sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
+  if (!items.length) return <p className="muted">{empty}</p>;
+  return (
+    <div className="scroll"><table className="t">
+      <thead><tr><th>Check</th><th>Limit</th><th className="n">Value</th><th>Result</th><th>Reference</th></tr></thead>
+      <tbody>{sorted.map((i, k) => (
+        <tr key={k} className={i.status}><td>{tidy(i.check)}{i.note && <div className="muted small">{tidy(i.note)}</div>}</td><td>{tidy(i.criterion)}</td>
+          <td className="n">{tidy(i.value)}</td><td><span className={`status ${i.status}`}>{STATUS_WORD[i.status] ?? i.status}</span></td><td className="muted">{i.reference}</td></tr>))}
+      </tbody></table></div>
+  );
+}
+
+/** Counts as pills with words: "2 fail · 1 attention · 14 pass". */
+export function StatusPills({ items }: { items: Json[] }) {
+  const c = counts(items);
+  if (!c.total) return null;
+  return <>{c.fail > 0 && <span className="pill fail">{c.fail} fail</span>}{c.attention > 0 && <span className="pill attention">{c.attention} attention</span>}
+    <span className="pill pass">{c.pass} pass</span></>;
+}
+
+export type PageTab = { id: string; label: string; badge?: string | number; body: () => ReactNode };
+/**
+ * The common module page: title with check pills, a lead line, then tabs
+ * (Results, Inputs, Checks, How it is calculated, plus any extra the page needs).
+ * Tabs never wrap: they scroll sideways on a narrow window.
+ */
+export function ModulePage({ title, lead, checks, tabs, extra, initial }: {
+  title: string; lead?: ReactNode; checks?: Json[]; tabs: PageTab[]; extra?: ReactNode; initial?: string }) {
+  const shown = tabs.filter(Boolean);
+  const [tab, setTab] = useState(initial ?? shown[0]?.id);
+  const cur = shown.find((t) => t.id === tab) ?? shown[0];
+  return (
+    <>
+      <div className="phead"><h2>{title}</h2>{checks && <StatusPills items={checks} />}<span className="spacer" />{extra}</div>
+      {lead && <p className="lead">{lead}</p>}
+      <div className="ptabs" role="tablist">{shown.map((t) => (
+        <button key={t.id} role="tab" aria-selected={t.id === cur?.id} className={t.id === cur?.id ? "on" : ""} onClick={() => setTab(t.id)}>
+          {t.label}{t.badge !== undefined && t.badge !== "" && <b>{t.badge}</b>}</button>))}</div>
+      {cur?.body()}
+    </>
+  );
+}
+
+/** A short in-page contents list for long pages. Targets are element ids. */
+export function Toc({ items }: { items: [string, string][] }) {
+  return <nav className="toc" aria-label="On this page"><span className="muted">On this page:</span>{items.map(([id, l]) =>
+    <a key={id} onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}>{l}</a>)}</nav>;
+}
+
+export const Spinner = ({ text }: { text: string }) => <p className="muted"><span className="spin" />{text}</p>;
+
 export function Trace({ trace }: { trace: Json }) {
   if (!trace) return null;
   return (
     <details className="card" style={{ marginTop: 14 }}>
-      <summary><strong>How this is calculated</strong> <span className="muted">— {trace.method}</span></summary>
+      <summary>How this is calculated <span className="muted">— {trace.method}</span></summary>
       {pageOf(trace.module) && <button className="chip" style={{ float: "right" }} onClick={() => openTheory(pageOf(trace.module))}>Theory handbook ›</button>}
       <h4>Assumptions</h4>
       <ul>{trace.assumptions.map((a: string) => <li key={a}>{a}</li>)}</ul>
