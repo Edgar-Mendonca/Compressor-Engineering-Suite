@@ -10,7 +10,7 @@ import * as P from "./pages/Pages";
 import { DashboardPage } from "./pages/Dashboard";
 import { checksFor, counts } from "./pages/common";
 /** Project inputs that change results (report labels such as test tags and document data excluded). */
-const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, case_book: undefined } : p);
+const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, case_book: undefined, datasheet: undefined } : p);
 
 // Heavy pages load on first use so the app starts quickly.
 const ImpellerFEAPage = lazy(() => import("./pages/ImpellerFEA").then((m) => ({ default: m.ImpellerFEAPage })));
@@ -26,14 +26,15 @@ const openRef = { current: (_id: string) => undefined as void };
 const RENDER: Record<string, (c: P.Ctx) => JSX.Element> = {
   project: (c) => <P.ProjectPage {...c} />, import: (c) => <P.ImportPage {...c} open={(id: string) => openRef.current(id)} />,
   gas: (c) => <P.GasCasesPage {...c} />, cases: (c) => <P.CaseBookPage {...c} open={(id: string) => openRef.current(id)} />, thermo: (c) => <P.ThermoPage {...c} />,
-  compressor: (c) => <P.CompressorPage {...c} />, impellers: (c) => <P.ImpellerPage {...c} />, impfea: (c) => <ImpellerFEAPage {...c} />, cfd: (c) => <CfdPage {...c} />, rotor: (c) => <P.RotorPage {...c} />,
+  compressor: (c) => <P.CompressorPage {...c} />, allcases: (c) => <P.AllCasesPage {...c} open={(id: string) => openRef.current(id)} />,
+  datasheet: (c) => <P.DatasheetPage {...c} open={(id: string) => openRef.current(id)} />, impellers: (c) => <P.ImpellerPage {...c} />, impfea: (c) => <ImpellerFEAPage {...c} />, cfd: (c) => <CfdPage {...c} />, rotor: (c) => <P.RotorPage {...c} />,
   bearings: (c) => <P.BearingsSealsPage {...c} />, lateral: (c) => <P.LateralPage {...c} />, torsional: (c) => <P.TorsionalPage {...c} />, dynamics: (c) => <DynamicsPage {...c} />,
   materials: (c) => <P.MaterialsPage {...c} />, aux: (c) => <P.AuxPage {...c} />, optimize: (c) => <P.OptimizePage {...c} />,
   shoptest: (c) => <ShopTestsPage {...c} />, mrt: (c) => <MechRunTestPage {...c} />, perftest: (c) => <PerfTestPage {...c} />, verify: (c) => <P.VerificationPage {...c} open={(id: string) => openRef.current(id)} />, theory: () => <><h2>Theory handbook</h2><p className="lead">How each module calculates: the method, the key formulas, what each check means and the limits. Click any underlined result in a module to see its own formula and numbers.</p><div className="card"><Handbook /></div></>, reports: (c) => <P.ReportsPage {...c} />,
 };
 
 /** Theory page for each module page (the handbook opens on the module the user came from). */
-const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"], ["import", "cases"], ["cases", "cases"]]));
+const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"], ["import", "cases"], ["cases", "cases"], ["allcases", "cases"], ["datasheet", "cases"]]));
 
 const DRAFT_KEY = "compsuite.draft.v1";
 const THEMES = ["auto", "light", "dark"] as const;
@@ -287,7 +288,7 @@ function Search({ q, setQ, schema, project, cases, go }: { q: string; setQ: (s: 
     MODULES.forEach((m) => out.push({ label: m.label, kind: "Module", page: m.id }));
     cases.forEach((c, i) => out.push({ label: c, kind: "Case", page: "compressor", ci: i }));
     const props = schema?.properties ?? {};
-    const where: Record<string, string> = { gas: "gas", cases: "gas", case_book: "cases", criteria: "project", driver: "project", design_basis: "project", materials: "materials",
+    const where: Record<string, string> = { gas: "gas", cases: "gas", case_book: "cases", datasheet: "datasheet", criteria: "project", driver: "project", design_basis: "project", materials: "materials",
       material_assessment: "materials", bearings: "bearings", seals: "bearings", lube: "aux", piping: "aux", rotor: "rotor", torsional: "torsional", dynamics: "dynamics" };
     Object.keys(props).forEach((k) => out.push({ label: props[k].title ?? k.replace(/_/g, " "), kind: "Input", page: where[k] ?? "project" }));
     void project;
