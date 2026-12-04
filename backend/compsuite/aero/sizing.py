@@ -228,7 +228,7 @@ def _steps(rec, db, o: dict, m: float, rho1: float, T1: float, P1: float, P2: fl
              "Q_1": (Q1, "m³/s")}, o["specific_diameter"], "", "D_s", ui="Specific diameter Ds")
     for s in o["stages"]:
         i, hs, eta = s["index"], s["head"], s["eta"]
-        rec.step("Stage inlet volume flow", r"Q = \dot m / \rho", {r"\dot m": (m, "kg/s"), r"\rho": (s["rho_in"], "kg/m³")}, s["Q_in_m3_s"], "m³/s", "Q", i, ui="Q in m³/s")
+        rec.step("Stage inlet volume flow", r"Q = \dot m / \rho", {r"\dot m": (m, "kg/s"), r"\rho": (s["rho_in"], "kg/m³")}, s["Q_in_m3_s"], "m³/s", "Q", i, ui=["Q in m³/s", "Inlet flow m³/s"])
         rec.step("Flow coefficient", r"\phi = \frac{Q}{(\pi/4)\,D_2^2\,U_2}", {"Q": (s["Q_in_m3_s"], "m³/s"), "D_2": (D2, "m"), "U_2": (U2, "m/s")},
                  s["phi"], "", r"\phi", i, ui="φ")
         rec.step("Head coefficient", r"\psi = H_{st} / U_2^2", {"H_{st}": (hs, "J/kg"), "U_2": (U2, "m/s")}, s["psi"], "", r"\psi", i,
@@ -237,9 +237,9 @@ def _steps(rec, db, o: dict, m: float, rho1: float, T1: float, P1: float, P2: fl
                  note="Typical stage efficiency against flow coefficient, lowered above Mu = 0.9", ui="ηp")
         rec.step("Stage outlet pressure", r"P_{out} = P_{in}\left(1 + \frac{H_{st}}{m_n\,Z\,R\,T}\right)^{m_n},\quad m_n = \eta_i\,\frac{k}{k-1}",
                  {"P_{in}": (s["P_in_bara"] * 1e5, "Pa"), "H_{st}": (hs, "J/kg"), r"\eta_i": eta, "T": (s["T_in_c"] + 273.15, "K")},
-                 s["P_out_bara"], "bara", "P_{out}", i, note="Z and the exponent k taken from the real-gas state at the stage inlet", ui="P out")
+                 s["P_out_bara"], "bara", "P_{out}", i, note="Z and the exponent k taken from the real-gas state at the stage inlet", ui=["P out", "Outlet pressure bara"])
         rec.step("Stage outlet temperature", r"h(T_{out}, P_{out}) = h_{in} + H_{st}/\eta_i", {"H_{st}": (hs, "J/kg"), r"\eta_i": eta,
-                 "P_{out}": (s["P_out_bara"] * 1e5, "Pa")}, s["T_out_c"], "°C", "T_{out}", i, note="Solved on the equation of state for the enthalpy", ui="T out °C")
+                 "P_{out}": (s["P_out_bara"] * 1e5, "Pa")}, s["T_out_c"], "°C", "T_{out}", i, note="Solved on the equation of state for the enthalpy", ui=["T out °C", "Outlet T °C"])
         rec.step("Stage power", r"P_{st} = \dot m\,H_{st}/\eta_i", {r"\dot m": (m, "kg/s"), "H_{st}": (hs, "J/kg"), r"\eta_i": eta},
                  s["power_kw"], "kW", "P_{st}", i, ui="Power kW")
 

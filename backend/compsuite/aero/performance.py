@@ -192,12 +192,12 @@ def _op_steps(sizing, row, o, res, m, m_surge, P2, how):
     rec.sym(**_SYM)
     s, dh = o["speed_frac"], res["head"] / res["eta"]
     rec.step("Operating speed", "s = 1" if how.startswith("Fixed") else r"P_d(s) = P_{d,req}", {"P_{d,req}": (P2, "Pa")}, s * 100, "%", "s", row, note=how, ui="Speed %")
-    rec.step("Operating speed in rpm", r"N = s\,N_d", {"s": s, "N_d": (sizing["speed_rpm"], "rpm")}, o["speed_rpm"], "rpm", "N", row, ui="rpm")
+    rec.step("Operating speed in rpm", r"N = s\,N_d", {"s": s, "N_d": (sizing["speed_rpm"], "rpm")}, o["speed_rpm"], "rpm", "N", row, ui=["rpm", "Speed rpm"])
     rec.step("Polytropic efficiency", r"\eta_p = \frac{\sum H_{st}}{\sum H_{st}/\eta_i}", {"H_p": (res["head"], "J/kg"), r"\Delta h": (dh, "J/kg")}, o["eta_p"], "", r"\eta_p", row,
              note="Heads and enthalpy rises summed over all stages", ui="ηp")
     rec.step("Discharge pressure", r"P_d = \text{stage stacking at } (\dot m,\ s)", {r"\dot m": (m, "kg/s"), "s": s}, o["discharge_bara"], "bara", "P_d", row,
-             note="Gas marched through every stage and cooler", ui="Pd bara")
-    rec.step("Discharge temperature", r"T_d = \text{stage stacking at } (\dot m,\ s)", {r"\dot m": (m, "kg/s"), "s": s}, o["discharge_c"], "°C", "T_d", row, ui="Td °C")
+             note="Gas marched through every stage and cooler", ui=["Pd bara", "Discharge pressure bara"])
+    rec.step("Discharge temperature", r"T_d = \text{stage stacking at } (\dot m,\ s)", {r"\dot m": (m, "kg/s"), "s": s}, o["discharge_c"], "°C", "T_d", row, ui=["Td °C", "Discharge T °C"])
     rec.step("Gas power", r"P = \dot m \sum H_{st}/\eta_i", {r"\dot m": (m, "kg/s"), r"\Delta h": (dh, "J/kg")}, o["power_kw"], "kW", "P", row,
              note="Gas power, without mechanical losses", ui="Power kW")
     rec.step("Surge margin", r"SM = \frac{\dot m - \dot m_s}{\dot m}", {r"\dot m": (m, "kg/s"), r"\dot m_s": (m_surge, "kg/s")},

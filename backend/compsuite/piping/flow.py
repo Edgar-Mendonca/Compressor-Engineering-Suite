@@ -116,10 +116,10 @@ def _line_steps(rec, i, o, st, m, L, K, vlim, pd) -> None:
     rec.step("Pipe size", r"\text{smallest NPS with } v \le v_{max},\ \rho v^2 \le (\rho v^2)_{max}",
              {"v_{max}": (vlim, "m/s"), r"(\rho v^2)_{max}": (pd.rho_v2_limit_pa, "Pa")}, o["nps_in"], "in", "NPS", row=i,
              note="First standard-weight size in the table that meets both limits", ui="NPS")
-    rec.step("Inside diameter", r"d = OD - 2\,t", {}, o["id_m"] * 1e3, "mm", "d", row=i, ui="ID mm")
+    rec.step("Inside diameter", r"d = OD - 2\,t", {}, o["id_m"] * 1e3, "mm", "d", row=i, ui=["ID mm", "Inside diameter mm"])
     rec.step("Gas velocity", r"v = \frac{\dot m}{\rho\,\pi d^2/4}", {r"\dot m": (m, "kg/s"), r"\rho": (st.rho, "kg/m³"), "d": (o["id_m"], "m")},
-             o["velocity_m_s"], "m/s", "v", row=i, ui="v m/s")
-    rec.step("Momentum flux", r"\rho\,v^2", {r"\rho": (st.rho, "kg/m³"), "v": (o["velocity_m_s"], "m/s")}, o["rho_v2_pa"], "Pa", "", row=i, ui="ρv² Pa")
+             o["velocity_m_s"], "m/s", "v", row=i, ui=["v m/s", "Velocity m/s"])
+    rec.step("Momentum flux", r"\rho\,v^2", {r"\rho": (st.rho, "kg/m³"), "v": (o["velocity_m_s"], "m/s")}, o["rho_v2_pa"], "Pa", "", row=i, ui=["ρv² Pa", "Momentum flux ρv² Pa"])
     rec.step("Mach number", "Ma = v / a", {"v": (o["velocity_m_s"], "m/s"), "a": (st.sound, "m/s")}, o["mach"], "", "Ma", row=i, ui="Mach")
     rec.step("Reynolds number", r"Re = \frac{G\,d}{\mu},\quad G = \frac{\dot m}{\pi d^2/4}", {"G": (o["mass_flux"], "kg/(m² s)"), "d": (o["id_m"], "m"),
              r"\mu": (st.mu, "Pa·s")}, o["reynolds"], "", "Re", row=i, ui="Re")
@@ -129,7 +129,7 @@ def _line_steps(rec, i, o, st, m, L, K, vlim, pd) -> None:
     rec.step("Line pressure drop", r"p_1^2 - p_2^2 = G^2\,\frac{Z R_u T}{M}\left(f\,\frac{L}{d} + K + 2\ln\frac{p_1}{p_2}\right)",
              {"p_1": (st.P, "Pa"), "G": (o["mass_flux"], "kg/(m² s)"), "Z": st.Z, "R_u": (8314.46, "J/(kmol K)"), "T": (st.T, "K"), "M": (st.mw, "kg/kmol"),
               "f": o["friction_factor"], "L": (L, "m"), "d": (o["id_m"], "m"), "K": K}, o["dp_bar"], "bar", r"\Delta p", row=i,
-             note="Constant-temperature gas flow; p₂ found by a bracketing root search", ui="ΔP bar")
+             note="Constant-temperature gas flow; p₂ found by a bracketing root search", ui=["ΔP bar", "Pressure drop bar"])
 
 
 def _valve_steps(rec, v, o, m, s, d, pd, H_r, q_r) -> None:
@@ -140,14 +140,14 @@ def _valve_steps(rec, v, o, m, s, d, pd, H_r, q_r) -> None:
                "d_o": ("Orifice bore", "m"), "D": ("Pipe inside diameter", "m"), r"\Delta p_o": ("Orifice differential pressure", "Pa"),
                "Re_D": ("Pipe Reynolds number", "-"), "H_{sys}": ("System head", "kJ/kg"), "H_r": ("Rated polytropic head", "kJ/kg"),
                "s": ("Static share of the system head", "-"), "Q": ("Suction volume flow", "m³/h"), "Q_r": ("Rated suction volume flow", "m³/h")})
-    rec.step("Recycle valve pressure drop ratio", r"x = \frac{P_1 - P_2}{P_1}", {"P_1": (d.P / 1e5, "bar"), "P_2": (s.P / 1e5, "bar")}, v["x"], "", "x", ui="x")
+    rec.step("Recycle valve pressure drop ratio", r"x = \frac{P_1 - P_2}{P_1}", {"P_1": (d.P / 1e5, "bar"), "P_2": (s.P / 1e5, "bar")}, v["x"], "", "x", ui=["x", "Pressure drop ratio x"])
     rec.step("Expansion factor", r"Y = 1 - \frac{\min(x,\,F_\gamma x_T)}{3\,F_\gamma\,x_T},\quad F_\gamma = \kappa/1.4",
              {"x": v["x"], "x_T": pd.recycle_valve_xt, r"\kappa": d.k}, v["Y"], "", "Y", note="Choked when x ≥ F_γ x_T; Y not below 2/3")
     rec.step("Recycle valve Cv", r"C_v = \frac{W}{27.3\,Y\,\sqrt{x\,P_1\,\rho_1}}", {"W": (m * 3600, "kg/h"), "Y": v["Y"], "x": min(v["x"], v["x_choked"]),
              "P_1": (d.P / 1e5, "bar"), r"\rho_1": (d.rho, "kg/m³")}, v["cv"], "", "C_v", note="Sized for design flow from discharge back to suction")
     rec.step("Orifice discharge coefficient", r"C = 0.5961 + 0.0261\beta^2 - 0.216\beta^8 + 0.000521\left(\frac{10^6\beta}{Re_D}\right)^{0.7} + \ldots",
              {r"\beta": o["beta"], "Re_D": o["reynolds"], "D": (o["bore_m"] / o["beta"], "m")}, o["C"], "", "C",
-             note="Full fitted coefficient equation including the flange-tap terms", ui="C")
+             note="Full fitted coefficient equation including the flange-tap terms", ui=["C", "Orifice discharge coefficient C"])
     rec.step("Orifice differential pressure", r"\dot m = \frac{C}{\sqrt{1-\beta^4}}\,\epsilon\,\frac{\pi}{4}d_o^2\sqrt{2\,\Delta p_o\,\rho_1}",
              {"C": o["C"], r"\beta": o["beta"], r"\epsilon": o["expansibility"], "d_o": (o["bore_m"], "m"), r"\rho_1": (s.rho, "kg/m³"), r"\dot m": (m, "kg/s")},
              o["dp_pa"] / 1e3, "kPa", r"\Delta p_o", note="Δp found by a bracketing root search, ε updated with Δp", ui="ΔP")

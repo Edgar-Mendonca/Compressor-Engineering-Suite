@@ -22,7 +22,7 @@ export const Disclaimer = () => (
 
 export const NeedRun = ({ results }: { results: Json }) => (results ? null : <p className="muted">Run the analysis to see results.</p>);
 
-const UNIT = /^[([]?(kW|MW|W|kJ\/kg|J\/kg|bar|bara|barg|Pa|kPa|MPa|GPa|°C|K|rpm|Hz|cpm|mm|m|µm|μm|m\/s|kg|t|kg\/s|kg\/h|Am³\/h|m³\/h|Nm³\/h|%|N|kN|N\/m|kN\/m|MN\/m|N·m|kN·m|N·s\/m|s|h|y|mm\/y|°|deg|L\/min|l\/min|MMSCFD|kg·m²|kgm²|µm p-p|mm\/s|dB|g|g\/mm|kJ|MJ)[)\]]?$/;
+const UNIT = /^[([]?(kW|MW|W|kJ\/kg|J\/kg|bar|bara|barg|Pa|kPa|MPa|GPa|°C|K|rpm|Hz|cpm|mm|m|µm|μm|m\/s|kg|t|kg\/s|kg\/h|m³\/s|kg\/kmol|Am³\/h|m³\/h|Nm³\/h|%|N|kN|N\/m|kN\/m|MN\/m|N·m|kN·m|N·s\/m|s|h|y|mm\/y|°|deg|L\/min|l\/min|MMSCFD|kg·m²|kgm²|µm p-p|mm\/s|dB|g|g\/mm|kJ|MJ)[)\]]?$/;
 /** Split "Power kW" into ["Power", "kW"] so the unit can sit on its own line. */
 export function splitUnit(h: string): [string, string] {
   const i = h.lastIndexOf(" ");

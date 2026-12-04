@@ -155,15 +155,15 @@ def _steps(rec, o: dict, T1: float, P1: float, P2: float, loss: float, row: int 
              {"P_1": (P1, "Pa"), "M": (s1.mw, "kg/kmol"), "Z_1": s1.Z, "R_u": (8314.46, "J/(kmol K)"), "T_1": (T1, "K")},
              s1.rho, "kg/m³", r"\rho_1", ui="Density suction")
     step("Actual suction volume flow", r"Q_1 = \dot m / \rho_1", {r"\dot m": (m, "kg/s"), r"\rho_1": (s1.rho, "kg/m³")},
-             o["suction_volume_flow_m3_s"] * 3600, "m³/h", "Q_1", note="× 3600 for m³/h", ui="Q1 Am³/h")
+             o["suction_volume_flow_m3_s"] * 3600, "m³/h", "Q_1", note="× 3600 for m³/h", ui=["Q1 Am³/h", "Suction flow Am³/h"])
     step("Pressure ratio", "r = P_2 / P_1", {"P_2": (P2, "Pa"), "P_1": (P1, "Pa")}, o["pressure_ratio"], "", "r", ui="PR")
     step("Polytropic head", r"H_p = \int_{P_1}^{P_2} v\,dP,\quad dh = \frac{v\,dP}{\eta_p}",
              {"P_1": (P1, "Pa"), "P_2": (P2, "Pa"), r"\eta_p": o["polytropic_efficiency"]}, o["polytropic_head_j_kg"] / 1e3, "kJ/kg",
-             "H_p", ui="Hp kJ/kg", note="Integrated on the real-gas model in 40 equal log-pressure steps; v from the equation of state at each step")
+             "H_p", ui=["Hp kJ/kg", "Polytropic head kJ/kg"], note="Integrated on the real-gas model in 40 equal log-pressure steps; v from the equation of state at each step")
     step("Enthalpy rise", r"\Delta h = H_p / \eta_p", {"H_p": (o["polytropic_head_j_kg"], "J/kg"), r"\eta_p": o["polytropic_efficiency"]},
              o["enthalpy_rise_j_kg"] / 1e3, "kJ/kg", r"\Delta h")
     step("Discharge temperature", r"h(T_2, P_2) = h_1 + \Delta h", {r"\Delta h": (o["enthalpy_rise_j_kg"], "J/kg"), "P_2": (P2, "Pa")},
-             s2.T - 273.15, "°C", "T_2", ui="Td °C", note="T₂ solved from the equation of state so that the enthalpy matches")
+             s2.T - 273.15, "°C", "T_2", ui=["Td °C", "Discharge T °C"], note="T₂ solved from the equation of state so that the enthalpy matches")
     step("Polytropic exponent (Schultz)", r"n = \frac{\ln(P_2/P_1)}{\ln(v_1/v_2)}",
              {"P_1": (P1, "Pa"), "P_2": (P2, "Pa"), "v_1": (s1.v, "m³/kg"), "v_2": (s2.v, "m³/kg")}, sc["n"], "", "n")
     step("Polytropic head (Schultz check)", r"H_p = f\,\frac{n}{n-1}\,(P_2 v_2 - P_1 v_1)",
@@ -175,6 +175,6 @@ def _steps(rec, o: dict, T1: float, P1: float, P2: float, loss: float, row: int 
              r"\Delta h": (o["enthalpy_rise_j_kg"], "J/kg")}, o["isentropic_efficiency"], "", r"\eta_s", ui="ηs",
              note="H_s = h(T₂s, P₂) − h₁ along constant entropy")
     step("Gas power", r"P_g = \dot m\,\Delta h", {r"\dot m": (m, "kg/s"), r"\Delta h": (o["enthalpy_rise_j_kg"], "J/kg")},
-             o["gas_power_kw"], "kW", "P_g", ui="Gas kW")
-    step("Shaft power", r"P_{sh} = P_g\,(1 + k_m)", {"P_g": (o["gas_power_kw"] * 1e3, "W"), "k_m": loss}, o["shaft_power_kw"], "kW", "P_{sh}", ui="Shaft kW")
+             o["gas_power_kw"], "kW", "P_g", ui=["Gas kW", "Gas power kW"])
+    step("Shaft power", r"P_{sh} = P_g\,(1 + k_m)", {"P_g": (o["gas_power_kw"] * 1e3, "W"), "k_m": loss}, o["shaft_power_kw"], "kW", "P_{sh}", ui=["Shaft kW", "Shaft power kW"])
 

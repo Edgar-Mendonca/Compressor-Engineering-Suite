@@ -127,9 +127,10 @@ def render(spec: dict, opts: dict | None = None, fmt: str = "svg", dpi: int = 60
 
 
 def _render(spec: dict, opts: dict | None, fmt: str, dpi: int) -> dict:
-    o = {**DEFAULTS, **(opts or {})}
-    fs = float(o["font_size"])
     layout = spec.get("layout") or {}
+    # the page may suggest a legend place ("below", "outside", a matplotlib loc); the user's own chart options win
+    o = {**DEFAULTS, **({"legend": layout["legend_pos"]} if isinstance(layout.get("legend_pos"), str) else {}), **(opts or {})}
+    fs = float(o["font_size"])
     traces = spec.get("data") or []
     pal = PALETTES.get(o["palette"], PALETTES["engineering"])
     rc = {"font.family": FONT, "font.size": fs, "svg.fonttype": "none", "pdf.fonttype": 42, "axes.unicode_minus": False}
