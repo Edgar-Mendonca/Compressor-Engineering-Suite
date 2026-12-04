@@ -11,6 +11,9 @@ datas += collect_data_files("compsuite")
 # datasheet import: PDF text (pdfplumber / pdfminer) and page pictures (pdfium)
 hidden += collect_submodules("pdfplumber") + collect_submodules("pdfminer") + collect_submodules("pypdfium2")
 datas += collect_data_files("pdfminer") + collect_data_files("pypdfium2") + collect_data_files("pypdfium2_raw")
+# Word reports: python-docx ships its default template as package data
+hidden += collect_submodules("docx")
+datas += collect_data_files("docx")
 binaries = collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("pypdfium2")
 try:
     import CoolProp  # noqa: F401  optional property engine

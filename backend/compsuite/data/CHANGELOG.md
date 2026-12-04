@@ -3,6 +3,15 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.1 - 2026-12-05
+- New **All cases**: every bundle × section × case is run with its own gas. Each section is sized once on its design case (at the vendor's rated speed when given), and every other case runs on that fixed machine
+- Cases below the anti-surge line are run with recycle (10 % in flow from surge); the recycle flow is reported and compared with the vendor's
+- Performance curves per case and section, plus a combined map with every case's operating point
+- Vendor comparison per case: shaft power, head, efficiency, speed, surge flow, turndown and recycle, each with its difference, limit and status
+- New **Performance datasheet** in the CentriForge layout (covers the data of the API 617 datasheet; it is not the API form): standard lines plus your own lines, CentriForge and up to four vendor columns, SI or US units, live checks
+- Performance report of all cases in Word, PDF and Excel: summary, checks, case tables, vendor comparison, combined maps and the datasheet of every case
+- Theory handbook page for running all cases, recycle and the comparison limits
+
 ## 0.6.0 - 2026-12-05
 - New **Datasheet import**: open the client's datasheet (PDF with text, or Excel) and the operating cases are read on this PC; nothing is sent anywhere
 - Review screen: every value next to the page and box it came from; values whose unit had to be assumed are marked; missing values are left empty to fill in

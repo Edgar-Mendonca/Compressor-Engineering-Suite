@@ -70,6 +70,16 @@ def missing(sec: SectionCase) -> list[str]:
     return out
 
 
+def operating_case(c, s: SectionCase, barometer_bara: float) -> tuple[OperatingCase, str]:
+    """One complete case / section as an analysis operating case; also the flow note (empty for a mass flow)."""
+    f = flow(s)
+    P1, P2 = to_bara(s.suction_pressure, s.suction_pressure_unit, barometer_bara), to_bara(s.discharge_pressure, s.discharge_pressure_unit, barometer_bara)
+    name = f"{c.name} {c.group}".strip()
+    oc = OperatingCase(name=name[:60], suction_pressure_bara=round(P1, 5), suction_temperature_c=round(to_c(s.suction_temperature, s.temperature_unit), 4),
+                       discharge_pressure_bara=round(P2, 5), flow_value=f[0], flow_unit=f[1])
+    return oc, ("" if "mass flow" in f[2] else f[2])
+
+
 def apply(project: Project, bundle: int | None = None, section: int | None = None) -> tuple[Project, list[str]]:
     """Copy one bundle / section of the case book into the project's gas and operating cases.
     The gas is taken from the first complete case (the analysis uses one gas); a note lists the cases whose
@@ -88,13 +98,11 @@ def apply(project: Project, bundle: int | None = None, section: int | None = Non
         if missing(s):
             notes.append(f"{c.name}: skipped, missing {', '.join(missing(s))}")
             continue
-        f = flow(s)
-        P1, P2 = to_bara(s.suction_pressure, s.suction_pressure_unit, book.barometer_bara), to_bara(s.discharge_pressure, s.discharge_pressure_unit, book.barometer_bara)
-        name = f"{c.name} {c.group}".strip()
-        cases.append(OperatingCase(name=name[:60], suction_pressure_bara=round(P1, 5), suction_temperature_c=round(to_c(s.suction_temperature, s.temperature_unit), 4),
-                                   discharge_pressure_bara=round(P2, 5), flow_value=f[0], flow_unit=f[1]))
-        if f[2] and "mass flow" not in f[2]:
-            notes.append(f"{name}: flow {f[2]}")
+        oc, note = operating_case(c, s, book.barometer_bara)
+        name = oc.name
+        cases.append(oc)
+        if note:
+            notes.append(f"{name}: flow {note}")
         if gas_from is None:
             gas_from = (name, s)
     if not cases:

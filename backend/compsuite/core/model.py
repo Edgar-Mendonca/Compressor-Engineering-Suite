@@ -552,6 +552,25 @@ class CaseBook(BaseModel):
         return self
 
 
+class DatasheetLine(BaseModel):
+    """A line the user adds to the datasheet (label, SI unit, group heading)."""
+    key: str = ""
+    label: str = "New line"
+    unit: str = ""
+    group: str = "Additional"
+
+
+class Datasheet(BaseModel):
+    """The performance datasheet in the CentriForge layout: a standard line set plus custom lines, our values and up to four
+    vendor columns per bundle / section / case. Vendor values are stored in SI (text for non-numeric lines)."""
+    units: Literal["SI", "US"] = "SI"
+    vendors: list[str] = Field(default_factory=list, max_length=4)
+    custom: list[DatasheetLine] = Field(default_factory=list)
+    hidden: list[str] = Field(default_factory=list, description="Standard lines left out")
+    values: dict[str, list[Optional[str]]] = Field(default_factory=dict, description="'bundle|section|case|line' -> one value per vendor")
+    notes: str = ""
+
+
 class Project(BaseModel):
     name: str = "Example export gas compressor"
     description: str = "Single-casing centrifugal compressor, preliminary study"
@@ -576,6 +595,7 @@ class Project(BaseModel):
     test_tags: dict[str, Any] = Field(default_factory=dict, description="User instrument tags for the shop test pages and reports (key -> tag or {tag, description})")
     test_doc: dict[str, Any] = Field(default_factory=dict, description="Test report document data: number, revision, client, equipment tag, sign-off names")
     case_book: CaseBook = Field(default_factory=CaseBook, description="Bundles, cases and sections from the datasheet")
+    datasheet: Datasheet = Field(default_factory=Datasheet, description="Performance datasheet: vendor columns and custom lines")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
 
     def design_case(self) -> OperatingCase:

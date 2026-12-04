@@ -111,3 +111,55 @@ def apply_book(req: ApplyReq) -> dict:
     except (ValueError, IndexError) as e:
         raise HTTPException(422, str(e)) from e
     return {"project": p.model_dump(mode="json"), "notes": notes}
+
+
+class RunAllReq(BaseModel):
+    project: dict[str, Any]
+    maps: bool = True
+
+
+def _runall(project: dict, maps: bool = True) -> tuple[Project, dict]:
+    from compsuite.casebook.runall import run_all
+    from compsuite.core.trace import jsonable
+    p = Project.model_validate(project)
+    try:
+        return p, jsonable(run_all(p, with_maps=maps))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.post("/runall")
+def runall(req: RunAllReq) -> dict:
+    """Every bundle x section x case, each with its own gas, on the machine sized for the section's design case."""
+    return _runall(req.project, req.maps)[1]
+
+
+class SheetReq(BaseModel):
+    project: dict[str, Any]
+    run: dict[str, Any]
+    bundle: int = 0
+    section: int = 0
+    case: Optional[str] = None
+
+
+@router.post("/datasheet")
+def datasheet(req: SheetReq) -> dict:
+    from compsuite.casebook.datasheet import build
+    try:
+        return build(Project.model_validate(req.project), req.run, req.bundle, req.section, req.case)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.post("/report/{fmt}")
+def report(fmt: str, req: RunAllReq) -> Response:
+    """Performance report of all cases: docx, pdf or xlsx (the cases are run again so the report matches the inputs)."""
+    from compsuite.reporting import runall_report as R
+    kinds = {"docx": (R.report_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+             "pdf": (R.report_pdf, "application/pdf"), "xlsx": (R.report_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+    if fmt not in kinds:
+        raise HTTPException(404, "Use docx, pdf or xlsx")
+    p, run = _runall(req.project, True)
+    fn, mime = kinds[fmt]
+    name = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in p.name)[:60] or "project"
+    return Response(fn(p, run), media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}_performance_all_cases.{fmt}"'})
