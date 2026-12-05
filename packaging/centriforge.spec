@@ -14,6 +14,9 @@ datas += collect_data_files("pdfminer") + collect_data_files("pypdfium2") + coll
 # Word reports: python-docx ships its default template as package data
 hidden += collect_submodules("docx")
 datas += collect_data_files("docx")
+# Drawings: ezdxf (DXF writer, drawing add-on, bundled fonts)
+hidden += collect_submodules("ezdxf", filter=lambda n: not any(k in n.lower() for k in ("qt", "viewer", "browser", "pymupdf")))
+datas += collect_data_files("ezdxf")
 binaries = collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("pypdfium2")
 try:
     import CoolProp  # noqa: F401  optional property engine

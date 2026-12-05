@@ -3,6 +3,14 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.4 - 2026-12-05
+- **Drawing set** made from the machine geometry: general arrangement (elevation, plan, end view), cross-section with parts list, rotor, stator and nozzle schedule – dimensioned, to scale, with a title block and revisions
+- **DXF, PDF and DWG**: DXF with layers, real dimensions and hatches; vector PDF at true paper size (one drawing or the whole set in one file); DWG through the free ODA File Converter (install it once; CentriForge finds it or you give its path)
+- **Sheets A4 to A0**, landscape or portrait, automatic or chosen scale (ISO 5455), first- or third-angle projection
+- **Title blocks**: the built-in ISO 7200 block, or **your own template** (any DXF with frame and title block; fields from block attributes or {{TAG}} text, mapped once). Templates are kept in a library and chosen per project or per drawing
+- **Drawing register**: number, title, status and revision table per drawing; "Preliminary – not for construction" mark, removable
+- Fix: datasheet page previews no longer crash the server when several pages load at once (0.6.3)
+
 ## 0.6.3 - 2026-12-05
 - **Machine geometry**: one parametric description of the whole bundle (rotor, impellers, diffusers, return channels, discharge collectors, casing, end covers, nozzles, bearings and seals). The drawings (0.6.4), the 3D model (0.6.5) and the FEA (0.6.6) are made from it
 - **Drawings & 3D model page**: cross-section of the machine (back-to-back sections mirrored), dimensions, masses, nozzle schedule and checks; download the geometry (JSON) and the cross-section (SVG)

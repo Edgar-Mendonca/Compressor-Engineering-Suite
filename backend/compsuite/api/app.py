@@ -387,6 +387,109 @@ def export(kind: str, req: RunRequest):
     return JSONResponse(_cad().scene(cas["rotor"], cas["impellers"]["impellers"]))
 
 
+# ---------------------------------------------------------------- drawings (0.6.4)
+class DrawingReq(BaseModel):
+    project: Project
+    level: Literal["full", "fast"] = "full"
+    kinds: Optional[list[str]] = None
+    kind: Optional[str] = None
+
+
+class TemplateReq(BaseModel):
+    name: str
+    data_b64: str
+
+
+class TemplatePatch(BaseModel):
+    name: Optional[str] = None
+    mapping: Optional[dict[str, str]] = None
+    reserved: Optional[list[float]] = None
+
+
+class DwgPathReq(BaseModel):
+    path: str
+
+
+def _dr():
+    from compsuite.drawings import build
+    return build
+
+
+@app.post("/api/drawings/sheets")
+def drawing_sheets(req: DrawingReq):
+    """Size, scale, number and warnings of every drawing of the set (no rendering)."""
+    res = _run_cached(req.project, req.level)
+    return [_dr().build(req.project, res, s.kind)[1] for s in req.project.drawings.sheets]
+
+
+@app.post("/api/drawings/preview")
+def drawing_preview(req: DrawingReq):
+    if not req.kind:
+        raise HTTPException(422, "kind is required")
+    res = _run_cached(req.project, req.level)
+    doc, info = _dr().build(req.project, res, req.kind)
+    return {"svg": _dr().to_svg(doc, info), "info": info}
+
+
+@app.post("/api/drawings/export/{fmt}")
+def drawing_export(fmt: str, req: DrawingReq):
+    res = _run_cached(req.project, req.level)
+    try:
+        data, media, name, _ = _dr().export(req.project, res, fmt, req.kinds)
+    except RuntimeError as e:
+        raise HTTPException(501, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    import re
+    safe = re.sub(r'[^A-Za-z0-9._\-]+', "_", name.encode("ascii", "replace").decode()) or "drawing"
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+
+@app.get("/api/drawings/templates")
+def drawing_templates():
+    from compsuite.drawings import templates
+    return templates.listing()
+
+
+@app.post("/api/drawings/templates")
+def drawing_template_add(req: TemplateReq):
+    import base64
+    from compsuite.drawings import templates
+    data = base64.b64decode(req.data_b64)
+    if len(data) > 30e6:
+        raise HTTPException(413, "Template over 30 MB")
+    try:
+        return templates.add(req.name or "Template", data)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.patch("/api/drawings/templates/{tid}")
+def drawing_template_patch(tid: str, req: TemplatePatch):
+    from compsuite.drawings import templates
+    try:
+        return templates.update(tid, req.model_dump(exclude_none=True))
+    except KeyError as e:
+        raise HTTPException(404, "Template not found") from e
+
+
+@app.delete("/api/drawings/templates/{tid}")
+def drawing_template_delete(tid: str):
+    from compsuite.drawings import templates
+    templates.remove(tid)
+    return {"ok": True}
+
+
+@app.get("/api/drawings/dwg")
+def drawing_dwg_status():
+    return _dr().odafc_status()
+
+
+@app.post("/api/drawings/dwg")
+def drawing_dwg_path(req: DwgPathReq):
+    return _dr().set_odafc_path(req.path)
+
+
 # ---------------------------------------------------------------- studies
 class ParametricRequest(BaseModel):
     project: Project

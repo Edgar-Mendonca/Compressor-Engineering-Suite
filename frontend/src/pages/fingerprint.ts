@@ -13,7 +13,7 @@ export function stable(v: Json): string {
 }
 
 /** 53-bit string hash (cyrb53) as hex. */
-function hash(s: string): string {
+export function hash(s: string): string {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);

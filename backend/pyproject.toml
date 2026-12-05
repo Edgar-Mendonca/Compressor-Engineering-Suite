@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "compsuite"
-version = "0.6.3"
+version = "0.6.4"
 description = "CentriForge: open-source integrated compressor engineering, design, simulation and selection suite (preliminary engineering)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,7 @@ dependencies = [
   "pdfplumber>=0.11",
   "pypdfium2>=4.20",
   "python-docx>=1.1",
+  "ezdxf>=1.3",
 ]
 
 [project.optional-dependencies]

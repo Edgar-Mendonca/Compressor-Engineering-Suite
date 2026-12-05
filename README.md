@@ -305,10 +305,12 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.6.1** ✅ | Curves, datasheet and report | Run all cases, performance curves per case and section plus a combined map, vendor comparison, editable datasheet in our own layout with checks, performance report in Word, PDF and Excel |
 | **0.6.2** ✅ | Workflow and bundle machine | Stage-by-stage design workflow with a bundle › section › case scope; a bundle is one machine (all impellers on one shaft, vendor or own design, back-to-back or in-line); construction pages read; one speed per case |
 | **0.6.3** ✅ | Geometry model | One parametric machine description (flow path, rotor, stator, casing, nozzles) for the drawings and FEA; cross-section preview, casing to ASME VIII, nozzles to ASME B16.5 |
-| 0.6.4 | 2D drawings | GAD, cross-section, rotor and stator drafts as DXF (DWG through the ODA converter when installed) |
-| 0.6.5 | 3D model | Impellers, rotor and casing as STEP, assembly view in the app |
-| 0.6.6 | FEA on Datum Mesh | Real impeller geometry meshed with Gmsh and solved by the Datum Mesh engine, driven from Python; our solver kept as a cross-check |
-| 0.6.7 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
+| **0.6.4** ✅ | 2D drawings | General arrangement, cross-section, rotor, stator and nozzle schedule as DXF, PDF and DWG (through the ODA File Converter); ISO sheets A4–A0, built-in ISO 7200 title block or your own DXF template; drawing register with revisions |
+| 0.6.5 | Overhung and integrally geared machines | Geometry and drawings for overhung (single stage) and integrally geared machines, machine type selection |
+| 0.6.6 | Analysis for all machine types | Overhung rotor, gear and pinion models, lateral and torsional per pinion |
+| 0.6.7 | 3D model | Impellers, rotor and casing as STEP, assembly view in the app, all machine types |
+| 0.6.8 | FEA on Datum Mesh | Real impeller geometry meshed with Gmsh and solved by the Datum Mesh engine, driven from Python; our solver kept as a cross-check |
+| 0.6.9 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 

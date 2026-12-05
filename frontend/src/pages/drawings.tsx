@@ -1,10 +1,11 @@
 // 0.6.3: the Drawings & 3D model page – the geometry model of the machine (results.geometry): cross-section, dimensions and
-// masses, inputs, checks and the calculation steps. DXF / DWG drawings follow in 0.6.4, the STEP model in 0.6.5.
+// masses, inputs, checks and the calculation steps. 0.6.4: the drawing set (DXF / DWG / PDF) and title blocks, in drawingset.tsx.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmt, type Json } from "../api";
 import { Register, Val } from "../components/Calc";
 import { safeName, saveBlob } from "../files";
 import { ProvisionalBanner } from "../workflow";
+import { DrawingSet, TitleBlock } from "./drawingset";
 import { ModulePage, Table, Trace, type Ctx } from "./common";
 
 // ------------------------------------------------------------------ words
@@ -333,13 +334,21 @@ export function DrawingsPage(c: Ctx) {
   const file = safeName(c.project?.name ?? "compressor");
   const downloadJson = () => { const { trace: _t, ...rest } = g; void _t; saveBlob(new Blob([JSON.stringify(rest, null, 1)], { type: "application/json" }), `${file}_geometry.json`); };
   const downloadSvg = () => model && saveBlob(new Blob([exportSvg(model, g, hidden, title)], { type: "image/svg+xml" }), `${file}_cross_section.svg`);
-  const note = <p className="muted small geo-note">DXF / DWG drawings come in 0.6.4, the STEP model in 0.6.5.</p>;
-  const lead = <>The geometry model of the machine – stator, casing, nozzles, rotor and bearings – built from the design results: cross-section, dimensions,
-    masses and checks. Preliminary: it sizes the main parts for proposals, layout and checks, not the vendor's detailed design.</>;
+  const note = <p className="muted small geo-note">The drawings (DXF, DWG, PDF) are in the Drawings tab; the STEP 3D model follows in a later release.</p>;
+  const lead = <>The geometry model of the machine – stator, casing, nozzles, rotor and bearings – built from the design results, and the drawing set made
+    from it: general arrangement, cross-section, rotor, stator and nozzle schedule as DXF, DWG or PDF. Preliminary: for proposals, layout and checks,
+    not the vendor's detailed design.</>;
+  const titleTab = { id: "titleblock", label: "Title block & templates", body: () => <TitleBlock c={c} /> };
 
   if (!g) {
-    return <ModulePage title="Drawings & 3D model" lead={lead} tabs={[{ id: "section", label: "Cross-section", body: () => (
-      <div className="card"><p className="muted">{c.results ? "These results have no geometry model: press Run all to build it." : "Press Run all to build the geometry model of the machine: the cross-section, dimensions, masses and checks appear here."}</p>{note}</div>) }]} />;
+    const none = c.results ? "These results have no geometry model: press Run all to build it." : "Press Run all to build the geometry model of the machine: the cross-section, dimensions, masses and checks appear here.";
+    return <ModulePage title="Drawings & 3D model" lead={lead} tabs={[
+      { id: "drawings", label: "Drawings", body: () => <div className="card"><p className="muted">{c.results ? none
+        : "Press Run all to build the geometry model: the drawings (general arrangement, cross-section, rotor, stator and nozzle schedule) are made from it and appear here with a preview, ready to download as DXF, DWG or PDF."}</p>
+        <p className="muted">The title-block data and your own templates can be set up now, in the Title block &amp; templates tab.</p></div> },
+      { id: "section", label: "Cross-section", body: () => (
+        <div className="card"><p className="muted">{none}</p>{note}</div>) },
+      titleTab]} />;
   }
   const cs = g.casing, dims = g.dimensions, ms = g.masses;
   const auto = (c.project.geometry?.casing_type ?? "auto") === "auto";
@@ -407,10 +416,12 @@ export function DrawingsPage(c: Ctx) {
 
   return <ModulePage title="Drawings & 3D model" lead={lead} extra={<Register traces={[g.trace]} />}
     tabs={[
+      { id: "drawings", label: "Drawings", body: () => <DrawingSet c={c} /> },
       { id: "section", label: "Cross-section", body: section },
       { id: "dims", label: "Dimensions & masses", body: tables },
       { id: "inputs", label: "Inputs", body: () => <GeometryInputs c={c} g={g} /> },
       { id: "checks", label: "Checks", badge: nBad || "", body: checkList },
       { id: "how", label: "How it is calculated", body: () => <Trace trace={g.trace} /> },
+      titleTab,
     ]} />;
 }

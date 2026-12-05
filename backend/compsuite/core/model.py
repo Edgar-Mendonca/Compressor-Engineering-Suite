@@ -632,6 +632,51 @@ class GeometryInputs(BaseModel):
     casing_length_mm: Optional[float] = Field(None, description="Blank = from the rotor")
 
 
+SheetSize = Literal["auto", "A0", "A1", "A2", "A3", "A4"]
+
+
+class DrawingRevision(BaseModel):
+    rev: str = "A"
+    date: str = ""
+    description: str = "First issue"
+    by: str = ""
+
+
+class DrawingSheet(BaseModel):
+    """One drawing of the set. Blank fields are filled automatically."""
+    kind: Literal["gad", "section", "rotor", "stator", "nozzles"]
+    include: bool = True
+    number: str = ""                      # blank = <prefix>-<kind code>
+    title: str = ""                       # blank = default title
+    size: SheetSize = "auto"
+    orientation: Literal["landscape", "portrait"] = "landscape"
+    scale: Optional[float] = Field(None, gt=0, description="Scale denominator (10 = 1:10); blank = automatic")
+    template: str = ""                    # template id; blank = the project's default
+    status: str = ""                      # blank = Preliminary / For information
+    revisions: list[DrawingRevision] = Field(default_factory=lambda: [DrawingRevision()])
+
+
+def _default_sheets() -> list:
+    return [DrawingSheet(kind=k) for k in ("gad", "section", "rotor", "stator", "nozzles")]
+
+
+class DrawingSettings(BaseModel):
+    """Title-block data and options for the drawing set (0.6.4)."""
+    company: str = ""
+    client: str = ""
+    project_no: str = ""
+    equipment_tag: str = ""
+    drawn_by: str = ""
+    checked_by: str = ""
+    approved_by: str = ""
+    number_prefix: str = "CF"
+    projection: Literal["first", "third"] = "first"
+    preliminary_mark: bool = True
+    template: str = "builtin"             # default template id for every sheet
+    dwg_version: Literal["R2000", "R2004", "R2007", "R2010", "R2013", "R2018"] = "R2018"
+    sheets: list[DrawingSheet] = Field(default_factory=_default_sheets)
+
+
 class Project(BaseModel):
     name: str = "Example export gas compressor"
     description: str = "Single-casing centrifugal compressor, preliminary study"
@@ -657,6 +702,7 @@ class Project(BaseModel):
     test_doc: dict[str, Any] = Field(default_factory=dict, description="Test report document data: number, revision, client, equipment tag, sign-off names")
     case_book: CaseBook = Field(default_factory=CaseBook, description="Bundles, cases and sections from the datasheet")
     geometry: GeometryInputs = Field(default_factory=GeometryInputs, description="Machine geometry: stator, casing and nozzles")
+    drawings: DrawingSettings = Field(default_factory=DrawingSettings, description="Drawing set: title block data, sheets, templates")
     datasheet: Datasheet = Field(default_factory=Datasheet, description="Performance datasheet: vendor columns and custom lines")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
 

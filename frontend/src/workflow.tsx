@@ -79,7 +79,7 @@ export function useStages(project: Json, results: Json, stale: boolean): Record<
     : ra.res ? { state: prov ? "provisional" : "done", note: prov ? "Machine not fixed: curves are provisional" : "Curves and datasheet of every case", page: "datasheet" }
       : { state: ra.outdated ? "outdated" : "todo", note: "Run all cases for the curves and the datasheet", page: "datasheet" };
   for (const s of ["mechanical", "rotordynamics", "auxiliaries", "report"]) out[s] = fromChecks(s, prov);
-  // ⑧ Drawings: the geometry model (0.6.3); DXF / DWG and STEP follow in 0.6.4 / 0.6.5
+  // ⑧ Drawings: the geometry model (0.6.3) and the drawing set (0.6.4)
   {
     const gc: Json[] = results?.geometry?.checks ?? [];
     const gf = gc.filter((k) => k.status === "fail").length, ga = gc.filter((k) => k.status === "attention").length;
@@ -88,7 +88,7 @@ export function useStages(project: Json, results: Json, stale: boolean): Record<
         : !results.geometry ? { state: "todo", note: "Press Run all to build the geometry model", page: "drawings" }
           : prov ? { state: "provisional", note: `Machine not fixed: the geometry is provisional${gf || ga ? ` (${[gf ? `${gf} fail` : "", ga ? `${ga} need attention` : ""].filter(Boolean).join(" · ")})` : ""}`, page: "drawings" }
             : gf || ga ? { state: "attention", note: [gf ? `${gf} fail` : "", ga ? `${ga} need attention` : ""].filter(Boolean).join(" · ") + " (geometry checks)", page: "drawings" }
-              : { state: "done", note: "Geometry model ready; DXF / DWG drawings come in 0.6.4", page: "drawings" };
+              : { state: "done", note: "Geometry model and drawings ready: DXF, DWG and PDF in the Drawings tab", page: "drawings" };
   }
   return out;
 }

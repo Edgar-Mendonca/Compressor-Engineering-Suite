@@ -74,3 +74,38 @@ Use them for foundation and lifting estimates only.
 
 ## Inputs
 Every value can be set on this page: casing type, diffuser ratio, design pressure and temperature, corrosion allowance, weld efficiency, nozzle and collector velocities, and casing bore and length. A blank value is calculated.
+
+## Drawings
+The drawing set is made from the geometry above, so it always matches the calculations:
+
+| Drawing | Content |
+|---|---|
+| General arrangement | Elevation, plan and end view: overall dimensions, nozzles (mark, size, class, position from the casing drive-end face), shaft centre height, bearing housings, baseplate and anchor bolts, lifting points, centre of gravity, bundle withdrawal space (barrel casings), data and nozzle tables |
+| Cross-section | Longitudinal section, hatched by part (shafts are not hatched, as ISO 128 asks), item balloons and parts list with materials |
+| Rotor | Shaft steps with every length and diameter, impellers, thrust collar, journals, probe locations, balance planes, mass table and centre of gravity |
+| Stator | Flow path and diaphragms per stage, stage table (D2, b2, eye, D3, b3, exit, return channel, stator diameter) |
+| Nozzle schedule | Size, class, facing, orientation, bore, flow, velocity against the target, position, datasheet size |
+
+### Sheets and scale
+Sheets follow ISO 5457 (A0–A4, landscape or portrait, 20 mm filing margin). The views are drawn at an ISO 5455 scale $1:s$, and every dimension carries the factor $s$, so it shows the true size in mm:
+
+$$\ell_{paper} = \frac{\ell}{s}, \qquad s \in \{1, 2, 2.5, 5, 10, 15, 20, 25, 50, 75, 100, \ldots\}$$
+
+"Automatic" chooses the smallest standard $s$ at which the views and tables fit the free area of the sheet (above or left of the title block). The automatic sheet size is the smallest from A3 to A0 that reaches the target scale: 1:20 for the general arrangement, 1:5 for the cross-section, rotor and stator.
+
+The projection is first angle (ISO, default) or third angle. In first angle the plan sits below the elevation and the view from the right sits to its left. The title block shows the projection symbol.
+
+### Title block and templates
+The built-in title block follows ISO 7200, with a revision table above it. Your own template is a DXF holding the frame and title block. Its fields can be:
+- block attributes;
+- attribute definitions;
+- placeholders in texts, such as `{{DWG_NO}}`, `{{REV}}`, `{{TITLE}}`, `{{SCALE}}`, `{{DATE}}`, `{{CLIENT}}`, `{{PROJECT}}`.
+
+Tags with other names are mapped once (for example DRAWING_NO → drawing number). The views keep clear of the title-block area.
+
+### File formats
+- **DXF** (AutoCAD 2018 format), units mm. It has layers by line type (VISIBLE, THIN, HIDDEN, CENTRE, HATCH, DIM, TEXT, TABLE, FRAME, TITLE, MARK), real dimension entities and hatches.
+- **PDF**: vector, at true paper size, one page per drawing.
+- **DWG**: converted from the same DXF by the free ODA File Converter, which you install once.
+
+Until the drawings are checked and approved, they carry the mark "Preliminary – not for construction".

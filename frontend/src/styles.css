@@ -636,3 +636,63 @@ table.t.geo-kv td.muted { width: 48px; }
 .geo-st i { font-style: normal; display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 11px; }
 .geo-st.pass { color: var(--pass); } .geo-st.attention { color: var(--attention); } .geo-st.fail { color: var(--fail); }
 @media (max-width: 900px) { .geo-checks li { grid-template-columns: 1fr; gap: 2px; } }
+/* 0.6.4 drawings */
+.dw-grid { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.dw-main { display: grid; gap: 14px; min-width: 0; }
+.dw-list ul { list-style: none; margin: 0; padding: 0; }
+.dw-list li { display: grid; grid-template-columns: 22px 1fr; gap: 4px; align-items: start; border: 1px solid transparent; border-bottom-color: var(--line); padding: 8px 6px; }
+.dw-list li.on { background: color-mix(in srgb, var(--accent) 9%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.dw-list li.off .dw-no, .dw-list li.off .dw-ti { color: var(--muted); }
+.dw-list li input[type=checkbox] { margin-top: 3px; width: 15px; height: 15px; }
+.dw-pick { display: grid; gap: 1px; text-align: left; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font: 14px var(--sans); min-width: 0; }
+.dw-pick:hover .dw-ti { color: var(--accent); }
+.dw-no { font: 600 13px var(--mono); }
+.dw-ti { font-weight: 600; }
+.dw-meta { font-size: 12.5px; color: var(--muted); }
+.dw-warn { display: flex; gap: 6px; font-size: 12.5px; color: var(--attention); margin-top: 2px; }
+.dw-warn i { font-style: normal; font-weight: 700; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 11px; line-height: 1; margin-top: 1px; }
+.dw-note { font-size: 12.5px; margin: 8px 0 0; }
+.dw-hint { font-size: 12.5px; }
+.dw-head { justify-content: space-between; margin-bottom: 8px; }
+.dw-head .muted { font-size: 13px; }
+.dw-stage { background: var(--panel-2); border: 1px solid var(--line); padding: 14px; }
+.dw-paper { background: #fff; color: #000; box-shadow: 0 1px 3px rgba(0, 0, 0, .18), 0 4px 14px rgba(0, 0, 0, .10); overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.dw-paper:active { cursor: grabbing; }
+.dw-paper svg { display: block; }
+:root[data-theme="dark"] .dw-paper { box-shadow: 0 2px 12px rgba(0, 0, 0, .6); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dw-paper { box-shadow: 0 2px 12px rgba(0, 0, 0, .6); } }
+.dw-pv { position: relative; }
+.dw-pv.busy .dw-paper { opacity: .55; transition: opacity .2s; }
+.dw-loading { position: absolute; top: 24px; right: 24px; background: var(--panel); border: 1px solid var(--line-2); padding: 6px 12px; font-size: 13px; color: var(--ink); }
+.dw-empty { min-height: 320px; display: grid; place-items: center; color: var(--muted); font-size: 13.5px; }
+.dw-zoomrow { margin: 8px 0 0; }
+.dw-warns { list-style: none; padding: 0; margin: 8px 0 0; }
+.dw-export { display: grid; gap: 8px; }
+.dw-exrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dw-exlab { min-width: 220px; font-weight: 600; font-size: 13.5px; }
+.dw-exlab .muted { font-weight: 400; }
+.dw-link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font: inherit; }
+.dw-path { margin: 6px 0 0; flex-wrap: nowrap; }
+.dw-path .inp { flex: 1 1 auto; min-width: 0; max-width: 640px; }
+.dw-pathtxt { font-size: 12.5px; word-break: break-all; }
+.dw-stale { margin: 0 0 10px; }
+.dw-settings .geo-form { gap: 12px 16px; }
+.dw-sub { margin: 18px 0 8px !important; }
+table.t.dw-revs td { vertical-align: middle; }
+table.t.dw-revs input.inp { padding: 4px 7px; font-size: 13px; width: 100%; }
+input.inp.dw-rev { max-width: 64px; } input.inp.dw-date { max-width: 130px; } input.inp.dw-by { max-width: 120px; } input.inp.dw-desc { min-width: 220px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.dw-check { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.geo-form .dw-check label, .dw-check label { display: flex; flex-direction: row; gap: 8px; align-items: center; min-height: 34px; font-size: 13.5px; cursor: pointer; }
+.dw-check small { font-size: 12px; }
+.dw-lede { margin: 0 0 12px; font-size: 13px; }
+.dw-explain { font-size: 13.5px; margin: 0 0 10px; max-width: 900px; }
+table.t.dw-tpls td { vertical-align: middle; }
+input.inp.dw-name { min-width: 200px; padding: 4px 7px; font-size: 13.5px; }
+.dw-added { font-size: 12px; }
+.dw-acts { white-space: nowrap; } .dw-acts .btn { margin: 2px; }
+tr.dw-maprow > td { background: var(--panel-2); }
+.dw-map table.t { max-width: 720px; }
+.dw-map select.inp { padding: 3px 6px; font-size: 13px; }
+label.btn.disabled { opacity: .55; pointer-events: none; }
+@media (max-width: 1100px) { .dw-grid { grid-template-columns: 1fr; } }

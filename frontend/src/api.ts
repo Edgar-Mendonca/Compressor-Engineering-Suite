@@ -64,7 +64,34 @@ export const api = {
   casebookRunAll: (project: Json, maps = true, signal?: AbortSignal) => req("POST", "/api/casebook/runall", { project, maps }, signal),
   casebookDatasheet: (project: Json, run: Json, bundle: number, section: number, kase?: string | null) =>
     req("POST", "/api/casebook/datasheet", { project, run, bundle, section, case: kase ?? undefined }),
+  // drawing set (0.6.4); the drawings need the geometry only, so the quick run level is enough
+  drawingSheets: (project: Json, signal?: AbortSignal) => req("POST", "/api/drawings/sheets", { project, level: "fast" }, signal),
+  drawingPreview: (project: Json, kind: string, signal?: AbortSignal) => req("POST", "/api/drawings/preview", { project, level: "fast", kind }, signal),
+  drawingTemplates: () => req("GET", "/api/drawings/templates"),
+  drawingTemplateAdd: (name: string, data_b64: string) => req("POST", "/api/drawings/templates", { name, data_b64 }),
+  drawingTemplatePatch: (id: string, patch: { name?: string; mapping?: Record<string, string>; reserved?: number[] }) =>
+    req("PATCH", `/api/drawings/templates/${encodeURIComponent(id)}`, patch),
+  drawingTemplateDelete: (id: string) => req("DELETE", `/api/drawings/templates/${encodeURIComponent(id)}`),
+  dwgStatus: () => req("GET", "/api/drawings/dwg"),
+  dwgSetPath: (path: string) => req("POST", "/api/drawings/dwg", { path }),
 };
+
+/** Drawing files (dxf, dwg or pdf) of the given drawings (default: the whole set), saved under the name the server gives.
+ *  Throws with the server's message (e.g. no DWG converter). */
+export async function downloadDrawings(fmt: "dxf" | "dwg" | "pdf", project: Json, kinds?: string[]): Promise<string | null> {
+  const r = await fetch(`/api/drawings/export/${fmt}`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project, level: "fast", kinds }) });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    throw new Error(typeof d.detail === "string" ? d.detail : `${r.status} ${r.statusText}`);
+  }
+  const cd = r.headers.get("Content-Disposition") ?? "";
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(cd) ?? /filename="?([^";]+)"?/i.exec(cd);
+  const name = m ? decodeURIComponent(m[1]) : `drawings.${fmt}`;
+  const { saveBlob } = await import("./files");
+  await saveBlob(await r.blob(), name);
+  return name;
+}
 
 /** Performance report of every case (docx, pdf or xlsx); the server runs all cases again. */
 export async function downloadCasebookReport(kind: "docx" | "pdf" | "xlsx", project: Json) {
