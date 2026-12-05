@@ -42,12 +42,18 @@ def _diaphragms(pen: Pen, m: "M", hatch: bool) -> None:
 class M:
     """Everything the drawings need, in mm."""
 
-    def __init__(self, project, res):
-        g = res["geometry"]
+    def __init__(self, project, res, pinion: dict | None = None):
+        g = dict(res["geometry"])
+        cas = res["casings"][0]
+        self.speed = res["sizing"]["speed_rpm"]
+        if pinion:                                             # one pinion of an integrally geared machine
+            g["outline"] = pinion["outline"]
+            g["stages"] = [s for s in g["stages"] if s.get("pinion") == pinion["pinion"]]
+            g["rotor_model"] = pinion["rotor_model"]
+            self.speed = pinion["speed_rpm"]
         self.p, self.res, self.g = project, res, g
         self.c = g["casing"]
-        cas = res["casings"][0]
-        self.ro, self.imps = cas["rotor"], cas["impellers"]["impellers"]
+        self.ro, self.imps = g.get("rotor_model") or cas["rotor"], cas["impellers"]["impellers"]
         self.secs = [{**s, "z0": s["z0_m"] * 1e3, "z1": s["z1_m"] * 1e3, "od": s["od_m"] * 1e3} for s in self.ro["sections"]]
         self.z_end = max(s["z1"] for s in self.secs)
         self.OD, self.ID = self.c["outer_diameter_mm"], self.c["inner_diameter_mm"]
@@ -327,7 +333,7 @@ def rotor(m: M, first: bool) -> Layout:
     t2 = Table("Data", [("Item", 44), ("Value", 40)], [
         ["Shaft material", str(m.shaft_mat)], ["Impeller material", str(m.imp_mat)],
         ["Shaft at impellers", f"%%c{_f(m.ro['shaft_diameter_impellers_m'] * 1e3)} mm"], ["Journals", f"%%c{_f(m.dj)} x {_f(m.Lj)} mm"],
-        ["Bearing span", f"{_f(m.ro['bearing_span_m'] * 1e3)} mm"], ["Rated speed", f"{_f(m.res['sizing']['speed_rpm'])} rpm"],
+        ["Bearing span", f"{_f(m.ro['bearing_span_m'] * 1e3)} mm"], ["Rated speed", f"{_f(m.speed)} rpm"],
         ["Balance planes", "BP1, BP2 (API 617)"], ["Probe locations", "Marked at each journal"]])
     return Layout([[v]], [t1, t2], target=5)
 
@@ -380,3 +386,12 @@ def nozzles(m: M, first: bool) -> Layout:
 
 
 BUILD = {"gad": gad, "section": section, "rotor": rotor, "stator": stator, "nozzles": nozzles}
+
+
+def builder(project, kind: str):
+    """Drawing function for the machine type of the project."""
+    mt = project.geometry.machine_type
+    if mt == "between_bearing" or kind == "nozzles":
+        return BUILD[kind]
+    from compsuite.drawings import views_types as VT
+    return VT.BUILD[mt][kind]

@@ -75,6 +75,42 @@ Use them for foundation and lifting estimates only.
 ## Inputs
 Every value can be set on this page: casing type, diffuser ratio, design pressure and temperature, corrosion allowance, weld efficiency, nozzle and collector velocities, and casing bore and length. A blank value is calculated.
 
+## Machine types
+The geometry and the drawings cover three types. The type is chosen on the Inputs tab.
+
+| Type | Layout |
+|---|---|
+| Between-bearing | In-line or back-to-back impellers on one shaft between two bearings; barrel or horizontally split casing (the sections above) |
+| Overhung | One impeller on the end of the shaft, axial suction, vaneless diffuser and volute with a tangential discharge; both journal bearings and the thrust bearing in one housing on the drive side |
+| Integrally geared | A bull gear at the driver speed and up to four pinions. Each pinion carries one or two overhung impellers with their own volutes, and runs at its own speed |
+
+### Volute
+The volute follows the vaneless diffuser. Its circular section grows linearly with the angle $\theta$ from the tongue. The throat runs at the swirl velocity left after the diffuser (free vortex, $c_{u2} \approx 0.65\,U_2$):
+
+$$c_{u3} = c_{u2}\,\frac{r_2}{r_3}, \qquad A_{th} = \frac{Q_d}{c_{u3}}, \qquad A(\theta) = A_{th}\,\frac{\theta}{360^\circ}$$
+
+A discharge cone then slows the gas to the nozzle velocity. The volute wall is sized like the casing shell, with $R$ the volute section radius.
+
+### Integrally geared: pinion speeds
+Two impellers share a pinion. The first impeller of each pinion keeps the design tip speed $U_2$ and the flow coefficient of stage 1, so its diameter follows the inlet flow:
+
+$$D_{2,k} = D_{2,1}\sqrt{\frac{Q_k}{Q_1}}, \qquad N_k = \frac{60\,U_2}{\pi D_{2,k}}$$
+
+The second impeller turns at the same speed. At constant flow coefficient its diameter is
+
+$$D_{2,k}' = D_{2,k}\left(\frac{Q_k'}{Q_k}\right)^{1/3}$$
+
+The gear ratio of pinion $k$ is $i_k = N_k / N_{bull}$, where the bull gear turns at the motor synchronous speed $120 f / p$ unless entered.
+
+The pinion shaft is sized for torsion: $d = 1.5\,(16 T / \pi \tau)^{1/3}$ with $\tau$ = 40 MPa. The pinion pitch diameter is at least $1.4\,d$ and at least 70 mm. The bull gear diameter is the largest $d_{p,k}\,i_k$, and the other pinions follow from it:
+
+$$D_{bg} = \max_k (d_{p,k}\,i_k), \qquad d_{p,k} = \frac{D_{bg}}{i_k}, \qquad v_{pitch} = \frac{\pi D_{bg} N_{bull}}{60}$$
+
+The pitch-line velocity is checked against 150 m/s.
+
+### Analysis of these types
+Rotordynamics, thrust, bearings and torsional analysis still use the between-bearing rotor at one speed. For overhung and integrally geared machines those results are marked not valid. The overhung rotor, the pinion rotors and the gear model come in 0.6.6.
+
 ## Drawings
 The drawing set is made from the geometry above, so it always matches the calculations:
 

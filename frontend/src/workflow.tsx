@@ -153,6 +153,19 @@ export function ProvisionalBanner({ project, open }: { project: Json; open: (id:
   );
 }
 
+/** 0.6.5: overhung and integrally geared machines – the rotor, bearing and mechanical analysis still uses the between-bearing model. */
+export const ANALYSIS_NOTE_STAGES = ["mechanical", "rotordynamics"];
+export function AnalysisBanner({ results }: { results: Json }) {
+  const note: string | undefined = results?.geometry?.analysis_note;
+  if (!note) return null;
+  return (
+    <div className="wf-banner geo-analysis" role="status" data-testid="analysis-banner">
+      <span className="wf-s attention"><i aria-hidden="true">!</i>Attention</span>
+      <span><b>Analysis: between-bearing methods – not valid for this machine type.</b> {note}</span>
+    </div>
+  );
+}
+
 /** Bundle › Section › Case in the top bar (projects with a case book). Changing the bundle or section hands it to the analysis and runs it. */
 export function ScopeSwitcher({ project, setProject, run, caseIdx, setCaseIdx, caseNames }: { project: Json; setProject: (p: Json) => void;
   run: (p: Json) => Promise<void>; caseIdx: number; setCaseIdx: (n: number) => void; caseNames: string[] }) {

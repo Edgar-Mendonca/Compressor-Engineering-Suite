@@ -9,6 +9,9 @@ import type { Ctx } from "./common";
 const KINDS = ["gad", "section", "rotor", "stator", "nozzles"] as const;
 const KIND_WORD: Record<string, string> = { gad: "General arrangement", section: "Cross-section", rotor: "Rotor", stator: "Stator (diaphragms and flow path)",
   nozzles: "Nozzle schedule" };
+/** 0.6.5: overhung and integrally geared machines have volutes in place of the diaphragms. */
+const kindWord = (k: string, project: Json) =>
+  k === "stator" && (project?.geometry?.machine_type ?? "between_bearing") !== "between_bearing" ? "Volutes" : KIND_WORD[k];
 const SIZES = ["A0", "A1", "A2", "A3", "A4"];
 const SCALES = [1, 2, 2.5, 5, 10, 15, 20, 25, 50, 75, 100];
 const DWG_VERSIONS: [string, string][] = [["R2000", "AutoCAD 2000"], ["R2004", "AutoCAD 2004"], ["R2007", "AutoCAD 2007"], ["R2010", "AutoCAD 2010"],
@@ -187,7 +190,7 @@ function ExportBar({ project, kind, number, nSet }: { project: Json; kind: strin
   };
   return <div className="card dw-export" data-testid="dw-export">
     <div className="dw-exrow">
-      <span className="dw-exlab">This drawing <span className="muted">({number || KIND_WORD[kind]})</span></span>
+      <span className="dw-exlab">This drawing <span className="muted">({number || kindWord(kind, project)})</span></span>
       {b("dxf", "Download DXF", [kind])}{b("dwg", "Download DWG", [kind])}{b("pdf", "Download PDF", [kind])}
     </div>
     <div className="dw-exrow">
@@ -272,10 +275,10 @@ export function DrawingSet({ c }: { c: Ctx }) {
             const warn: string[] = [...(i?.warnings ?? []), ...(i?.missing_tags?.length ? [`Template fields without a value: ${i.missing_tags.join(", ")}`] : [])];
             return <li key={s.kind} className={`${s.kind === kind ? "on" : ""} ${s.include ? "" : "off"}`}>
               <input type="checkbox" checked={!!s.include} onChange={(e) => setSheet(s.kind, { include: e.target.checked })}
-                aria-label={`Include ${i?.title ?? KIND_WORD[s.kind]} in the set`} title="Include in the set" />
+                aria-label={`Include ${i?.title ?? kindWord(s.kind, c.project)} in the set`} title="Include in the set" />
               <button className="dw-pick" onClick={() => setKind(s.kind)} aria-pressed={s.kind === kind}>
                 <span className="dw-no">{i?.number ?? (s.number || "…")}</span>
-                <span className="dw-ti">{i?.title ?? (s.title || KIND_WORD[s.kind])}</span>
+                <span className="dw-ti">{i?.title ?? (s.title || kindWord(s.kind, c.project))}</span>
                 <span className="dw-meta">{i ? <>{i.size} {i.orientation}{i.scale ? ` · ${i.scale_text}` : " · no scale"} · Rev {i.rev}</> : "…"}{!s.include && " · not in the set"}</span>
                 {warn.length > 0 && <span className="dw-warn"><i aria-hidden="true">!</i>{warn.join(" · ")}</span>}
               </button>
@@ -288,18 +291,18 @@ export function DrawingSet({ c }: { c: Ctx }) {
         <ExportBar project={c.project} kind={kind} number={cur?.number ?? ""} nSet={nSet} />
         <div className="card">
           <div className="row dw-head">
-            <h3 style={{ margin: 0 }}>{cur ? `${cur.number} · ${cur.title}` : KIND_WORD[kind]}</h3>
+            <h3 style={{ margin: 0 }}>{cur ? `${cur.number} · ${cur.title}` : kindWord(kind, c.project)}</h3>
             {cur && <span className="muted">{cur.size} {cur.orientation} · {Math.round(cur.width_mm)} × {Math.round(cur.height_mm)} mm · scale {cur.scale ? cur.scale_text : "none (table)"} · title block: {tplName(cur.template)}</span>}
           </div>
           {pvErr && <p className="status fail dw-note" role="alert">✕ The preview could not be drawn: {pvErr}</p>}
           {pv && pv.kind === kind ? <div className={`dw-pv ${loading ? "busy" : ""}`}>
-            <SheetView svg={pv.svg} label={`Preview of ${pv.info?.title ?? KIND_WORD[kind]}`} />
+            <SheetView svg={pv.svg} label={`Preview of ${pv.info?.title ?? kindWord(kind, c.project)}`} />
             {loading && <div className="dw-loading" role="status"><span className="spin" />Loading…</div>}
           </div> : !pvErr && <div className="dw-stage dw-empty" role="status"><span className="spin" />Loading…</div>}
           {(pv?.info?.warnings?.length ?? 0) > 0 && pv.kind === kind && <ul className="dw-warns">{pv.info.warnings.map((w: string) => <li key={w} className="status attention">! {w}</li>)}</ul>}
         </div>
         <div className="card dw-settings">
-          <h3>Sheet settings <span className="muted">· {KIND_WORD[kind]}</span></h3>
+          <h3>Sheet settings <span className="muted">· {kindWord(kind, c.project)}</span></h3>
           <div className="geo-form">
             <label><span>Sheet size</span>
               <select className="inp" value={sh.size} onChange={(e) => setSheet(kind, { size: e.target.value })} disabled={usesTemplate} aria-label="Sheet size">
@@ -318,7 +321,7 @@ export function DrawingSet({ c }: { c: Ctx }) {
             <label><span>Drawing number</span>
               <TextField value={sh.number} onCommit={(v) => setSheet(kind, { number: v.trim() })} placeholder={`automatic: ${cur && !sh.number ? cur.number : `${dr.number_prefix}-…`}`} aria-label="Drawing number" /></label>
             <label><span>Title</span>
-              <TextField value={sh.title} onCommit={(v) => setSheet(kind, { title: v })} placeholder={`automatic: ${KIND_WORD[kind]}`} aria-label="Drawing title" /></label>
+              <TextField value={sh.title} onCommit={(v) => setSheet(kind, { title: v })} placeholder={`automatic: ${kindWord(kind, c.project)}`} aria-label="Drawing title" /></label>
             <label><span>Status</span>
               <TextField value={sh.status} onCommit={(v) => setSheet(kind, { status: v })} placeholder={`automatic: ${dr.preliminary_mark ? "Preliminary" : "For information"}`} aria-label="Drawing status" /></label>
             <label><span>Title block / template</span>

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmt, type Json } from "../api";
 import { Register, Val } from "../components/Calc";
 import { safeName, saveBlob } from "../files";
-import { ProvisionalBanner } from "../workflow";
+import { AnalysisBanner, ProvisionalBanner } from "../workflow";
 import { DrawingSet, TitleBlock } from "./drawingset";
 import { ModulePage, Table, Trace, type Ctx } from "./common";
 
@@ -13,11 +13,21 @@ export const CASING_WORD: Record<string, string> = { barrel: "Barrel (radially s
 const ARRANGEMENT_WORD: Record<string, string> = { in_line: "In-line", back_to_back: "Back-to-back", double_flow: "Double flow", side_stream: "Side stream" };
 const arrangementWord = (a: string) => ARRANGEMENT_WORD[a] ?? String(a ?? "").replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 const cap = (s: string) => String(s ?? "").replace(/^./, (x) => x.toUpperCase());
+/** 0.6.5 machine types. */
+export const MACHINE_WORD: Record<string, string> = { between_bearing: "Between-bearing", overhung: "Overhung", integrally_geared: "Integrally geared" };
+const MACHINE_OPTIONS: [string, string, string][] = [
+  ["between_bearing", "Between-bearing – in-line or back-to-back", "Impellers on one shaft between two bearings, in one casing: the usual multistage process machine"],
+  ["overhung", "Overhung – single stage", "One impeller on the shaft end, axial suction and a volute discharge; bearings and thrust on the drive side"],
+  ["integrally_geared", "Integrally geared", "A bull gear drives up to four pinions, each with one or two impellers in volutes, every pinion at its own speed"]];
+const machineOf = (g: Json) => (g?.machine_type ?? "between_bearing") as string;
+/** The casing as text: the between-bearing types as words, the other machine types as the results give it. */
+export const casingText = (t: string) => (CASING_WORD[t] ? `${CASING_WORD[t]} casing` : cap(t));
 
 /** Layers in drawing order (back to front), with the name shown in the legend. */
 const LAYERS: [string, string][] = [["CASING", "Casing"], ["PASSAGE", "Diffusers & return channels"], ["IMPELLER", "Impellers"],
   ["SHAFT", "Shaft"], ["SEAL", "Seals"], ["BEARING", "Journal bearings"], ["NOZZLE", "Nozzles"], ["CENTRE", "Centre line"]];
 const LAYER_NAME = Object.fromEntries(LAYERS);
+const layerName = (l: string, g: Json) => (l === "PASSAGE" && machineOf(g) !== "between_bearing" ? "Diffusers & volutes" : LAYER_NAME[l] ?? l);
 const LAYER_ORDER = Object.fromEntries(LAYERS.map(([l], i) => [l, i]));
 const FILL: Record<string, number> = { CASING: 0.18, IMPELLER: 0.3, SHAFT: 0.28, SEAL: 0.35, BEARING: 0.35, NOZZLE: 0.22 };
 /** Colours for the downloaded SVG (white paper); the page itself uses the CSS variables --geo-*. */
@@ -124,14 +134,14 @@ function exportSvg(m: Model, g: Json, hidden: Set<string>, title: string): strin
   }
   out.push(`<text x="${v.x + fs}" y="${v.y + 1.6 * fs}" font-size="${fs * 1.15}" fill="#0c1a2b">${esc(title)}</text>`);
   out.push(`<text x="${v.x + fs}" y="${v.y + v.h - 0.8 * fs}" font-size="${fs * 0.9}" fill="#5b6878">z along the shaft from the coupling end (mm) · ${esc(
-    `${arrangementWord(g.arrangement)} · ${CASING_WORD[g.casing?.type] ?? g.casing?.type} casing`)} · preliminary geometry, not a vendor drawing</text>`);
+    `${arrangementWord(g.arrangement)} · ${casingText(g.casing?.type)}`)} · preliminary geometry, not a vendor drawing</text>`);
   const vb = `${v.x.toFixed(1)} ${v.y.toFixed(1)} ${v.w.toFixed(1)} ${v.h.toFixed(1)}`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${px}" height="${Math.round(px * v.h / v.w)}" ` +
     `font-family="IBM Plex Sans, Segoe UI, Arial, sans-serif" stroke-linejoin="round">\n<rect x="${v.x}" y="${v.y}" width="${v.w}" height="${v.h}" fill="#fff"/>\n${out.join("\n")}\n</svg>\n`;
 }
 
 // ------------------------------------------------------------------ cross-section view
-function CrossSection({ g, hidden, toggle }: { g: Json; hidden: Set<string>; toggle: (l: string) => void }) {
+function CrossSection({ g, hidden, toggle, ends, zText }: { g: Json; hidden: Set<string>; toggle: (l: string) => void; ends: [string, string]; zText: string }) {
   const m = useMemo(() => buildModel(g), [g]);
   const [view, setView] = useState<View | null>(null);
   const [hover, setHover] = useState<Shape | null>(null);
@@ -189,7 +199,7 @@ function CrossSection({ g, hidden, toggle }: { g: Json; hidden: Set<string>; tog
         <div className="geo-legend" role="group" aria-label="Layers">
           {m.layers.map((l) => <button key={l} className={`geo-layer ${hidden.has(l) ? "off" : ""}`} aria-pressed={!hidden.has(l)} onClick={() => toggle(l)}
             title={hidden.has(l) ? "Hidden: click to show" : "Shown: click to hide"}>
-            <i className={`geo-sw ${l}`} aria-hidden="true" />{LAYER_NAME[l] ?? l}<span className="geo-onoff">{hidden.has(l) ? "hidden" : ""}</span></button>)}
+            <i className={`geo-sw ${l}`} aria-hidden="true" />{layerName(l, g)}<span className="geo-onoff">{hidden.has(l) ? "hidden" : ""}</span></button>)}
         </div>
         <div className="geo-zoom">
           <button className="btn" onClick={() => zoom(1 / 1.4)} aria-label="Zoom in">+</button>
@@ -232,29 +242,29 @@ function CrossSection({ g, hidden, toggle }: { g: Json; hidden: Set<string>; tog
             <line x1={m.z0} y1={m.yBottom} x2={m.z1} y2={m.yBottom} strokeWidth={1} vectorEffect="non-scaling-stroke" />
             {ticks.map((t) => <g key={t}><line x1={t} y1={m.yBottom} x2={t} y2={m.yBottom + 0.6 * fs} strokeWidth={1} vectorEffect="non-scaling-stroke" />
               <text x={t} y={m.yBottom + 1.8 * fs} fontSize={fs * 0.92} textAnchor="middle">{t}</text></g>)}
-            <text x={m.z0} y={m.yBottom - 0.5 * fs} fontSize={fs * 0.92}>Drive end (coupling)</text>
-            <text x={m.z1} y={m.yBottom - 0.5 * fs} fontSize={fs * 0.92} textAnchor="end">Non-drive end</text>
+            <text x={m.z0} y={m.yBottom - 0.5 * fs} fontSize={fs * 0.92}>{ends[0]}</text>
+            <text x={m.z1} y={m.yBottom - 0.5 * fs} fontSize={fs * 0.92} textAnchor="end">{ends[1]}</text>
           </g>
         </svg>
       </div>
       <p className="geo-hover small" aria-live="polite">
-        {hover ? <><b>{hover.label}</b> <span className="muted">· {LAYER_NAME[hover.layer] ?? hover.layer}</span></>
-          : <span className="muted">Point at a part to see its name. Scroll to zoom, drag to move, double-click to zoom in, Fit to see the whole machine.</span>}
+        {hover ? <><b>{hover.label}</b> <span className="muted">· {layerName(hover.layer, g)}</span></>
+          : <span className="muted">Point at a part to see its name. Scroll to zoom, drag to move, double-click to zoom in, Fit to see the whole {machineOf(g) === "integrally_geared" ? "pinion" : "machine"}.</span>}
       </p>
-      <p className="muted small" style={{ marginTop: 0 }}>Full section: upper half as calculated, lower half mirrored about the shaft centre line. z runs along the shaft
-        from the coupling end; ruler in mm. {nozzleCount} nozzles, drawn on the side they point to.</p>
+      <p className="muted small" style={{ marginTop: 0 }}>Full section: upper half as calculated, lower half mirrored about the shaft centre line. {zText}; ruler in mm.
+        {" "}{nozzleCount} nozzle{nozzleCount === 1 ? "" : "s"}, drawn on the side they point to.</p>
     </div>
   );
 }
 
 // ------------------------------------------------------------------ inputs
-type Field = { key: string; label: string; unit: string; auto?: (g: Json) => number | undefined; nd?: number; hint?: string };
+type Field = { key: string; label: string; unit: string; auto?: (g: Json) => number | undefined; nd?: number; hint?: string; bbOnly?: boolean };
 const FIELDS: Field[] = [
   { key: "diffuser_ratio", label: "Diffuser ratio D3/D2", unit: "", nd: 2, hint: "1.4–1.8 is usual for vaneless diffusers" },
   { key: "design_pressure_bara", label: "Design pressure", unit: "bara", auto: (g) => g.casing.design_pressure_bara, nd: 1, hint: "Automatic: 1.1 × the highest of settle-out and every case's discharge pressure" },
   { key: "design_temperature_c", label: "Design temperature", unit: "°C", auto: (g) => g.casing.design_temperature_c, nd: 0, hint: "Automatic: highest discharge temperature + 15 °C" },
-  { key: "casing_id_mm", label: "Casing bore", unit: "mm", auto: (g) => g.casing.required_bore_mm, nd: 0, hint: "Automatic: largest stator diameter + 2 × 10 mm gap" },
-  { key: "casing_length_mm", label: "Casing length", unit: "mm", auto: (g) => g.casing.length_mm, nd: 0, hint: "Automatic: from the rotor (seal to seal plus end covers)" },
+  { key: "casing_id_mm", label: "Casing bore", unit: "mm", auto: (g) => g.casing.required_bore_mm, nd: 0, hint: "Automatic: largest stator diameter + 2 × 10 mm gap", bbOnly: true },
+  { key: "casing_length_mm", label: "Casing length", unit: "mm", auto: (g) => g.casing.length_mm, nd: 0, hint: "Automatic: from the rotor (seal to seal plus end covers)", bbOnly: true },
   { key: "corrosion_allowance_mm", label: "Corrosion allowance", unit: "mm", nd: 1 },
   { key: "weld_efficiency", label: "Weld joint efficiency", unit: "", nd: 2, hint: "1.0 for a forged or fully radiographed shell" },
   { key: "suction_nozzle_velocity_m_s", label: "Suction nozzle velocity, target", unit: "m/s", nd: 0 },
@@ -269,29 +279,64 @@ function GeometryInputs({ c, g }: { c: Ctx; g: Json | null }) {
   const set = (patch: Json) => c.setProject({ ...c.project, geometry: { ...val, ...patch } });
   const range = (k: string): [number | undefined, number | undefined] => [def[k]?.minimum, def[k]?.maximum];
   const nullable = (k: string) => !!def[k]?.anyOf?.some((p: Json) => p.type === "null");
-  const isAuto = Object.keys(defaults).every((k) => (val[k] ?? null) === (defaults[k] ?? null));
-  const autoType = g ? (CASING_WORD[g.casing.type] ?? g.casing.type) : "";
+  // the machine type is a choice, not an automatic value: Reset keeps it
+  const resettable = Object.keys(defaults).filter((k) => k !== "machine_type");
+  const isAuto = resettable.every((k) => (val[k] ?? null) === (defaults[k] ?? null));
+  const mt: string = val.machine_type ?? "between_bearing";
+  const bb = mt === "between_bearing";
+  const sameType = !!g && machineOf(g) === mt;   // results of the selected type (else the automatic values are not known yet)
+  const autoType = g && sameType && bb ? (CASING_WORD[g.casing.type] ?? g.casing.type) : "";
+  const train = c.project?.train ?? {};
+  const motorRpm = 120 * (train.line_frequency_hz ?? 50) / (train.motor_poles ?? 2);
+  const nImp: number = g?.stages?.length && machineOf(g) !== "overhung" ? g.stages.length : 0;
+  const numField = (key: string, label: string, unit: string, ph: string, hint: string, opts: { lo?: number; hi?: number; int?: boolean }) => {
+    const v = val[key];
+    const out = typeof v === "number" && ((opts.lo !== undefined && v < opts.lo) || (opts.hi !== undefined && v > opts.hi) || (opts.int && !Number.isInteger(v)));
+    return <label key={key}>
+      <span>{label}{unit && <span className="u"> ({unit})</span>}</span>
+      <input className="inp" type="number" step={opts.int ? 1 : "any"} value={v ?? ""} placeholder={ph} min={opts.lo} max={opts.hi} aria-label={`${label}${unit ? ` (${unit})` : ""}`}
+        onChange={(e) => set({ [key]: e.target.value === "" ? null : parseFloat(e.target.value) })} />
+      {out ? <small className="status attention">{opts.int ? `A whole number ${opts.lo}–${opts.hi}` : `Above ${opts.lo}${unit ? ` ${unit}` : ""}`}: the run will not accept it</small>
+        : <small className="muted">{hint}</small>}
+    </label>;
+  };
   return (
     <div className="card" data-testid="geo-inputs">
       <h3>Geometry inputs</h3>
       <p className="muted small">Leave a field blank for the automatic value, shown in grey. Changes take effect on the next run.</p>
+      <div className="geo-form geo-machine">
+        <label><span>Machine type</span>
+          <select className="inp" value={mt} data-testid="geo-machine-type" onChange={(e) => set({ machine_type: e.target.value })}>
+            {MACHINE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          <small className="muted">{MACHINE_OPTIONS.find((o) => o[0] === mt)?.[2]}</small></label>
+        {mt === "integrally_geared" && <>
+          {numField("pinions", "Pinions", "", `automatic${nImp ? `: ${Math.min(4, Math.ceil(nImp / 2))}` : ""}`,
+            "Blank: two impellers per pinion. At most two impellers per pinion, so a smaller number is raised", { lo: 1, hi: 4, int: true })}
+          {numField("bull_gear_rpm", "Bull gear speed", "rpm", `automatic: ${fmt(sameType && g.gearbox ? g.gearbox.bull_gear_rpm : motorRpm, 0)}`,
+            `Blank: motor synchronous speed (${fmt(train.line_frequency_hz ?? 50, 0)} Hz, ${train.motor_poles ?? 2} poles)`, { lo: 0 })}
+        </>}
+      </div>
+      {!bb && <p className="muted small" style={{ margin: "10px 0 0" }}>Rotordynamics, bearings and the mechanical checks still use the between-bearing rotor: for this
+        machine type they are marked as not valid. The geometry and the drawings follow the type.</p>}
+      <h4 className="geo-sub">Casing, {bb ? "stator" : "volutes"} and nozzles</h4>
       <div className="geo-form">
-        <label><span>Casing type</span>
+        {bb && <label><span>Casing type</span>
           <select className="inp" value={val.casing_type ?? "auto"} onChange={(e) => set({ casing_type: e.target.value })}>
             <option value="auto">Automatic{autoType ? ` (now: ${autoType})` : ""}</option>
             <option value="barrel">Barrel (radially split)</option>
             <option value="horizontal_split">Horizontally split</option></select>
-          <small className="muted">Automatic: barrel when the datasheet says radial split, above 70 bara, or hydrogen partial pressure above 13.8 bar</small></label>
-        {FIELDS.map((f) => {
+          <small className="muted">Automatic: barrel when the datasheet says radial split, above 70 bara, or hydrogen partial pressure above 13.8 bar</small></label>}
+        {FIELDS.filter((f) => bb || !f.bbOnly).map((f) => {
           const v = val[f.key];
           const [lo, hi] = range(f.key);
           const out = typeof v === "number" && ((lo !== undefined && v < lo) || (hi !== undefined && v > hi));
-          const auto = g && f.auto ? f.auto(g) : undefined;
+          const auto = g && sameType && f.auto ? f.auto(g) : undefined;
+          const label = f.key === "volute_velocity_m_s" && !bb ? "Volute throat velocity" : f.label;
           const ph = nullable(f.key) ? (auto !== undefined ? `automatic: ${fmt(auto, f.nd ?? 1)}` : "automatic") : `default ${fmt(defaults[f.key], f.nd ?? 1)}`;
-          const tooSmall = f.key === "casing_id_mm" && g && typeof v === "number" && v < g.casing.required_bore_mm;
+          const tooSmall = f.key === "casing_id_mm" && g && sameType && typeof v === "number" && v < g.casing.required_bore_mm;
           return <label key={f.key}>
-            <span>{f.label}{f.unit && <span className="u"> ({f.unit})</span>}</span>
-            <input className="inp" type="number" step="any" value={v ?? ""} placeholder={ph} min={lo} max={hi} aria-label={`${f.label}${f.unit ? ` (${f.unit})` : ""}`}
+            <span>{label}{f.unit && <span className="u"> ({f.unit})</span>}</span>
+            <input className="inp" type="number" step="any" value={v ?? ""} placeholder={ph} min={lo} max={hi} aria-label={`${label}${f.unit ? ` (${f.unit})` : ""}`}
               onChange={(e) => {
                 const raw = e.target.value;
                 set({ [f.key]: raw === "" ? (nullable(f.key) ? null : defaults[f.key]) : parseFloat(raw) });
@@ -303,7 +348,7 @@ function GeometryInputs({ c, g }: { c: Ctx; g: Json | null }) {
         })}
       </div>
       <div className="row" style={{ marginTop: 14, marginBottom: 0 }}>
-        <button className="btn" disabled={isAuto} onClick={() => c.setProject({ ...c.project, geometry: { ...defaults } })}>Reset to automatic</button>
+        <button className="btn" disabled={isAuto} onClick={() => c.setProject({ ...c.project, geometry: { ...defaults, machine_type: mt } })}>Reset to automatic</button>
         <button className="btn primary" disabled={c.running || !c.stale} onClick={() => c.run(c.project)}>{c.running ? "Running…" : "Run again"}</button>
         <span className="muted small">{c.stale ? "The inputs changed since the last run: run again to update the drawing." : "The drawing is up to date with these inputs."}</span>
       </div>
@@ -327,17 +372,24 @@ export function DrawingsPage(c: Ctx) {
   const g: Json = c.results?.geometry ?? null;
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const toggle = (l: string) => setHidden((h) => { const n = new Set(h); if (n.has(l)) n.delete(l); else n.add(l); return n; });
-  const model = useMemo(() => (g?.outline?.length ? buildModel(g) : null), [g]);
+  const mt = machineOf(g);
+  const pins: Json[] = mt === "integrally_geared" ? g?.pinions ?? [] : [];
+  const [pinSel, setPinSel] = useState(0);
+  const pk = Math.min(pinSel, Math.max(0, pins.length - 1));
+  const pin: Json = pins[pk] ?? null;
+  // the drawn geometry: the machine, or one pinion of an integrally geared machine with its own nozzles
+  const gv: Json = useMemo(() => (g && pin ? { ...g, outline: pin.outline, nozzles: (g.nozzles ?? []).filter((n: Json) => n.pinion === pin.pinion) } : g), [g, pin]);
+  const model = useMemo(() => (gv?.outline?.length ? buildModel(gv) : null), [gv]);
   const checks: Json[] = g?.checks ?? [];
   const nBad = checks.filter((k) => k.status !== "pass").length;
-  const title = `${c.project?.name ?? "Compressor"} – cross-section`;
+  const title = `${c.project?.name ?? "Compressor"} – cross-section${pin ? `, pinion ${pin.pinion}` : ""}`;
   const file = safeName(c.project?.name ?? "compressor");
   const downloadJson = () => { const { trace: _t, ...rest } = g; void _t; saveBlob(new Blob([JSON.stringify(rest, null, 1)], { type: "application/json" }), `${file}_geometry.json`); };
-  const downloadSvg = () => model && saveBlob(new Blob([exportSvg(model, g, hidden, title)], { type: "image/svg+xml" }), `${file}_cross_section.svg`);
+  const downloadSvg = () => model && saveBlob(new Blob([exportSvg(model, gv, hidden, title)], { type: "image/svg+xml" }), `${file}_cross_section${pin ? `_pinion_${pin.pinion}` : ""}.svg`);
   const note = <p className="muted small geo-note">The drawings (DXF, DWG, PDF) are in the Drawings tab; the STEP 3D model follows in a later release.</p>;
-  const lead = <>The geometry model of the machine – stator, casing, nozzles, rotor and bearings – built from the design results, and the drawing set made
-    from it: general arrangement, cross-section, rotor, stator and nozzle schedule as DXF, DWG or PDF. Preliminary: for proposals, layout and checks,
-    not the vendor's detailed design.</>;
+  const lead = <>The geometry model of the machine – between-bearing, overhung or integrally geared: stator or volutes, casing, nozzles, rotor and
+    bearings – built from the design results, and the drawing set made from it: general arrangement, cross-section, rotor, stator and nozzle schedule
+    as DXF, DWG or PDF. Preliminary: for proposals, layout and checks, not the vendor's detailed design.</>;
   const titleTab = { id: "titleblock", label: "Title block & templates", body: () => <TitleBlock c={c} /> };
 
   if (!g) {
@@ -351,7 +403,14 @@ export function DrawingsPage(c: Ctx) {
       titleTab]} />;
   }
   const cs = g.casing, dims = g.dimensions, ms = g.masses;
-  const auto = (c.project.geometry?.casing_type ?? "auto") === "auto";
+  const bb = mt === "between_bearing";
+  const auto = bb && (c.project.geometry?.casing_type ?? "auto") === "auto";
+  const nSec = new Set(g.stages.map((s: Json) => s.section)).size;
+  const nImp = g.stages.length;
+  const ends: [string, string] = mt === "integrally_geared" && pin ? [`Stage ${pin.stages[0]} impeller`, pin.stages.length > 1 ? `Stage ${pin.stages[1]} impeller` : "Shaft end"]
+    : mt === "overhung" ? ["Drive end (coupling)", "Suction"] : ["Drive end (coupling)", "Non-drive end"];
+  const zText = mt === "integrally_geared" ? `z runs along pinion ${pin?.pinion ?? 1} from the stage ${pin?.stages?.[0] ?? 1} end; the bull gear and the gearbox are on the general arrangement`
+    : "z runs along the shaft from the coupling end";
   const exportBtns = <span className="row geo-export" style={{ margin: 0 }}>
     <button className="btn" onClick={downloadJson}>Download geometry (JSON)</button>
     <button className="btn" onClick={downloadSvg} disabled={!model}>Download cross-section (SVG)</button></span>;
@@ -360,11 +419,21 @@ export function DrawingsPage(c: Ctx) {
     <div className="card">
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
         <h3 style={{ margin: 0 }}>Cross-section</h3>
-        <span className="geo-caption" data-testid="geo-caption"><b>{arrangementWord(g.arrangement)}</b> · {CASING_WORD[cs.type] ?? cs.type} casing{auto ? " (chosen automatically)" : ""}
-          {" "}· bore {fmt(cs.inner_diameter_mm, 0)} × {fmt(cs.length_mm, 0)} mm · {fmt(ms.total_kg / 1000, 1)} t · {g.stages.length} impellers in {new Set(g.stages.map((s: Json) => s.section)).size} section{new Set(g.stages.map((s: Json) => s.section)).size > 1 ? "s" : ""}</span>
+        {bb ? <span className="geo-caption" data-testid="geo-caption"><b>{arrangementWord(g.arrangement)}</b> · {casingText(cs.type)}{auto ? " (chosen automatically)" : ""}
+          {" "}· bore {fmt(cs.inner_diameter_mm, 0)} × {fmt(cs.length_mm, 0)} mm · {fmt(ms.total_kg / 1000, 1)} t · {nImp} impellers in {nSec} section{nSec > 1 ? "s" : ""}</span>
+          : <span className="geo-caption" data-testid="geo-caption"><b>{MACHINE_WORD[mt] ?? cap(mt)}</b>
+            {String(cs.type ?? "").toLowerCase().startsWith((MACHINE_WORD[mt] ?? mt).toLowerCase()) ? <> · {String(cs.type).slice((MACHINE_WORD[mt] ?? mt).length).trim().replace(/^\((.*)\)$/, "$1")}</> : <> · {casingText(cs.type)}</>}
+            {pin ? <>{" "}· <b>pinion {pin.pinion} of {pins.length}</b>: {fmt(pin.speed_rpm, 0)} rpm, ratio {fmt(pin.ratio, 2)}, stage{pin.stages.length > 1 ? "s" : ""} {pin.stages.join(" + ")}</>
+              : <>{" "}· {fmt(g.stages[0]?.volute_outer_mm, 0)} mm volute</>}
+            {" "}· {fmt(ms.total_kg / 1000, 1)} t · {nImp} impeller{nImp > 1 ? "s" : ""}</span>}
       </div>
+      {pins.length > 0 && <div className="geo-pins row" role="group" aria-label="Pinion" data-testid="geo-pinions">
+        <span className="muted small">Pinion</span>
+        {pins.map((p, i) => <button key={p.pinion} className={`geo-layer geo-pin ${i === pk ? "on" : ""}`} aria-pressed={i === pk} onClick={() => setPinSel(i)}>
+          {i === pk && <i aria-hidden="true">●</i>}Pinion {p.pinion} · stage{p.stages.length > 1 ? "s" : ""} {p.stages.join(", ")} · {fmt(p.speed_rpm, 0)} rpm</button>)}
+      </div>}
       {c.stale && <p className="status attention small">The inputs changed since the last run: the drawing shows the last run.</p>}
-      {model ? <CrossSection g={g} hidden={hidden} toggle={toggle} /> : <p className="muted">No outline in these results.</p>}
+      {model ? <CrossSection g={gv} hidden={hidden} toggle={toggle} ends={ends} zText={zText} /> : <p className="muted">No outline in these results.</p>}
       <div className="row" style={{ marginTop: 8, marginBottom: 0 }}>{exportBtns}{note}</div>
     </div>
     <div style={{ marginTop: 14 }}><ProvisionalBanner project={c.project} open={(id) => c.open?.(id)} /></div>
@@ -373,32 +442,63 @@ export function DrawingsPage(c: Ctx) {
   const tables = () => <>
     <div className="grid" style={{ marginTop: 0 }}>
       <div className="card"><h3>Casing</h3>
-        {kv([["Type", <>{CASING_WORD[cs.type] ?? cs.type}{auto ? <span className="muted"> (automatic)</span> : null}</>],
+        {bb ? kv([["Type", <>{CASING_WORD[cs.type] ?? cs.type}{auto ? <span className="muted"> (automatic)</span> : null}</>],
           ["Bore (inner diameter)", <V l="Casing bore mm" v={cs.inner_diameter_mm} />, "mm"], ["Outer diameter", <V l="Casing outer diameter mm" v={cs.outer_diameter_mm} />, "mm"],
           ["Shell thickness", <V l="Shell thickness mm" v={cs.shell_mm} />, "mm"], ["End cover thickness", <V l="End cover mm" v={cs.end_cover_mm} />, "mm"],
           ["Length over end covers", <V l="Casing length mm" v={cs.length_mm} />, "mm"], ["Material", cs.material],
           ["Design pressure", <V l="Design pressure bara" v={cs.design_pressure_bara} nd={1} />, "bara"], ["Design temperature", fmt(cs.design_temperature_c, 0), "°C"],
           ["Allowable stress", <V l="Allowable stress MPa" v={cs.allowable_mpa} />, "MPa"],
           ["Hoop stress, corroded wall", <span className={cs.hoop_stress_mpa > cs.allowable_mpa * 1.0001 ? "status fail" : ""}>{fmt(cs.hoop_stress_mpa, 0)}</span>, "MPa"],
-          ["Bore the stator needs", fmt(cs.required_bore_mm, 0), "mm"], ["Flange class (ASME B16.5)", `Class ${cs.flange_class}`]])}
+          ["Bore the stator needs", fmt(cs.required_bore_mm, 0), "mm"], ["Flange class (ASME B16.5)", `Class ${cs.flange_class}`]])
+          : kv([["Machine type", MACHINE_WORD[mt] ?? cap(mt)], ["Type", cap(cs.type)],
+            ["Volute outer diameter, largest", <V l="Volute outer diameter mm" v={cs.outer_diameter_mm} />, "mm"],
+            ["Volute wall, largest", <V l="Volute wall mm" v={cs.shell_mm} />, "mm"],
+            [mt === "integrally_geared" ? "Gearbox depth" : "Casing length", <V l="Casing length mm" v={cs.length_mm} />, "mm"], ["Material", cs.material],
+            ["Design pressure", <V l="Design pressure bara" v={cs.design_pressure_bara} nd={1} />, "bara"], ["Design temperature", fmt(cs.design_temperature_c, 0), "°C"],
+            ["Allowable stress", <V l="Allowable stress MPa" v={cs.allowable_mpa} />, "MPa"], ["Flange class (ASME B16.5)", `Class ${cs.flange_class}`]])}
+        {!bb && <p className="muted small">The volute wall stress is in the Checks tab.</p>}
       </div>
       <div className="grid" style={{ marginTop: 0, gridTemplateColumns: "1fr" }}>
         <div className="card"><h3>Overall dimensions</h3>
-          {kv([["Length overall (shaft + 400 mm)", fmt(dims.length_mm, 0), "mm"], ["Casing length", fmt(dims.casing_length_mm, 0), "mm"], ["Width", fmt(dims.width_mm, 0), "mm"],
+          {kv([[bb ? "Length overall (shaft + 400 mm)" : mt === "integrally_geared" ? "Length overall (gearbox width)" : "Length overall", fmt(dims.length_mm, 0), "mm"],
+            [mt === "integrally_geared" ? "Gearbox depth" : "Casing length", fmt(dims.casing_length_mm, 0), "mm"], ["Width", fmt(dims.width_mm, 0), "mm"],
             ["Height above the centre line", fmt(dims.height_above_centre_mm, 0), "mm"], ["Overall height", fmt(dims.overall_height_mm, 0), "mm"],
-            ["Bearing span", fmt(dims.bearing_span_mm, 0), "mm"]])}</div>
+            [mt === "integrally_geared" ? "Bearing span, pinion 1" : "Bearing span", fmt(dims.bearing_span_mm, 0), "mm"]])}</div>
         <div className="card"><h3>Masses (estimates)</h3>
-          {kv([["Rotor", fmt(ms.rotor_kg, 0), "kg"], ["Stator (diaphragms)", fmt(ms.stator_kg, 0), "kg"], ["Bundle (rotor + stator)", fmt(ms.bundle_kg, 0), "kg"],
+          {bb ? kv([["Rotor", fmt(ms.rotor_kg, 0), "kg"], ["Stator (diaphragms)", fmt(ms.stator_kg, 0), "kg"], ["Bundle (rotor + stator)", fmt(ms.bundle_kg, 0), "kg"],
             ["Casing with end covers", fmt(ms.casing_kg, 0), "kg"], ["Total, with 10 % of the casing for attachments", <b>{fmt(ms.total_kg, 0)}</b>, "kg"],
-            ["Casing centre of gravity, z", fmt(ms.casing_cog_z_mm, 0), "mm"]])}</div>
+            ["Casing centre of gravity, z", fmt(ms.casing_cog_z_mm, 0), "mm"]])
+            : kv([[mt === "integrally_geared" ? "Rotors (pinions and bull gear)" : "Rotor", fmt(ms.rotor_kg, 0), "kg"],
+              ...(mt === "integrally_geared" ? [["Pinions", fmt(ms.bundle_kg, 0), "kg"] as [string, ReactNode, string]] : []),
+              ["Volutes", fmt(ms.stator_kg, 0), "kg"], [mt === "integrally_geared" ? "Volutes and gearbox casing" : "Volute and bearing housing", fmt(ms.casing_kg, 0), "kg"],
+              [mt === "integrally_geared" ? "Total, with 20 % for attachments" : "Total, with 25 % of the casing for attachments", <b>{fmt(ms.total_kg, 0)}</b>, "kg"]])}</div>
       </div>
     </div>
-    <div className="card" style={{ marginTop: 14 }}><h3>Stages</h3>
+    {bb ? <div className="card" style={{ marginTop: 14 }}><h3>Stages</h3>
       <Table rows={g.stages} cols={[["Stage", (s) => String(s.stage)], ["Section", (s) => String(s.section)],
         ["Flow direction", (s) => (s.direction < 0 ? "toward DE" : "toward NDE")], ["Impeller tip D2 mm", (s) => s.D2_mm, 0], ["Tip width b2 mm", (s) => s.b2_mm, 1],
         ["Diffuser outlet D3 mm", (s) => s.D3_mm, 0], ["Exit", (s) => cap(s.exit)], ["Stator outer diameter mm", (s) => s.stator_outer_mm, 0]]} />
       <p className="muted small">DE drive (coupling) end · NDE non-drive end. Stages flowing toward DE belong to a back-to-back section and are drawn mirrored.</p>
-    </div>
+    </div> : <div className="card" style={{ marginTop: 14 }} data-testid="geo-volutes"><h3>Volutes</h3>
+      <Table rows={g.stages} cols={[["Stage", (s) => String(s.stage)], ...(mt === "integrally_geared" ? [["Pinion", (s: Json) => String(s.pinion ?? "–")] as [string, (r: Json) => unknown]] : []),
+        ["Impeller tip D2 mm", (s) => s.D2_mm, 0], ["Diffuser outlet D3 mm", (s) => s.D3_mm, 0], ["Throat area mm²", (s) => s.volute_throat_mm2, 0],
+        ["Section diameter mm", (s) => s.volute_section_mm, 0], ["Volute outer diameter mm", (s) => s.volute_outer_mm, 0], ["Throat velocity m/s", (s) => s.volute_velocity_m_s, 1]]} />
+      <p className="muted small">Vaneless diffuser to D3, then an external volute of circular section growing linearly with the angle from the tongue to the throat;
+        tangential discharge.</p>
+    </div>}
+    {pins.length > 0 && <div className="grid" style={{ marginTop: 14 }}>
+      <div className="card" data-testid="geo-pinion-table"><h3>Pinions</h3>
+        <Table rows={pins} cols={[["Pinion", (p) => String(p.pinion)], ["Stages", (p) => p.stages.join(", ")], ["Speed rpm", (p) => p.speed_rpm, 0],
+          ["Ratio", (p) => p.ratio, 2], ["Power kW", (p) => p.power_kw, 0], ["Impeller tips D2 mm", (p) => p.D2_mm.map((d: number) => fmt(d, 0)).join(" / ")],
+          ["Pitch diameter mm", (p) => p.pitch_diameter_mm, 0]]} />
+        <p className="muted small">Each pinion keeps the design tip speed: its first impeller is sized for the same flow coefficient, the second turns at the same pinion speed.</p>
+      </div>
+      <div className="card" data-testid="geo-gearbox"><h3>Gearbox</h3>
+        {kv([["Bull gear pitch diameter", fmt(g.gearbox.bull_gear_mm, 0), "mm"], ["Bull gear speed", fmt(g.gearbox.bull_gear_rpm, 0), "rpm"],
+          ["Face width", fmt(g.gearbox.face_width_mm, 0), "mm"], ["Pitch-line velocity", fmt(g.gearbox.pitch_velocity_m_s, 0), "m/s"],
+          ["Gearbox width", fmt(g.gearbox.width_mm, 0), "mm"], ["Gearbox height", fmt(g.gearbox.height_mm, 0), "mm"], ["Gearbox depth", fmt(g.gearbox.depth_mm, 0), "mm"]])}
+      </div>
+    </div>}
     <div className="card" style={{ marginTop: 14 }}><h3>Nozzles</h3>
       <Table rows={g.nozzles} rowClass={(n) => (n.velocity_m_s > 1.15 * n.target_m_s ? "attention" : "")} cols={[["Service", (n) => n.service],
         ["Size (inch)", (n) => `${n.nps_in}"`], ["Flange", (n) => `Class ${n.class}`], ["Flow m³/h", (n) => n.flow_m3_h, 0], ["Velocity m/s", (n) => n.velocity_m_s, 1],
@@ -414,7 +514,7 @@ export function DrawingsPage(c: Ctx) {
           <li key={i} className={k.status}><span className={`geo-st ${k.status}`}><i aria-hidden="true">{ic}</i>{w}</span><b>{k.item}</b><span>{k.text}</span></li>); })}</ul>}
     <p className="muted small">These checks belong to the geometry model; the casing check repeats the hoop stress of the shell with the corrosion allowance removed.</p></div>;
 
-  return <ModulePage title="Drawings & 3D model" lead={lead} extra={<Register traces={[g.trace]} />}
+  return <><AnalysisBanner results={c.results} /><ModulePage title="Drawings & 3D model" lead={lead} extra={<Register traces={[g.trace]} />}
     tabs={[
       { id: "drawings", label: "Drawings", body: () => <DrawingSet c={c} /> },
       { id: "section", label: "Cross-section", body: section },
@@ -423,5 +523,5 @@ export function DrawingsPage(c: Ctx) {
       { id: "checks", label: "Checks", badge: nBad || "", body: checkList },
       { id: "how", label: "How it is calculated", body: () => <Trace trace={g.trace} /> },
       titleTab,
-    ]} />;
+    ]} /></>;
 }

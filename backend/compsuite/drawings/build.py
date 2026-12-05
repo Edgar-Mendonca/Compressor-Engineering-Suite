@@ -16,7 +16,7 @@ from compsuite.core.paths import data_dir
 from compsuite.drawings import templates
 from compsuite.drawings.sheet import (SCALES, TB_H, TB_W, Layout, best_region, builtin_title, fill_template, frame, mark, new_doc,
                                       place, scale_text, setup, sheet_wh)
-from compsuite.drawings.views import BUILD, CODES, TITLES, M
+from compsuite.drawings.views import CODES, TITLES, M, builder
 
 AUTO_SIZES = ["A3", "A2", "A1", "A0"]
 
@@ -36,7 +36,7 @@ def fields(project, res, kind: str, size: str, s: float) -> dict:
     ms = res["geometry"]["masses"]
     mass = {"gad": ms["total_kg"], "section": ms["total_kg"], "rotor": ms["rotor_kg"], "stator": ms["stator_kg"]}.get(kind)
     return {"COMPANY": d.company, "CLIENT": d.client, "PROJECT": project.name, "PROJECT_NO": d.project_no, "TAG": d.equipment_tag,
-            "TITLE": sh.title or TITLES[kind], "DWG_NO": sh.number or f"{d.number_prefix}-{CODES[kind]}", "REV": revs[-1]["rev"],
+            "TITLE": sh.title or ("Volutes" if kind == "stator" and project.geometry.machine_type != "between_bearing" else TITLES[kind]), "DWG_NO": sh.number or f"{d.number_prefix}-{CODES[kind]}", "REV": revs[-1]["rev"],
             "SCALE": scale_text(s) if kind != "nozzles" else "-", "SIZE": size, "DATE": revs[-1]["date"] or time.strftime("%Y-%m-%d"),
             "SHEET": f"{kinds.index(kind) + 1 if kind in kinds else 1} of {len(kinds)}", "DRAWN": d.drawn_by, "CHECKED": d.checked_by,
             "APPROVED": d.approved_by, "STATUS": sh.status or ("Preliminary" if d.preliminary_mark else "For information"),
@@ -51,7 +51,7 @@ def build(project, res, kind: str):
         raise KeyError(kind)
     m = M(project, res)
     first = d.projection == "first"
-    lay: Layout = BUILD[kind](m, first)
+    lay: Layout = builder(project, kind)(m, first)
     warn = []
     tid = sh.template or d.template or "builtin"
     tpl = templates.get(tid) if tid != "builtin" else None

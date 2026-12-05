@@ -630,6 +630,10 @@ class GeometryInputs(BaseModel):
     volute_velocity_m_s: float = Field(25.0, ge=5, le=80)
     casing_id_mm: Optional[float] = Field(None, description="Blank = from the stator")
     casing_length_mm: Optional[float] = Field(None, description="Blank = from the rotor")
+    machine_type: Literal["between_bearing", "overhung", "integrally_geared"] = Field(
+        "between_bearing", description="Between-bearing (in-line / back-to-back), overhung (single stage) or integrally geared")
+    pinions: Optional[int] = Field(None, ge=1, le=4, description="Integrally geared: pinions; blank = two impellers per pinion")
+    bull_gear_rpm: Optional[float] = Field(None, gt=0, description="Integrally geared: bull gear (driver) speed; blank = motor synchronous speed")
 
 
 SheetSize = Literal["auto", "A0", "A1", "A2", "A3", "A4"]

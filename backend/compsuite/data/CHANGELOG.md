@@ -3,6 +3,14 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.5 - 2026-12-05
+- **Machine type**: between-bearing (in-line / back-to-back), **overhung** (single stage) or **integrally geared**, chosen on the geometry inputs
+- **Overhung machines**: impeller on the shaft end, axial suction, vaneless diffuser and volute with tangential discharge, bearing housing with both bearings on the drive side; overhang and volute wall checked
+- **Integrally geared machines**: bull gear and up to four pinions with one or two impellers each; each pinion at its own speed (tip speed kept, impellers resized for the flow), gear ratios, pitch diameters and pitch-line velocity; bull gear at the motor speed or as entered
+- **Volutes** sized from the swirl leaving the diffuser, drawn as spirals; volute table per stage
+- **Drawings for both types**: general arrangement (front view with pinions and plan for geared machines; elevation and end view for overhung), sections per pinion, pinion rotors, volutes, nozzle schedule
+- Rotordynamic, thrust and torsional results are marked **not valid** for these types until their own models come (0.6.6)
+
 ## 0.6.4 - 2026-12-05
 - **Drawing set** made from the machine geometry: general arrangement (elevation, plan, end view), cross-section with parts list, rotor, stator and nozzle schedule – dimensioned, to scale, with a title block and revisions
 - **DXF, PDF and DWG**: DXF with layers, real dimensions and hatches; vector PDF at true paper size (one drawing or the whole set in one file); DWG through the free ODA File Converter (install it once; CentriForge finds it or you give its path)

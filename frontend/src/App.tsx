@@ -10,7 +10,7 @@ import * as P from "./pages/Pages";
 import { DashboardPage } from "./pages/Dashboard";
 import { checksFor, counts } from "./pages/common";
 import { DrawingsPage, geometryDot } from "./pages/drawings";
-import { PROVISIONAL_STAGES, ProvisionalBanner, ScopeSwitcher, StageBar, StageFoot, stageOfPage, useStages } from "./workflow";
+import { ANALYSIS_NOTE_STAGES, AnalysisBanner, PROVISIONAL_STAGES, ProvisionalBanner, ScopeSwitcher, StageBar, StageFoot, stageOfPage, useStages } from "./workflow";
 /** The case book as far as it changes the results: only in bundle analysis, without the case picked and the machine decision. */
 const bookRunKey = (b: Json) => (b?.bundle_analysis ? { ...b, active_case: undefined, source: undefined,
   bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) } : undefined);
@@ -278,6 +278,7 @@ export default function App() {
             <div className="content">
               {error && <div className="error">{error}</div>}
               {project && stage && PROVISIONAL_STAGES.includes(stage.id) && <ProvisionalBanner project={project} open={open} />}
+              {project && stage && ANALYSIS_NOTE_STAGES.includes(stage.id) && <AnalysisBanner results={results} />}
               <Suspense fallback={<p className="muted">Loading module…</p>}>
                 {project && schema && current ? (current.id === "dashboard" ? <DashboardPage {...ctx} open={open} stale={stale} stages={stages} />
                   : current.id === "theory" ? <><h2>Theory handbook</h2><p className="lead">How each module calculates: the method, the key formulas, what each check means and the limits. Click any result with a small ƒ to see its own formula and numbers.</p>

@@ -3,7 +3,7 @@ import { fmt, type Json } from "../api";
 import { MODULES } from "../modules";
 import { checksFor, counts, Kpis, Table, type Ctx, type Kpi } from "./common";
 import { StageOverview, type StageInfo } from "../workflow";
-import { CASING_WORD } from "./drawings";
+import { CASING_WORD, MACHINE_WORD } from "./drawings";
 
 /** The page for each checklist module id, from the module list. */
 export function pageForCheck(mod: string): string | undefined {
@@ -37,8 +37,11 @@ export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: bool
         Math.min(...sm) < (project?.criteria?.surge_margin_min ?? 0.1) ? "fail" : "pass"],
       ["Speed range rpm", `${fmt(Math.min(...sp), 0)}–${fmt(Math.max(...sp), 0)}`, s && `rated ${fmt(s.speed_rpm, 0)} rpm`],
       ["Configuration", s?.configuration ?? "–"],
-      ...(r.geometry ? [["Casing bore × length mm", `${fmt(r.geometry.casing.inner_diameter_mm, 0)} × ${fmt(r.geometry.casing.length_mm, 0)}`,
-        `${CASING_WORD[r.geometry.casing.type] ?? r.geometry.casing.type} · total mass ${fmt(r.geometry.masses.total_kg / 1000, 1)} t`]] : []),
+      ...(r.geometry ? [(r.geometry.machine_type ?? "between_bearing") === "between_bearing"
+        ? ["Casing bore × length mm", `${fmt(r.geometry.casing?.inner_diameter_mm, 0)} × ${fmt(r.geometry.casing?.length_mm, 0)}`,
+          `${CASING_WORD[r.geometry.casing?.type] ?? r.geometry.casing?.type} · total mass ${fmt(r.geometry.masses?.total_kg / 1000, 1)} t`]
+        : ["Machine type", MACHINE_WORD[r.geometry.machine_type] ?? String(r.geometry.machine_type),
+          `${r.geometry.pinions?.length ? `${r.geometry.pinions.length} pinion${r.geometry.pinions.length > 1 ? "s" : ""} · ` : ""}${String(r.geometry.casing?.type ?? "").replace(/^./, (x) => x.toUpperCase())} · total mass ${fmt(r.geometry.masses?.total_kg / 1000, 1)} t${r.geometry.analysis_note ? " · rotor analysis not valid for this type (see Drawings)" : ""}`]] : []),
     ] as Kpi[]) : []),
   ];
   const attn = all.filter((i) => i.status === "fail" || i.status === "attention").sort((a, b) => (a.status === "fail" ? -1 : 1) - (b.status === "fail" ? -1 : 1));
