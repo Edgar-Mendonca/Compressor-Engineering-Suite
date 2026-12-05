@@ -130,7 +130,7 @@ export function Launcher({ results, project, open, running, actions }: { results
         </div>
         <div className="cell">
           <div className="mono caps label">What's new{latest && ` in ${latest.version}`}</div>
-          <ul className="news">{(latest?.items ?? []).map((t: string) => <li key={t}>{t}</li>)}</ul>
+          <ul className="news">{(latest?.items ?? []).map((t: string) => <li key={t}>{t.split("**").map((x, i) => i % 2 ? <b key={i}>{x}</b> : x)}</li>)}</ul>
         </div>
         <div className="cell">{info ? <UpdatePanel info={info} /> : <span className="mono small muted">Loading app info…</span>}</div>
       </section>
