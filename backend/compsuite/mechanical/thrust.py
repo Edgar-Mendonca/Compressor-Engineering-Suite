@@ -80,7 +80,7 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
     rows, total = [], 0.0
     for imp, st in zip(impellers, stages):
         dp = (st["P_out_bara"] - st["P_in_bara"]) * 1e5
-        F = impeller_thrust(dp, imp["D1_eye_mm"] / 1e3 * 1.02, d, m_dot, imp.get("inlet_cm_m_s", 0.0))
+        F = impeller_thrust(dp, imp["D1_eye_mm"] / 1e3 * 1.02, d, m_dot, imp.get("inlet_cm_m_s", 0.0)) * st.get("direction", 1)
         total += F
         rows.append({"impeller": imp["index"] + 1, "dp_bar": dp / 1e5, "eye_seal_mm": imp["D1_eye_mm"] * 1.02, "thrust_kn": F / 1e3,
                      "diaphragm_dp_bar": dp / 1e5})

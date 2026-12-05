@@ -76,14 +76,15 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     # --- thrust balance --------------------------------------------------------
     P_s = stages[0]["P_in_bara"] * 1e5
     P_d = stages[-1]["P_out_bara"] * 1e5
-    gross = sum(imp["thrust_n"] for imp in impellers)
+    gross = sum(imp["thrust_n"] * st.get("direction", 1) for imp, st in zip(impellers, stages))   # back-to-back sections push the other way
     target = project.bearings.thrust_target_residual_kn * 1e3
     dP = P_d - P_s
     if gross > target and dP > 0:
         d_bp = math.sqrt(4 * (gross - target) / (math.pi * dP) + d_seal**2)
     else:
         d_bp = d_imp * 1.05
-    d_bp = max(d_bp, d_imp * 1.05)
+    btb = any(st.get("direction", 1) < 0 for st in stages)
+    d_bp = d_seal if (btb and gross <= target) else max(d_bp, d_imp * 1.05)   # back-to-back: no piston needed when the sections balance
     F_bp = dP * math.pi / 4 * (d_bp**2 - d_seal**2)
     residual = gross - F_bp
     swing = 0.3 * abs(gross)
@@ -120,7 +121,7 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
         imp_z = []
         for i, (st, p) in enumerate(zip(stages, pitches)):
             if i > 0 and st["section"] != stages[i - 1]["section"]:
-                add(0.5 * D2, d_imp, "Intercooler nozzle zone")
+                add(0.5 * D2, d_imp, "Division wall" if st.get("direction", 1) != stages[i - 1].get("direction", 1) else "Intercooler nozzle zone")
             z0 = add(p, d_imp, f"Impeller {st['index'] + 1}")
             imp_z.append(z0 + p / 2)
         z_bp0 = add(n_bp_len, d_imp, "Balance piston")

@@ -120,4 +120,5 @@ def apply(project: Project, bundle: int | None = None, section: int | None = Non
     p = project.model_copy(deep=True)
     p.gas, p.cases = gas, cases
     p.case_book.active_bundle, p.case_book.active_section = bi, si
+    p.case_book.bundle_analysis = True
     return p, notes

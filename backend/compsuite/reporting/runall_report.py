@@ -65,6 +65,19 @@ def blocks(project: Project, run: dict) -> list[tuple]:
            DS.show(s.get("machine", {}).get("impeller_diameter_mm"), "mm", u), _n(s.get("machine", {}).get("speed_rpm"), 0),
            str(len(s["cases"])), str(sum(c["feasible"] for c in s["cases"]))] for s in run["sections"]]),
     ]
+    for bu in run.get("bundles", []):
+        mc = bu.get("machine", {})
+        bd = mc.get("bundle", {})
+        out.append(("h2", f"{bu['bundle']}: one machine, one speed per case"))
+        if mc:
+            out.append(("p", f"{mc['configuration']}; {mc['speed_rpm']:,.0f} rpm ({bd.get('speed_from', '-')}); sized on {bd.get('design_case', '-')}; "
+                             f"{'vendor machine rated' if bd.get('mode') == 'vendor' else 'CentriForge design'}. {bd.get('how', '')}."))
+        if bu["cases"]:
+            out.append(("table", ["Case", "Bundle speed rpm", "Speed %", "Set by", f"Total power {DS.unit_label('kW', u)}", "Status"],
+                        [[c["case"], _n(c["speed_rpm"], 0), _n(c["speed_pct"]), c["governing_section"] or "-", DS.show(c["power_kw"], "kW", u),
+                          "pass" if c["feasible"] else "fail"] for c in bu["cases"]]))
+        for x in bu.get("checks", []):
+            out.append(("p", f"{x['item']}: {x['text']}"))
     if run["checks"]:
         out += [("h2", "Checks"), ("table", ["Status", "Where", "Case", "Finding"],
                                     [[c["status"], c["where"], c["case"], c["text"]] for c in sorted(run["checks"], key=lambda c: ["fail", "attention", "review", "pass"].index(c["status"]))])]

@@ -28,6 +28,16 @@ PSEUDO = [("C7*", 98.0, 730.0), ("C8*", 109.0, 748.0)]
 VENDOR = [("GAS POWER REQUIRED (kW)", (2100, 1650)), ("POLYTROPIC HEAD (N.m/kg)", (98000, 76000)), ("POLYTROPIC EFFICIENCY (%)", (80.5, 78.2)),
           ("SURGE FLOW RATE (m3/hr)", (6100, 1500)), ("TURNDOWN (%)", (25.0, 30.0)), ("TOLERANCE POWER (kW)", (2180, 1710))]
 BAROMETER = 1.008
+CONSTRUCTION = {  # two-column lines, as on a mechanical datasheet page (left, right)
+    "Main Bundle": [("FIRST CRITICAL 4200 RPM", "NO. VANES EA. IMPELLER 15/15/17/15/13/13/11"),
+                    ("SECOND CRITICAL 11800 RPM", "IMPELLER DIAMETER (MM) 340/330/320"),
+                    ("CASING SPLIT RADIAL", "DIA @ IMPELLERS (MM) 120 DIA @ COUPLING (MM) 95"),
+                    ("MAX. CASING CAPACITY (M3/h) 12000", ""),
+                    ("SUCTION - 1ST STAGE 12 inch # 300 RF TOP", ""), ("DISCHARGE - 2ND STAGE 8 inch # 600 RF TOP", "")],
+    "Small Bundle": [("FIRST CRITICAL 5100 RPM", "NO. VANES EA. IMPELLER 17/15/15/13/13/11/11/11"),
+                     ("CASING SPLIT RADIAL", "DIA @ IMPELLERS (MM) 220/215")],
+}
+NOTE = "SETTLE OUT PRESSURE FOR THE COMPRESSOR TRAIN WITH COMMON CASING IS 18 BARG."
 
 
 def rows(cases):
@@ -89,7 +99,16 @@ def pdf() -> bytes:
             else:
                 y -= 8
                 c.drawString(40, y, f"SITE DATA   BAROMETER {BAROMETER} BAR A")
+                y -= 11
+                c.drawString(40, y, NOTE)
             c.showPage()
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(40, H - 50, f"MECHANICAL DATA - {bname}")
+        c.setFont("Helvetica", 7)
+        for i, (left, right) in enumerate(CONSTRUCTION[bname]):
+            c.drawString(40, H - 80 - 11 * i, left)
+            c.drawString(320, H - 80 - 11 * i, right)
+        c.showPage()
     c.save()
     return buf.getvalue()
 
@@ -109,6 +128,11 @@ def xlsx() -> bytes:
         for n, mw, rho in PSEUDO:
             ws.append([f"PSEUDO {n} {mw} {rho}"])
         ws.append([f"BAROMETER {BAROMETER} BAR A"])
+        ws.append([NOTE])
+        ws.append([])
+        ws.append([f"MECHANICAL DATA - {bname}"])
+        for left, right in CONSTRUCTION[bname]:
+            ws.append([left, "", "", "", right])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

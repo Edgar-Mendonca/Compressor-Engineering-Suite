@@ -96,3 +96,18 @@ def test_pseudo_component_estimate_close_to_heptane():
     assert abs(c.pc - ref.pc) / ref.pc < 0.12
     assert abs(c.omega - ref.omega) < 0.06
     assert mw_of({"CH4": 50, "C2H6": 50}) == pytest.approx((16.043 + 30.070) / 2)
+
+
+def test_construction_pages(result):
+    """Mechanical datasheet page: two-column lines, impeller count from the vane list, shaft and impeller diameters,
+    critical speeds, casing, nozzles, and the settle-out note (gauge, so the barometer is added)."""
+    b = {x.name: x for x in result.book.bundles}
+    main, small = b["Main Bundle"].construction, b["Small Bundle"].construction
+    assert main.impellers_total == 7 and small.impellers_total == 8
+    assert b["Main Bundle"].mode == "vendor"
+    assert main.impeller_diameters_mm == [340, 330, 320] and main.shaft_diameters_impellers_mm == [120] and main.shaft_diameter_coupling_mm == 95
+    assert main.critical_speeds_rpm == [4200, 11800] and small.critical_speeds_rpm == [5100]
+    assert main.casing_split == "radial" and main.max_casing_capacity_am3_h == 12000
+    assert main.settle_out_pressure_bara == pytest.approx(18 + BAROMETER)
+    assert [n.service for n in main.nozzles] == ["Suction - 1st stage", "Discharge - 2nd stage"] and main.nozzles[1].rating == "Class 600"
+    assert "vanes" in main.source and {"page", "box", "label"} <= set(main.source["vanes"])

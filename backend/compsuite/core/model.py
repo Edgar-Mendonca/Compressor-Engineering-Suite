@@ -528,10 +528,54 @@ class BookCase(BaseModel):
     sections: list[SectionCase] = Field(default_factory=list)
 
 
+class SectionMachine(BaseModel):
+    """The impellers of one section of a bundle (editable; None = from the section head)."""
+    impellers: Optional[int] = Field(None, ge=1, le=12)
+    impeller_diameters_mm: list[float] = Field(default_factory=list)
+    vanes: list[int] = Field(default_factory=list)
+
+
+class Nozzle(BaseModel):
+    service: str = ""
+    size: str = ""
+    rating: str = ""
+    facing: str = ""
+    orientation: str = ""
+
+
+class Construction(BaseModel):
+    """Construction data of the vendor's machine as read from the datasheet (all optional, editable)."""
+    impellers_total: Optional[int] = None
+    vanes: list[int] = Field(default_factory=list)
+    impeller_diameters_mm: list[float] = Field(default_factory=list, description="Impeller tip diameters, when the datasheet states them")
+    shaft_diameters_impellers_mm: list[float] = Field(default_factory=list, description="Shaft diameter at the impellers (vibration / probe data)")
+    shaft_diameter_coupling_mm: Optional[float] = None
+    casing_split: str = ""
+    casing_material: str = ""
+    impeller_material: str = ""
+    critical_speeds_rpm: list[float] = Field(default_factory=list)
+    max_casing_capacity_am3_h: Optional[float] = None
+    settle_out_pressure_bara: Optional[float] = None
+    nozzles: list[Nozzle] = Field(default_factory=list)
+    source: dict[str, Any] = Field(default_factory=dict, description="field -> {page, box, label} for click-to-source")
+
+
 class Bundle(BaseModel):
+    """One rotor in one casing: its sections share the shaft and the speed."""
     name: str = "Bundle 1"
     section_names: list[str] = Field(default_factory=lambda: ["Stage 1"])
     cases: list[BookCase] = Field(default_factory=list)
+    arrangement: Optional[Literal["in_line", "back_to_back"]] = Field(None, description="None = in-line for one section, back-to-back for two")
+    mode: Literal["vendor", "design"] = Field("design", description="vendor = rate the machine on the datasheet; design = CentriForge sizes it")
+    machine: list[SectionMachine] = Field(default_factory=list, description="One per section")
+    speed_rated_rpm: Optional[float] = Field(None, description="Rated speed of the bundle; None = vendor speed of the design case, else from sizing")
+    design_case: Optional[str] = Field(None, description="Case the machine is sized on; None = highest vendor speed, else rated / design / guarantee, else the first")
+    machine_fixed: bool = Field(False, description="The machine decision is fixed; later stages are no longer provisional")
+    fixed_inputs: str = Field("", description="Fingerprint of the inputs when the machine was fixed (out-of-date marking)")
+    construction: Construction = Field(default_factory=Construction)
+
+    def layout(self) -> str:
+        return self.arrangement or ("back_to_back" if len(self.section_names) == 2 else "in_line")
 
 
 class CaseBook(BaseModel):
@@ -541,6 +585,8 @@ class CaseBook(BaseModel):
     bundles: list[Bundle] = Field(default_factory=list)
     active_bundle: int = 0
     active_section: int = 0
+    active_case: int = 0
+    bundle_analysis: bool = Field(False, description="True = the detailed analysis uses the whole bundle (all sections on one shaft)")
     pseudo: list[PseudoComponent] = Field(default_factory=list)
     source: dict[str, Any] = Field(default_factory=dict, description="Imported file name, client template, date")
 

@@ -3,14 +3,40 @@
 ## What this module does
 Every case of the case book is run: each bundle (rotor) and each section (stage) of it, every case marked "use", each with its own gas, suction conditions, discharge pressure and flow. The result is one table of operating points per section, the performance curves of every case, a combined map, a comparison with the vendor's values and a datasheet in the CentriForge layout.
 
-## One machine per section
-A real compressor has one geometry for all its cases, so each section is sized once and the geometry is then fixed:
+## One machine per bundle
+A bundle is one rotor in one casing: every section sits on the same shaft and turns at the same speed. The bundle is built once, on its design case, and the geometry is then fixed:
 
-1. The design case is the case with the highest vendor speed (the rated point of API 617 covers every specified case). Without vendor speeds it is the case called rated, design or guarantee, else the first case.
-2. When the vendor states a speed for the design case, the machine is sized at that speed, so the number of impellers and the impeller diameter follow the vendor's machine.
-3. Every other case runs on that fixed machine. Its gas is marched through every stage on the real-gas model, and the speed is found where the discharge pressure meets the requirement:
+1. The design case is the one named on the bundle. Otherwise it is the case with the highest vendor speed (the rated point of API 617 covers every specified case), then a case called rated, design or guarantee, then the first complete case.
+2. **Vendor machine** (rating): the impeller count comes from the datasheet. The vane list gives one entry per impeller. The rated speed is the vendor speed of the design case. **CentriForge design**: the impeller count follows from the total head and the tip-speed limit.
+3. Impeller counts that are not set are shared between the sections in proportion to their polytropic head $H_i$ (at least one each). Every count can be edited.
+4. With the speed $N$ and the impeller count fixed, the tip speed follows from the head, and the head coefficient of each section shows how well the vendor's machine fits:
 
-$$P_d(N) = P_{d,req}$$
+$$U_2 = \sqrt{\frac{\sum_i H_i}{z\,\psi}}, \qquad D_2 = \frac{60\,U_2}{\pi N}, \qquad \psi_i = \frac{H_i}{z_i\,U_2^2}$$
+
+Values of $\psi_i$ outside 0.30–0.70 are flagged: the split, the diameter or the speed needs checking.
+
+## Back-to-back sections
+In a back-to-back bundle the second section faces the other way, with a division wall between the sections. Its impeller thrust is opposite to the first section's, so the gross thrust is largely balanced and the balance piston can be small or absent:
+
+$$F_{gross} = \sum_k d_k\,F_k, \qquad d_k = \pm 1$$
+
+## One speed per case
+Every case is first solved section by section, giving the speed each section would need alone, $s_i$. On one shaft the bundle runs at
+
+$$s = \max_i s_i$$
+
+The section with the highest need sets the speed. The other sections run at that speed and make more head than required. The excess pressure is throttled at the discharge, and a section that would drop below the surge control line recycles. The total shaft power is the sum over the sections.
+
+## Vendor construction data
+The mechanical page of the datasheet is read along with the conditions:
+- impeller count (from the vane list), impeller and shaft diameters;
+- critical speeds, casing split, maximum casing capacity, settle-out pressure;
+- nozzles.
+
+Each value can be traced to its source. The checks are:
+- each datasheet critical speed against the nearest CentriForge critical (±10 %);
+- the highest inlet flow of any case against the maximum casing capacity;
+- the settle-out pressure against the casing design pressure.
 
 ## Surge and recycle
 At each speed the surge flow $\dot m_s$ is where the first stage reaches the surge flow ratio. The turndown (surge margin) of a case is

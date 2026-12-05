@@ -78,9 +78,17 @@ def run_project(project, level: str = "full") -> dict:
     gas = make_gas(project.gas.components, project.gas.backend)
     res["gas"] = _gas_summary(gas, project)
 
-    # Step 4: selection and stage design on the design case.
-    sizing = size_compressor(gas, project)
-    res["sizing"] = sizing
+    # Step 4: selection and stage design on the design case. With a case book in bundle mode the machine is the whole bundle
+    # (every section on one shaft); the operating points and the map are those of the selected section on that machine.
+    book = project.case_book
+    full = None
+    if book.bundle_analysis and book.bundles:
+        from compsuite.casebook.machine import build_machine, section_sizing
+        full = build_machine(project, min(book.active_bundle, len(book.bundles) - 1))
+        sizing = section_sizing(full, min(book.active_section, full["n_sections"] - 1))
+    else:
+        sizing = size_compressor(gas, project)
+    res["sizing"] = full or sizing
     # Step 3: every operating case on the real-gas model; efficiency from the map when not given.
     ops = [operating_point(gas, sizing, project, c) for c in project.cases]
     res["operating_points"] = ops
@@ -95,6 +103,11 @@ def run_project(project, level: str = "full") -> dict:
     res["cases"] = cases
     res["performance_map"] = performance_map(gas, sizing, project, n_points=16 if level == "full" else 8) \
         if level == "full" else {"lines": [], "surge_line": [], "stonewall_line": []}
+
+    if full is not None:
+        full["_op_rec"] = sizing.get("_op_rec")
+        sizing = full
+        res["bundle"] = full["bundle"]
 
     # Materials (screening) at the hottest condition.
     t_max = max(s["T_out_c"] for s in sizing["stages"])
@@ -172,6 +185,11 @@ def run_project(project, level: str = "full") -> dict:
                                                   project.train.coupling_type),
                         "mass_properties": model.mass_properties(), "_model": model, "_shaft_material": shaft_mat})
     res["casings"] = casings
+    if full is not None:
+        from compsuite.casebook.machine import construction_checks
+        lat = casings[0]["lateral"]
+        crit = [c["speed_rpm"] for bc in (lat.get("bearing_cases") or [])[:1] for u in bc.get("unbalance") or [] for c in u.get("criticals", []) if c.get("speed_rpm")]
+        res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], crit, None)
     res["material_assessment"] = material_assessment(gas, sizing, project,
                                                      [i for c in casings for i in c["impellers"]["impellers"]])
     res["_gas"] = gas

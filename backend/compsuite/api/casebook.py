@@ -33,7 +33,7 @@ def _run(entry: dict, client: str | None) -> dict:
     r = extract(entry["pages"], templates.labels(client))
     r.book.source = {"file": entry["name"], "client": client or "", "imported": time.strftime("%Y-%m-%d %H:%M")}
     return {"import_id": entry["id"], "book": r.book.model_dump(), "findings": r.findings, "unused": r.unused, "missing": r.missing,
-            "checks": r.checks, "pages": r.pages, "kind": entry["pages"][0].kind if entry["pages"] else "pdf",
+            "checks": r.checks, "pages": r.pages, "construction": r.construction, "kind": entry["pages"][0].kind if entry["pages"] else "pdf",
             "sheets": [{"index": p.index, "name": p.name, "cells": [[t.text, t.x0, t.top] for ln in p.lines for t in ln]} for p in entry["pages"]]
             if entry["pages"] and entry["pages"][0].kind == "excel" else None}
 

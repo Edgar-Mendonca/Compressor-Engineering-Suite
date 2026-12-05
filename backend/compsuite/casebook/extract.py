@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 
 from compsuite.casebook.tokens import Page, Tok
-from compsuite.core.model import BookCase, Bundle, CaseBook, PseudoComponent, SectionCase
+from compsuite.core.model import BookCase, Bundle, CaseBook, Nozzle, PseudoComponent, SectionCase
 
 # ------------------------------------------------------------------ labels
 _BULLETS = "●○■□△▲◆◇•▪◦"
@@ -241,6 +241,55 @@ class Found:
     sure: bool = True
 
 
+_NUMS = r"\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)*"
+CONSTRUCTION = [  # field, pattern (group "v" = the value), kind
+    ("vanes", rf"no\.?\s*(?:of\s*)?vanes\s*(?:ea\.?|each|per)?\s*impeller\w*\s*:?\s*(?P<v>{_NUMS})", "ints"),
+    ("impellers_total", r"(?:no\.?|number)\s*(?:of\s*)?impellers?\s*:?\s*(?P<v>\d{1,2})\b", "int"),
+    ("impeller_diameters_mm", rf"impellers?\s+(?:tip\s+)?dia(?:meter)?s?\.?\s*\(?mm\)?\s*:?\s*(?P<v>{_NUMS})", "floats"),
+    ("shaft_diameters_impellers_mm", rf"dia(?:meter)?\.?\s*@\s*impellers?\s*\(?mm\)?\s*:?\s*(?P<v>{_NUMS})", "floats"),
+    ("shaft_diameter_coupling_mm", r"dia(?:meter)?\.?\s*@\s*coupling\s*\(?mm\)?\s*:?\s*(?P<v>\d+(?:\.\d+)?)", "float"),
+    ("critical_speeds_rpm", rf"(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+critical\s*:?\s*(?P<v>{_NUMS})\s*rpm", "floats+"),
+    ("casing_split", r"casing\s+split\s*:?\s*(?P<v>radial|horizontal|axial)", "text"),
+    ("max_casing_capacity_am3_h", r"max(?:imum)?\.?\s*casing\s*capacity\s*\(?a?m3\s*/\s*hr?\)?\s*:?\s*(?P<v>\d[\d,]*(?:\.\d+)?)", "float"),
+    ("settle_out_pressure_bara", r"settle[\s-]*out\s+pressure\D{0,80}?(?P<v>\d+(?:\.\d+)?)\s*(?P<u>barg|bara|bar\s*g|bar\s*a|bar)\b", "pressure"),
+]
+_NOZZLE = re.compile(r"^(?P<svc>(?:suction|discharge|inlet|outlet|side\s*stream)\b[^0-9]{0,40}?(?:\d(?:st|nd|rd|th)\s*(?:stage|section))?)\s*[-–]?\s*"
+                     r"(?P<size>\d+(?:\.\d+)?)\s*(?:inch|in\b|\"|dn)\s*#?\s*(?P<rating>\d{3,4})?\s*(?P<facing>rf|rtj|ff)?\s*(?P<ori>top|bottom|side|up|down)?", re.I)
+
+
+def construction_line(txt: str) -> list[tuple[str, object, str]]:
+    """Construction data on one line (two-column lines give several): (field, value, matched text)."""
+    out = []
+    low = re.sub(r"^\d{1,3}\s+", "", txt.strip()).lstrip(_BULLETS + " ")
+    for fld, pat, kind in CONSTRUCTION:
+        for m in re.finditer(pat, low, re.I):
+            raw = m.group("v")
+            if kind == "text":
+                out.append((fld, raw.lower(), m.group(0)))
+                continue
+            nums = [float(x.replace(",", "")) for x in re.split(r"\s*/\s*", raw) if x.strip()]
+            if kind == "ints":
+                v = [int(x) for x in nums]
+            elif kind == "int":
+                v = int(nums[0])
+            elif kind in ("floats", "floats+"):
+                v = nums
+            elif kind == "float":
+                v = nums[0]
+            elif kind == "pressure":
+                u = re.sub(r"\s", "", m.group("u").lower())
+                v = {"value": nums[0], "gauge": u == "barg"}
+            else:
+                v = raw.lower()
+            out.append((fld, v, m.group(0)))
+    m = _NOZZLE.match(low)
+    if m:
+        out.append(("nozzles", {"service": re.sub(r"\s+", " ", m.group("svc")).strip(" -").lower().capitalize(), "size": m.group("size") + " in",
+                                "rating": f"Class {m.group('rating')}" if m.group("rating") else "", "facing": (m.group("facing") or "").upper(),
+                                "orientation": (m.group("ori") or "").title()}, m.group(0)))
+    return out
+
+
 @dataclass
 class Result:
     book: CaseBook
@@ -249,6 +298,7 @@ class Result:
     missing: list[dict]
     checks: list[dict]
     pages: list[dict]
+    construction: list[dict] = field(default_factory=list)
 
 
 def extract(pages: list[Page], learned: dict[str, str] | None = None) -> Result:
@@ -260,6 +310,8 @@ def extract(pages: list[Page], learned: dict[str, str] | None = None) -> Result:
     barometer = None
     order: dict[tuple, list] = {}      # bundle -> [(group, key, name)] in reading order
     sections: dict[str, list[str]] = {}
+    cons: list[dict] = []
+    last_bundle = None
     for page in pages:
         text = page.text()
         if barometer is None:
@@ -279,6 +331,7 @@ def extract(pages: list[Page], learned: dict[str, str] | None = None) -> Result:
                 tb = find_table(page, li, cols, tb)
                 block = ""
                 sections.setdefault(tb.bundle, [c.label for c in tb.cases[0]["cols"]])
+                last_bundle = tb.bundle
                 for c in tb.cases:
                     lst = order.setdefault(tb.bundle, [])
                     if (c["group"], c["key"]) not in [(g, k) for g, k, _ in lst]:
@@ -286,6 +339,8 @@ def extract(pages: list[Page], learned: dict[str, str] | None = None) -> Result:
                 continue
             txt = " ".join(t.text for t in ln)
             low = txt.lower()
+            for fld_c, val, hit in construction_line(txt):
+                cons.append({"bundle": last_bundle, "field": fld_c, "value": val, "page": page.index, "box": _box(ln), "label": hit.strip()})
             if re.search(r"ps(eu|ue)do", low) and "propert" in low:
                 props_mode = True
             if props_mode:
@@ -352,7 +407,40 @@ def extract(pages: list[Page], learned: dict[str, str] | None = None) -> Result:
                 targets = range(len(c["cols"])) if per_case else [si]
                 for s in targets:
                     found.append(Found(tb.bundle, c["group"], c["key"], c["name"], s, fld, v2, unit, page.index, box, label.strip(), sure))
-    return _build(found, comps, pseudo, barometer, order, sections, unused, pages)
+    r = _build(found, comps, pseudo, barometer, order, sections, unused, pages)
+    _apply_construction(r, cons)
+    return r
+
+
+def _apply_construction(r: Result, cons: list[dict]) -> None:
+    """Construction findings to each bundle (lines before any bundle apply to all). The first value of a field wins, except
+    nozzles and critical speeds, which collect. A bundle with an impeller count is set to rate the vendor's machine."""
+    for b in r.book.bundles:
+        c = b.construction
+        for f in cons:
+            if f["bundle"] not in (None, b.name):
+                continue
+            k, v = f["field"], f["value"]
+            if k == "settle_out_pressure_bara":
+                v = v["value"] + (r.book.barometer_bara if v["gauge"] else 0.0)
+            if k == "nozzles":
+                if v not in [n.model_dump() for n in c.nozzles]:
+                    c.nozzles.append(Nozzle(**v))
+            elif k == "critical_speeds_rpm":
+                c.critical_speeds_rpm += [x for x in v if 300 < x < 100000 and x not in c.critical_speeds_rpm]
+            elif getattr(c, k) in (None, "", []):
+                setattr(c, k, v)
+            else:
+                continue
+            c.source.setdefault(k, {"page": f["page"], "box": f["box"], "label": f["label"]})
+            r.construction.append({**f, "bundle": b.name})
+        if c.vanes and not c.impellers_total:
+            c.impellers_total = len(c.vanes)
+        if c.impellers_total:
+            b.mode = "vendor"
+            r.checks.append({"bundle": r.book.bundles.index(b), "case": None, "section": None, "status": "pass",
+                             "text": f"{b.name}: vendor machine with {c.impellers_total} impellers read from the datasheet; the split per section "
+                                     "follows the section heads until you set it"})
 
 
 def _resolve(fld: str, lab: str, block: str) -> str | None:

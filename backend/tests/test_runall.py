@@ -40,7 +40,9 @@ def test_every_case_runs_with_its_own_gas(project, run):
         for c in s["cases"]:
             assert c["mw"] > 0 and c.get("map", {}).get("lines")
             if c["feasible"]:
-                assert c["discharge_bara"] == pytest.approx(c["discharge_req_bara"], rel=2e-3)
+                assert c["discharge_bara"] >= c["discharge_req_bara"] * 0.995
+                if c["governs"]:
+                    assert c["discharge_bara"] == pytest.approx(c["discharge_req_bara"], rel=2e-3)
                 assert c["power_kw"] > c["gas_power_kw"] > 0
 
 
@@ -116,3 +118,46 @@ def test_api(project):
     assert d.status_code == 200 and d.json()["section"] == project.case_book.bundles[0].section_names[1]
     assert cl.post("/api/casebook/runall", json={"project": Project().model_dump(mode="json")}).status_code == 422
     assert cl.post("/api/casebook/report/txt", json={"project": pj}).status_code == 404
+
+
+def test_one_speed_per_bundle_case(run):
+    for b in run["bundles"]:
+        for bc in b["cases"]:
+            rows = [c for s in run["sections"] if s["bundle"] == b["bundle"] for c in s["cases"] if c["case"] == bc["case"]]
+            assert len(rows) == bc["sections"] and sum(r["governs"] for r in rows) == 1
+            for r in rows:
+                assert r["speed_rpm"] == pytest.approx(bc["speed_rpm"], rel=2.5e-3)   # within 0.2 % a section keeps its own solution
+                if not r["governs"]:
+                    assert r["own_speed_pct"] <= bc["speed_pct"] + 0.2
+            assert bc["power_kw"] == pytest.approx(sum(r["power_kw"] for r in rows))
+
+
+def test_bundle_machine_split_and_back_to_back(project):
+    from compsuite.casebook.machine import build_machine
+    from compsuite.core.model import SectionMachine
+    p = project.model_copy(deep=True)
+    b = p.case_book.bundles[0]
+    b.mode, b.construction.impellers_total = "vendor", 7
+    s = build_machine(p, 0)
+    assert s["n_stages"] == 7 and len(s["stages_per_section"]) == 2
+    h = [x["head"] for x in s["sections"]]
+    assert (s["stages_per_section"][0] >= s["stages_per_section"][1]) == (h[0] >= h[1])     # split follows the head
+    assert {x["direction"] for x in s["stages"] if x["section"] == 1} == {-1}                  # back-to-back: second section reversed
+    b.machine = [SectionMachine(impellers=5), SectionMachine()]
+    assert build_machine(p, 0)["stages_per_section"] == [5, 2]                                  # an edited count is kept
+    b.arrangement = "in_line"
+    assert {x["direction"] for x in build_machine(p, 0)["stages"]} == {1}
+
+
+def test_full_analysis_on_the_whole_bundle(project):
+    from compsuite.casebook.convert import apply
+    from compsuite.core.workflow import run_project
+    p = project.model_copy(deep=True)
+    p.case_book.bundles[0].mode, p.case_book.bundles[0].construction.impellers_total = "vendor", 7
+    p, _ = apply(p, 0, 1)
+    r = run_project(p, "fast")
+    cas = r["casings"][0]
+    assert len(cas["impellers"]["impellers"]) == 7 and r["bundle"]["arrangement"] == "back_to_back"
+    labels = [x["label"] for x in cas["rotor"]["sections"]]
+    assert "Division wall" in labels and labels.index("Division wall") == labels.index("Impeller 5") - 1
+    assert all(len(o) and o.get("case") for o in r["operating_points"])
