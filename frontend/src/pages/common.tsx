@@ -13,6 +13,10 @@ export type Ctx = {
   setResults: (r: Json, p: Json) => void;
   /** The case picked in the top bar; pages show it highlighted and the others in grey. */
   caseIdx: number; setCaseIdx: (n: number) => void;
+  /** Open another module page (set by the app shell). */
+  open?: (id: string) => void;
+  /** The inputs changed since the results were computed. */
+  stale?: boolean;
 };
 
 export const Disclaimer = () => (

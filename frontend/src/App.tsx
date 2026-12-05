@@ -9,8 +9,12 @@ import { STEPS, TutorialCard } from "./Tutorial";
 import * as P from "./pages/Pages";
 import { DashboardPage } from "./pages/Dashboard";
 import { checksFor, counts } from "./pages/common";
+import { DrawingsPage, PROVISIONAL_STAGES, ProvisionalBanner, ScopeSwitcher, StageBar, StageFoot, stageOfPage, useStages } from "./workflow";
+/** The case book as far as it changes the results: only in bundle analysis, without the case picked and the machine decision. */
+const bookRunKey = (b: Json) => (b?.bundle_analysis ? { ...b, active_case: undefined, source: undefined,
+  bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) } : undefined);
 /** Project inputs that change results (report labels such as test tags and document data excluded). */
-const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, case_book: undefined, datasheet: undefined } : p);
+const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, case_book: bookRunKey(p.case_book), datasheet: undefined } : p);
 
 // Heavy pages load on first use so the app starts quickly.
 const ImpellerFEAPage = lazy(() => import("./pages/ImpellerFEA").then((m) => ({ default: m.ImpellerFEAPage })));
@@ -29,7 +33,7 @@ const RENDER: Record<string, (c: P.Ctx) => JSX.Element> = {
   compressor: (c) => <P.CompressorPage {...c} />, allcases: (c) => <P.AllCasesPage {...c} open={(id: string) => openRef.current(id)} />,
   datasheet: (c) => <P.DatasheetPage {...c} open={(id: string) => openRef.current(id)} />, impellers: (c) => <P.ImpellerPage {...c} />, impfea: (c) => <ImpellerFEAPage {...c} />, cfd: (c) => <CfdPage {...c} />, rotor: (c) => <P.RotorPage {...c} />,
   bearings: (c) => <P.BearingsSealsPage {...c} />, lateral: (c) => <P.LateralPage {...c} />, torsional: (c) => <P.TorsionalPage {...c} />, dynamics: (c) => <DynamicsPage {...c} />,
-  materials: (c) => <P.MaterialsPage {...c} />, aux: (c) => <P.AuxPage {...c} />, optimize: (c) => <P.OptimizePage {...c} />,
+  materials: (c) => <P.MaterialsPage {...c} />, aux: (c) => <P.AuxPage {...c} />, optimize: (c) => <P.OptimizePage {...c} />, drawings: (c) => <DrawingsPage {...c} />,
   shoptest: (c) => <ShopTestsPage {...c} />, mrt: (c) => <MechRunTestPage {...c} />, perftest: (c) => <PerfTestPage {...c} />, verify: (c) => <P.VerificationPage {...c} open={(id: string) => openRef.current(id)} />, theory: () => <><h2>Theory handbook</h2><p className="lead">How each module calculates: the method, the key formulas, what each check means and the limits. Click any underlined result in a module to see its own formula and numbers.</p><div className="card"><Handbook /></div></>, reports: (c) => <P.ReportsPage {...c} />,
 };
 
@@ -129,6 +133,7 @@ export default function App() {
   const start = useCallback(async (p: Json, id: number | null = null, page = "project") => {
     const d = await api.defaults();
     setProject({ ...d, ...p });
+    setCaseIdx(p?.case_book?.bundle_analysis ? p.case_book.active_case ?? 0 : 0);
     setSavedId(id);
     setResults(null);
     setRanWith("");
@@ -163,8 +168,11 @@ export default function App() {
 
   const stale = useMemo(() => !!results && runKey(project) !== ranWith, [project, results, ranWith]);
   const ctx: P.Ctx = { schema, project, setProject, results, casing, setCasing, run, running, savedId, setSavedId, caseIdx, setCaseIdx,
-    setResults: (r: Json, p: Json) => { setResults(r); setRanWith(runKey(p)); } };
+    setResults: (r: Json, p: Json) => { setResults(r); setRanWith(runKey(p)); }, open: (id: string) => openRef.current(id), stale };
+  const stages = useStages(project, results, stale);
+  const hasBook = (project?.case_book?.bundles?.length ?? 0) > 0;
   const current = MODULES.find((m) => m.id === page);
+  const stage = current ? stageOfPage(current.id) : undefined;
   const from = useRef("thermo");
   openRef.current = (id: string) => open(id);
   const open = (id: string) => { if (id === "theory" && page !== "theory") from.current = page; setPage(id); document.querySelector("main")?.scrollTo(0, 0); };
@@ -228,7 +236,7 @@ export default function App() {
           <nav className="side" aria-label="Workflow">
             {GROUPS.map((g) => (
               <div key={g.id}>
-                <div className="group mono caps"><i style={{ background: g.color }} />{g.label}</div>
+                <div className="group mono caps"><i style={{ background: g.color }} />{g.n ? `${g.n} ${g.label}` : g.label}</div>
                 {MODULES.filter((m) => m.group === g.id).map((m) => (
                   <button key={m.id} className={m.id === page ? "active" : ""} onClick={() => open(m.id)}>
                     <span className="step mono">{num(m.id)}</span>{m.label}
@@ -239,13 +247,14 @@ export default function App() {
             ))}
           </nav>
           <main>
-            <header className="top">
+            <header className={`top ${hasBook ? "scoped" : ""}`}>
               <span className="crumb mono caps">{current && `${num(current.id)} · ${current.label}`}</span>
               <input className="title" aria-label="Project name" value={project?.name ?? ""}
                 onChange={(e) => project && setProject({ ...project, name: e.target.value })} />
               <span className="rev" title={filePath ?? ""}>Rev {project?.revision ?? 0}{filePath ? ` · ${filePath.split(/[\\/]/).pop()}` : savedId ? ` · saved #${savedId}` : " · not saved yet"}</span>
               <span className="spacer" />
-              {caseNames.length > 1 && (
+              {hasBook ? <ScopeSwitcher project={project} setProject={setProject} run={run} caseIdx={caseIdx} setCaseIdx={setCaseIdx} caseNames={caseNames} />
+                : caseNames.length > 1 && (
                 <label className="small muted">Case{" "}
                   <select className="inp" value={Math.min(caseIdx, caseNames.length - 1)} onChange={(e) => setCaseIdx(Number(e.target.value))} aria-label="Operating case">
                     {caseNames.map((n, i) => <option key={i} value={i}>{n}</option>)}
@@ -263,13 +272,16 @@ export default function App() {
                 {running ? "Running…" : "Run all"}
               </button>
             </header>
+            {project && <StageBar stages={stages} page={page} open={open} />}
             <div className="content">
               {error && <div className="error">{error}</div>}
+              {project && stage && PROVISIONAL_STAGES.includes(stage.id) && <ProvisionalBanner project={project} open={open} />}
               <Suspense fallback={<p className="muted">Loading module…</p>}>
-                {project && schema && current ? (current.id === "dashboard" ? <DashboardPage {...ctx} open={open} stale={stale} />
+                {project && schema && current ? (current.id === "dashboard" ? <DashboardPage {...ctx} open={open} stale={stale} stages={stages} />
                   : current.id === "theory" ? <><h2>Theory handbook</h2><p className="lead">How each module calculates: the method, the key formulas, what each check means and the limits. Click any result with a small ƒ to see its own formula and numbers.</p>
                     <div className="card"><Handbook page={THEORY_OF[from.current] ?? undefined} /></div></> : RENDER[current.id](ctx))
                   : !error && <p className="muted">Loading…</p>}</Suspense>
+              {project && schema && current && <StageFoot page={current.id} open={open} />}
             </div>
           </main>
         </div>

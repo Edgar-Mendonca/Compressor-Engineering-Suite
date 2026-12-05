@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { fmt, type Json } from "../api";
 import { MODULES } from "../modules";
 import { checksFor, counts, Kpis, Table, type Ctx, type Kpi } from "./common";
+import { StageOverview, type StageInfo } from "../workflow";
 
 /** The page for each checklist module id, from the module list. */
 export function pageForCheck(mod: string): string | undefined {
@@ -11,7 +12,7 @@ export function pageForCheck(mod: string): string | undefined {
 const filled = (v: unknown) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && v.length === 0);
 const tidy = (s: string) => String(s ?? "").replace(/degC/g, "°C").replace(/<=/g, "≤").replace(/>=/g, "≥");
 
-export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: boolean }) {
+export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: boolean; stages?: Record<string, StageInfo> }) {
   const { project, schema, results: r, open } = c;
   const inputs = useMemo(() => {
     const keys = Object.keys(schema?.properties ?? {});
@@ -51,7 +52,8 @@ export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: bool
   return (
     <div className="dash">
       <div className="phead"><h2>Project dashboard</h2></div>
-      <p className="lead">The state of the whole project on one page: inputs, results per case, and what still needs work.</p>
+      <p className="lead">The state of the whole project on one page: the workflow stages, inputs, results per case, and what still needs work.</p>
+      {c.stages && <StageOverview stages={c.stages} open={open} project={project} />}
       <Kpis items={items} />
       <div className="grid">
         <div className="card"><h3>Next steps</h3>

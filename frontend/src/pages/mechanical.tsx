@@ -28,6 +28,11 @@ export function RotorPage(c: Ctx) {
   const checks = checksFor(c.results, mod("rotor").checks);
   const traces = [rot.trace, sh.trace];
   const zMax = Math.max(...sh.points.map((p: Json) => p.z_m));
+  // impeller i is stage i of the machine; stages of a back-to-back section have direction -1 and are drawn mirrored
+  const stagesAll: Json[] = c.results.sizing?.stages ?? [];
+  const mirrored = new Set<string>(stagesAll.map((s: Json, i: number) => (s.direction === -1 ? `Impeller ${(s.index ?? i) + 1}` : "")).filter(Boolean));
+  const wall = (rot.sections ?? []).some((s: Json) => s.label === "Division wall");
+  const nSec = new Set(stagesAll.map((s: Json) => s.section ?? 0)).size;
 
   const results = () => <>
     <Kpis items={[["Rotor mass", `${f(mp.mass_kg, 0)} kg`], ["Centre of gravity", `${f(mp.cg_m * 1e3, 0)} mm`],
@@ -40,8 +45,10 @@ export function RotorPage(c: Ctx) {
       ["Mid-span sag", `${f(sh.midspan_sag_um, 1)} µm`]]} />
     <Toc items={[["rot-layout", "Rotor layout"], ["rot-plots", "Moments and safety factors"], ["rot-stress", "Stress table"]]} />
     <div className="card" id="rot-layout"><h3>Rotor layout</h3>
-      <RotorModel rotor={rot} z={lat.z_m} cg={mp.cg_m} h={250} />
-      <p className="muted small">The 3D model with the mode shapes at MCS is in the 3D model tab.</p></div>
+      <RotorModel rotor={rot} z={lat.z_m} cg={mp.cg_m} h={250} mirrored={mirrored} />
+      <p className="muted small">{nSec > 1 && <>{stagesAll.length} impellers in {nSec} sections on one shaft
+        {mirrored.size > 0 ? `; impellers ${[...mirrored].map((x) => x.replace("Impeller ", "")).join(", ")} face the other way (back-to-back section, drawn mirrored)` : ""}
+        {wall ? "; the division wall separates the sections" : ""}. </>}The 3D model with the mode shapes at MCS is in the 3D model tab.</p></div>
     <div className="grid" style={{ marginTop: 14 }} id="rot-plots">
       <div className="card">
         <h3>Bending moment and torque</h3>
@@ -100,7 +107,7 @@ export function RotorPage(c: Ctx) {
       </div>
       {scene && <Lazy><RotorView scene={scene} mode={modeShape} /></Lazy>}
       <p className="muted">Drag to orbit, scroll to zoom. Mode animation shows the whirl orbits (green forward, orange backward) and the deflected centreline of the damped mode at MCS (amplitude exaggerated).</p>
-      <RotorModel rotor={rot} z={lat.z_m} cg={mp.cg_m} h={250} modes={modeShape ? [{ shape: modeShape.shape, whirl: modeShape.whirl, label: `${fw[mode].whirl} ${f(fw[mode].freq_cpm, 0)} cpm`, color: modeShape.whirl === "backward" ? "#e5732e" : "#30a46c" }] : []} />
+      <RotorModel rotor={rot} z={lat.z_m} cg={mp.cg_m} h={250} mirrored={mirrored} modes={modeShape ? [{ shape: modeShape.shape, whirl: modeShape.whirl, label: `${fw[mode].whirl} ${f(fw[mode].freq_cpm, 0)} cpm`, color: modeShape.whirl === "backward" ? "#e5732e" : "#30a46c" }] : []} />
     </div>
   );
 

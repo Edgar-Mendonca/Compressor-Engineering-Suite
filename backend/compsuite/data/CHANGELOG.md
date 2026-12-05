@@ -3,6 +3,17 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.2 - 2026-12-05
+- **Design workflow**: a stage bar takes you through ① Requirements → ② Case screening → ③ Machine → ④ Performance → ⑤ Mechanical → ⑥ Rotordynamics → ⑦ Auxiliaries → ⑧ Drawings → ⑨ Report. Each stage shows Done, Needs attention, Out of date or Provisional; Back / Next on every page; the sidebar is grouped by stage
+- **Scope switcher** in the top bar: Bundle › Section › Case. Every page follows it
+- **A bundle is one machine**: all impellers of all its sections on one shaft. Rotor, thrust, bearings, lateral and torsional now use the whole bundle (for example 4 + 3 impellers back-to-back, with the division wall and opposing thrust)
+- **Vendor machine or CentriForge design** per bundle. Impellers per section, arrangement (in-line / back-to-back), rated speed and design case are editable; without a split, the impellers are shared by section head
+- **Fix machine**: the machine decision is recorded; later stages are labelled "Provisional" until it is fixed, and "Out of date" when an input changes after fixing
+- **Construction pages read** from the datasheet: impeller count (from the vane list), impeller and shaft diameters, critical speeds, casing split, maximum casing capacity, settle-out pressure, nozzles – each with click-to-source
+- New checks: datasheet critical speeds against ours, highest inlet flow against the casing capacity, settle-out pressure
+- **All cases: one speed per case per bundle**. The section that needs the highest speed sets it; the other sections throttle the excess pressure or recycle. Note: results of 0.6.1 for the non-governing section change accordingly
+- Drawings & 3D model page (placeholder: the drawings come in 0.6.4 and 0.6.5)
+
 ## 0.6.1 - 2026-12-05
 - New **All cases**: every bundle × section × case is run with its own gas. Each section is sized once on its design case (at the vendor's rated speed when given), and every other case runs on that fixed machine
 - Cases below the anti-surge line are run with recycle (10 % in flow from surge); the recycle flow is reported and compared with the vendor's

@@ -84,8 +84,9 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     else:
         d_bp = d_imp * 1.05
     btb = any(st.get("direction", 1) < 0 for st in stages)
-    d_bp = d_seal if (btb and gross <= target) else max(d_bp, d_imp * 1.05)   # back-to-back: no piston needed when the sections balance
-    F_bp = dP * math.pi / 4 * (d_bp**2 - d_seal**2)
+    no_piston = btb and gross <= target          # back-to-back: no piston needed when the sections balance
+    d_bp = d_imp if no_piston else max(d_bp, d_imp * 1.05)
+    F_bp = 0.0 if no_piston else dP * math.pi / 4 * (d_bp**2 - d_seal**2)
     residual = gross - F_bp
     swing = 0.3 * abs(gross)
     thrust_design = max(abs(residual) + swing, 5e3)

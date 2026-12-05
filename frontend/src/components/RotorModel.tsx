@@ -9,11 +9,15 @@ export type RMode = { shape: number[]; label: string; color?: string; whirl?: st
 
 const W = 1000, PAD = 46;
 
-export function RotorModel({ rotor, z, modes = [], cg, h = 250, labels = true }: { rotor: Json; z: number[]; modes?: RMode[]; cg?: number; h?: number; labels?: boolean }) {
+/** mirrored: labels of impellers that face the other way (back-to-back section); they are drawn mirrored. A "Division wall" shaft section
+ *  is drawn as the stationary wall between the sections and labelled. */
+export function RotorModel({ rotor, z, modes = [], cg, h = 250, labels = true, mirrored }: { rotor: Json; z: number[]; modes?: RMode[]; cg?: number; h?: number;
+  labels?: boolean; mirrored?: Set<string> }) {
   const secs: Json[] = rotor.sections ?? [];
   const L = Math.max(...secs.map((s) => s.z1_m), ...z);
   const rS = Math.max(...secs.map((s) => s.od_m)) / 2;
-  const mR = (m: Json) => Math.sqrt((2 * (m.ip_kgm2 ?? 0)) / Math.max(m.mass_kg ?? 1, 1e-6));
+  // radius from Ip = m r^2 / 2; a mass or inertia that is not positive (e.g. a balance piston no larger than the shaft) is drawn at the shaft radius
+  const mR = (m: Json) => { const q = (2 * (m.ip_kgm2 ?? 0)) / Math.max(m.mass_kg ?? 1, 1e-6); return q > 0 && Number.isFinite(q) ? Math.sqrt(q) : 0; };
   const rM = Math.max(rS, ...(rotor.masses ?? []).map(mR));
   const yc = h * (labels ? 0.5 : 0.5), ky = (h * 0.3) / rM;   // radial scale exaggerated for legibility
   const X = (zz: number) => PAD + ((W - 2 * PAD) * zz) / L;
@@ -25,6 +29,8 @@ export function RotorModel({ rotor, z, modes = [], cg, h = 250, labels = true }:
     const mx = Math.max(...sh.map(Math.abs)) || 1, q = zs(sh.length);
     return sh.map((s, i) => `${i ? "L" : "M"}${X(q[i]).toFixed(1)},${(yc - (sgn * amp * s) / mx).toFixed(1)}`).join(" ");
   };
+  const rImp = Math.max(rS * 1.1, ...(rotor.masses ?? []).filter((m: Json) => m.kind === "impeller" || /mpeller/.test(m.label)).map(mR)) * ky;
+  const walls = secs.filter((s) => s.label === "Division wall");
   const nodal = (sh: number[]) => { const q = zs(sh.length); return sh.slice(1).flatMap((s, i) => (s * sh[i] < 0 ? [q[i] + ((q[i + 1] - q[i]) * Math.abs(sh[i])) / (Math.abs(sh[i]) + Math.abs(s))] : [])); };
   return (
     <svg viewBox={`0 0 ${W} ${h}`} className="rotor-model" role="img" aria-label="Rotor model">
@@ -44,9 +50,19 @@ export function RotorModel({ rotor, z, modes = [], cg, h = 250, labels = true }:
         const imp = m.kind === "impeller" || /mpeller/.test(m.label), r = Math.max(mR(m), rS * 1.1) * ky, x = X(m.z_m), w = imp ? Math.max(10, r * 0.28) : 9;
         const shape = imp ? `M${x - w / 2},${yc - rS * ky * 1.05} L${x - w / 2},${yc - r} L${x + w * 0.1},${yc - r} L${x + w / 2},${yc - r * 0.55} L${x + w / 2},${yc - rS * ky * 1.05} Z` : "";
         return <g key={i}>
-          {imp ? <><path d={shape} fill="url(#rm-imp)" stroke="#1f3447" strokeWidth={0.6} /><path d={shape} transform={`translate(0 ${2 * yc}) scale(1 -1)`} fill="url(#rm-imp)" stroke="#1f3447" strokeWidth={0.6} /></>
+          {imp ? (() => { const flip = mirrored?.has(m.label); const tx = flip ? 2 * x : 0, sx = flip ? -1 : 1; return <g data-mirrored={flip ? "1" : undefined}>
+            <path d={shape} transform={flip ? `translate(${tx} 0) scale(${sx} 1)` : undefined} fill="url(#rm-imp)" stroke="#1f3447" strokeWidth={0.6} />
+            <path d={shape} transform={`translate(${tx} ${2 * yc}) scale(${sx} -1)`} fill="url(#rm-imp)" stroke="#1f3447" strokeWidth={0.6} /></g>; })()
             : <rect x={x - w / 2} y={yc - r} width={w} height={2 * r} rx={1.5} fill="url(#rm-gold)" stroke="#5c4514" strokeWidth={0.6} />}
           {labels && <text x={x} y={yc - r - 6} fontSize={9} textAnchor="middle" fill="#3b4652">{String(m.label).replace("Impeller ", "Imp ").replace("Coupling half", "Cplg").replace("Balance piston", "Bal. piston").slice(0, 16)}</text>}
+        </g>;
+      })}
+      {walls.map((s, i) => {
+        const x0 = X(s.z0_m), x1 = X(s.z1_m), xm = (x0 + x1) / 2, w = Math.max(6, (x1 - x0) * 0.45), yin = yc - rS * ky * 1.3, yout = yc - rImp * 0.98;
+        return <g key={`dw${i}`} className="rm-wall">
+          <rect x={xm - w / 2} y={yout} width={w} height={yin - yout} fill="url(#rm-hatch)" stroke="#2b3440" strokeWidth={0.8} />
+          <rect x={xm - w / 2} y={2 * yc - yin} width={w} height={yin - yout} fill="url(#rm-hatch)" stroke="#2b3440" strokeWidth={0.8} />
+          {labels && <text x={xm} y={Math.max(11, yout - 18)} fontSize={10} textAnchor="middle" fill="#2b3440" fontWeight={600}>Division wall</text>}
         </g>;
       })}
       {(rotor.bearing_z_m ?? []).map((zb: number, i: number) => {

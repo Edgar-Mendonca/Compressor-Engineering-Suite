@@ -4,6 +4,9 @@ import { Plot, SERIES } from "../components/Plot";
 import { SchemaForm } from "../components/SchemaForm";
 import { Checks, checksFor, Disclaimer, ModulePage, NeedRun, Spinner, sub, Kpis, Table, Trace, type Ctx } from "./common";
 import { Register } from "../components/Calc";
+import { FixMachineCard } from "../workflow";
+import { MachineEditor } from "./casebook";
+import { machineState } from "./fingerprint";
 
 export function ProjectPage(c: Ctx) {
   const p = c.project;
@@ -233,11 +236,27 @@ export function ThermoPage(c: Ctx) {
 
 const MAP_VIEWS = ["head", "pressure_ratio", "eta_p", "power_kw"] as const;
 
+/** The bundle machine inputs (also on Cases & bundles), for the Machine stage. */
+function BundleMachineTab({ c }: { c: Ctx }) {
+  const book = c.project.case_book;
+  const bi = Math.min(book.active_bundle ?? 0, book.bundles.length - 1);
+  const b = book.bundles[bi];
+  const setBundle = (nb: Json) => c.setProject({ ...c.project, case_book: { ...book, bundles: book.bundles.map((x: Json, i: number) => (i === bi ? nb : x)) } });
+  return <>
+    <MachineEditor b={b} setBundle={setBundle} fixed={machineState(c.project, bi)} used={c.results?.bundle?.index === bi ? c.results.sizing : undefined} />
+    <p className="muted small">Changes are used at the next Run all. The cases and the gas of each section are on Cases & bundles.</p>
+  </>;
+}
+
 export function CompressorPage(c: Ctx) {
   const r = c.results;
   const [view, setView] = useState<(typeof MAP_VIEWS)[number]>("head");
+  const [tabReq, setTabReq] = useState<[string | undefined, number]>([undefined, 0]);
   const checks = checksFor(r, ["aero"]);
-  if (!r) return <ModulePage title="Selection & performance" tabs={[{ id: "r", label: "Results", body: () => <NeedRun results={r} /> }]} />;
+  const bundleMode = !!c.project?.case_book?.bundle_analysis && (c.project.case_book.bundles?.length ?? 0) > 0;
+  const machineTab = bundleMode ? [{ id: "machine", label: "Bundle machine", body: () => <BundleMachineTab c={c} /> }] : [];
+  if (!r) return <ModulePage key={`n${tabReq[1]}`} initial={tabReq[0]} title="Selection & performance" tabs={[{ id: "r", label: "Results", body: () => <>
+    <FixMachineCard c={c} onEdit={() => setTabReq(["machine", tabReq[1] + 1])} /><NeedRun results={r} /></> }, ...machineTab]} />;
   const sz = r.sizing;
   const pm = r.performance_map;
   const key = view === "head" ? "head_kj_kg" : view;
@@ -245,6 +264,7 @@ export function CompressorPage(c: Ctx) {
   const opKey: Record<string, string> = { head: "head_kj_kg", pressure_ratio: "", eta_p: "eta_p", power_kw: "power_kw" };
   const ops = r.operating_points.filter((o: Json) => o.q_am3_h);
   const results = () => <>
+    {bundleMode && <FixMachineCard c={c} onEdit={() => setTabReq(["machine", tabReq[1] + 1])} />}
     <Kpis items={[["Configuration", sz.configuration], ["Recommended type", sz.type_selection.recommended],
       ["Speed", `${fmt(sz.speed_rpm, 0)} rpm`], ["Impeller D2", `${fmt(sz.impeller_diameter_m * 1e3, 0)} mm`],
       ["Tip speed", `${fmt(sz.tip_speed_m_s, 1)} m/s`], ["Machine Mach", fmt(sz.machine_mach, 3)],
@@ -297,7 +317,7 @@ export function CompressorPage(c: Ctx) {
   return (
     <>
       <Register traces={[sz.trace, pm.trace]} />
-      <ModulePage title="Selection & performance" checks={checks}
+      <ModulePage key={`r${tabReq[1]}`} initial={tabReq[0]} title="Selection & performance" checks={checks}
         lead={<>Type selection, preliminary sizing (stages, speed, diameter, sections and casings), stage design and the stage-stacked
           performance map with surge and stonewall limits. Design limits are set on Design basis.</>}
         tabs={[
@@ -305,6 +325,7 @@ export function CompressorPage(c: Ctx) {
           { id: "stages", label: "Stages & type", badge: sz.stages.length, body: stages },
           { id: "checks", label: "Checks", badge: checks.length || "", body: () => <Checks items={checks} /> },
           { id: "how", label: "How it is calculated", body: () => <><Trace trace={sz.trace} /><Trace trace={pm.trace} /></> },
+          ...machineTab,
         ]} />
     </>
   );

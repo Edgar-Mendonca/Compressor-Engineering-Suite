@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, fmt, type Json } from "../api";
 import { ModulePage, Spinner, sub, type Ctx } from "./common";
+import { machineState } from "./fingerprint";
 
 type Nav = Ctx & { open: (id: string) => void };
 
@@ -72,10 +73,12 @@ function mwOf(g: Record<string, number>, mws: Record<string, number>, pseudo: Js
   return s / t;
 }
 
+/** Molecular weights of the components, kept once loaded (the workflow stage checks use them). */
+const MW_CACHE: Record<string, number> = {};
 /** Component list from the server: names, molecular weights and the usual order. */
 function useComponents() {
   const [comps, setComps] = useState<Json[]>([]);
-  useEffect(() => { api.components().then(setComps).catch(() => undefined); }, []);
+  useEffect(() => { api.components().then((x: Json[]) => { x.forEach((q) => { MW_CACHE[q.key] = q.mw; }); setComps(x); }).catch(() => undefined); }, []);
   return useMemo(() => {
     const name: Record<string, string> = {}, mw: Record<string, number> = {}, order: Record<string, number> = {};
     comps.forEach((x, i) => { name[x.key] = x.name; mw[x.key] = x.mw; order[x.key] = i; });
@@ -134,6 +137,32 @@ function liveChecks(book: Json, mws: Record<string, number>, bundleOnly?: number
     });
   });
   return out;
+}
+
+/** Checks of the case book for the workflow stage state (fail / attention / review / pass). */
+export const bookChecks = (book: Json) => (book?.bundles?.length ? liveChecks(book, MW_CACHE) : []);
+/** A case of the book with every section complete. */
+export const hasCompleteCase = (book: Json) => (book?.bundles ?? []).some((b: Json) => (b.cases ?? []).some((c: Json) =>
+  c.use && b.section_names.every((_: string, si: number) => c.sections?.[si] && !missingOf(c.sections[si]).length)));
+/** Import checks that need attention in the datasheet review still open (not yet used). */
+export const importAttention = () => (kept ? (kept.res.checks as Json[]).filter((k) => k.status === "fail" || k.status === "attention").length : 0);
+
+/** Construction data of a bundle: label and unit of each field. */
+const CON: Record<string, [string, string]> = {
+  impellers_total: ["Impellers", ""], vanes: ["Vanes per impeller", ""], impeller_diameters_mm: ["Impeller diameters", "mm"],
+  shaft_diameters_impellers_mm: ["Shaft diameter at the impellers", "mm"], shaft_diameter_coupling_mm: ["Shaft diameter at the coupling", "mm"],
+  critical_speeds_rpm: ["Critical speeds", "rpm"], casing_split: ["Casing split", ""], casing_material: ["Casing material", ""],
+  impeller_material: ["Impeller material", ""], max_casing_capacity_am3_h: ["Maximum casing capacity", "Am³/h"],
+  settle_out_pressure_bara: ["Settle-out pressure", "bara"], nozzles: ["Nozzle", ""],
+};
+const num0 = (v: number) => fmt(v, Number.isInteger(v) ? 0 : 1);
+/** A construction value as text (lists with " / ", the settle-out pressure with its gauge note, a nozzle as one line). */
+function conText(field: string, v: Json): string {
+  if (v == null || v === "") return "–";
+  if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === "number" ? num0(x) : String(x))).join(" / ") : "–";
+  if (field === "nozzles" && typeof v === "object") return [v.service, v.size, v.rating, v.facing, v.orientation].filter(Boolean).join(" · ");
+  if (typeof v === "object" && "value" in v) return `${num0(v.value)} ${v.gauge ? "barg" : "bara"}`;
+  return typeof v === "number" ? num0(v) : String(v);
 }
 
 // ------------------------------------------------------------------ datasheet import
@@ -318,6 +347,9 @@ export function ImportPage(c: Nav) {
     );
   };
 
+  const conRows: { r: Json; i: number }[] = ((res.construction ?? []) as Json[]).map((r, i) => ({ r, i })).filter(({ r }) => r.bundle === b?.name);
+  const pickCon = (r: Json, i: number) => { setSel({ key: `con:${i}`, page: r.page, box: r.box, text: `“${r.label}” → ${conText(r.field, r.value)}` }); setPage(r.page); };
+  const conBoxes = conRows.map(({ r, i }) => ({ page: r.page, box: r.box, title: `${(CON[r.field] ?? [r.field])[0]}: ${conText(r.field, r.value)}`, pick: () => pickCon(r, i) }));
   const left = b && <>
     <div className="row">
       <span className="muted">Bundle</span>
@@ -353,6 +385,25 @@ export function ImportPage(c: Nav) {
         </tbody></table></div> : <p className="muted">No gas analysis was found for this bundle. Enter it on Cases & bundles after using the cases.</p>}
       {book.pseudo?.length > 0 && <p className="muted small">Pseudo-components: {book.pseudo.map((p: Json) =>
         `${p.name} (MW ${fmt(p.mw, 1)}${p.liquid_density_kg_m3 ? `, ${fmt(p.liquid_density_kg_m3, 0)} kg/m³` : ""})`).join(" · ")}</p>}
+    </div>
+    <div className="card imp-tablecard" id="imp-machine">
+      <h3>Machine (construction pages) · {b.name}</h3>
+      {!conRows.length ? <p className="muted">No construction data was read for this bundle (impellers, vanes, diameters, critical speeds, casing, nozzles).
+        Type it in on Cases & bundles, in the Machine card.</p> : <>
+        <div className="scroll"><table className="t where">
+          <thead><tr><th>Item</th><th>Value</th><th>Read from</th></tr></thead>
+          <tbody>{conRows.map(({ r, i }) => { const [l, u] = CON[r.field] ?? [r.field.replace(/_/g, " "), ""]; const on = sel?.key === `con:${i}`;
+            return <tr key={i} className={on ? "sel" : ""}>
+              <td>{l}{u && typeof r.value !== "object" && <span className="muted"> ({u})</span>}</td>
+              <td><button className="chip imp-conval" onClick={() => pickCon(r, i)} title="Show where it was read">{conText(r.field, r.value)}</button></td>
+              <td className="muted small">“{r.label}” · page {r.page + 1}</td></tr>; })}
+          </tbody></table></div>
+        {(() => { const con = b.construction ?? {}; const n = con.impellers_total ?? (con.vanes?.length || null);
+          return n ? <p className="small">The bundle has <b>{n} impellers</b>{con.vanes?.length ? " (one per vane count)" : ""}: used as the vendor's machine
+            ({b.mode === "vendor" ? "rated as the vendor machine" : "CentriForge design"}). Edit it on Cases & bundles.</p> : null; })()}
+      </>}
+      <p className="muted small">Click a value to see where it was read. These values describe the vendor's machine; the impeller count and diameters set the
+        machine when the bundle is rated as the vendor's machine.</p>
     </div>
     <div className="card imp-tablecard" id="imp-checks">
       <h3>Checks</h3>
@@ -397,7 +448,7 @@ export function ImportPage(c: Nav) {
       Cases & bundles.</div> :
       <div className="imp-split">
         <div className="imp-left">{left}</div>
-        <Source res={res} page={page} setPage={setPage} sel={sel} bundle={bIdx} onPick={pickFinding} />
+        <Source res={res} page={page} setPage={setPage} sel={sel} bundle={bIdx} onPick={pickFinding} extra={conBoxes} />
       </div>}
   </>;
 
@@ -415,13 +466,14 @@ export function ImportPage(c: Nav) {
 }
 
 /** The source: page picker and the page picture (PDF) or the sheet as a grid (Excel), with every value read marked. */
-function Source({ res, page, setPage, sel, bundle, onPick }: { res: Json; page: number; setPage: (n: number) => void; sel: Sel | null; bundle: number;
-  onPick: (f: Json) => void }) {
+type ExtraBox = { page: number; box: number[]; title: string; pick: () => void };
+function Source({ res, page, setPage, sel, bundle, onPick, extra = [] }: { res: Json; page: number; setPage: (n: number) => void; sel: Sel | null; bundle: number;
+  onPick: (f: Json) => void; extra?: ExtraBox[] }) {
   const [zoom, setZoom] = useState(1);
   const view = useRef<HTMLDivElement>(null);
   const pages: Json[] = res.pages;
   const unusedOn = (res.unused as Json[]).filter((u) => u.page != null);
-  const shown = pages.filter((p) => p.used || p.index === page || unusedOn.some((u) => u.page === p.index));
+  const shown = pages.filter((p) => p.used || p.index === page || unusedOn.some((u) => u.page === p.index) || extra.some((x) => x.page === p.index));
   const pg = pages.find((p) => p.index === page) ?? pages[0];
   const here = (res.findings as Json[]).filter((f) => f.page === pg?.index && f.bundle === bundle);
   const strong = sel && sel.box && sel.page === pg?.index ? sel.box : null;
@@ -431,7 +483,7 @@ function Source({ res, page, setPage, sel, bundle, onPick }: { res: Json; page: 
     const a = v.getBoundingClientRect(), r = el.getBoundingClientRect();
     v.scrollTo({ top: v.scrollTop + r.top - a.top - a.height / 2 + r.height / 2, left: v.scrollLeft + r.left - a.left - a.width / 2 + r.width / 2, behavior: "smooth" });
   }, [sel, page, zoom]);
-  const count = (i: number) => (res.findings as Json[]).filter((f) => f.page === i).length;
+  const count = (i: number) => (res.findings as Json[]).filter((f) => f.page === i).length + extra.filter((x) => x.page === i).length;
   return (
     <div className="card imp-src">
       <div className="row" style={{ justifyContent: "space-between" }}>
@@ -449,6 +501,7 @@ function Source({ res, page, setPage, sel, bundle, onPick }: { res: Json; page: 
           ? <div className="imp-page" style={{ width: `${zoom * 100}%`, aspectRatio: `${pg.width} / ${pg.height}` }}>
               <img src={api.casebookPageUrl(res.import_id, pg.index)} alt={`${pg.name} of the datasheet`} />
               {here.map((f, i) => <Box key={i} box={f.box} pg={pg} title={`${f.label}: ${f.value} ${f.unit}`} onClick={() => onPick(f)} />)}
+              {extra.filter((x) => x.page === pg.index).map((x, i) => <Box key={`c${i}`} box={x.box} pg={pg} cls="con" title={x.title} onClick={x.pick} />)}
               {unusedOn.filter((u) => u.page === pg.index).map((u, i) => <Box key={`u${i}`} box={u.box} pg={pg} cls="unused" title={`Not recognised: ${u.label}`} />)}
               {strong && <Box box={strong} pg={pg} cls="on" title="Selected" />}
             </div>
@@ -526,8 +579,8 @@ export function CaseBookPage(c: Nav) {
   const activeB = bundles[ab];
   const names = new Set((activeB?.cases ?? []).map((x: Json) => `${x.name} ${x.group}`.trim().slice(0, 60)));
   const inUse = !!activeB && c.project.cases.length > 0 && c.project.cases.every((x: Json) => names.has(x.name));
-  const lead = <>Every bundle (rotor), operating case and section of the project, as read from the datasheet or typed in. The analysis runs one bundle and
-    section at a time: pick it and press “Use for the analysis”. {inUse
+  const lead = <>Every bundle (rotor), operating case and section of the project, as read from the datasheet or typed in, and the machine of each bundle.
+    The detailed analysis uses the whole bundle (every impeller on one shaft) and the curves of one section: pick them in the top bar. {inUse
       ? <b>In the analysis now: {activeB.name} · {activeB.section_names[as] ?? `section ${as + 1}`}.</b>
       : bundles.length ? <b>Not handed to the analysis yet: it uses the cases on Gas & operating cases.</b> : null}</>;
 
@@ -560,7 +613,7 @@ export function CaseBookPage(c: Nav) {
     {err && <div className="error">{err}</div>}
     {notes && <div className="notice">
       <b>{b.name} · {b.section_names[siA]} is now in the analysis</b> ({c.project.cases.length} case{c.project.cases.length === 1 ? "" : "s"} on Gas & operating
-      cases). Press Run all to update the results. Running every case of every section together comes in the next release.
+      cases): the rotor and the mechanical pages use every impeller of {b.name}, the curves are those of {b.section_names[siA]}. Press Run all to update the results.
       {notes.length > 0 && <ul>{notes.map((n) => <li key={n}>{n}</li>)}</ul>}
       <button className="chip" onClick={() => c.open("gas")}>Open Gas & operating cases</button>{" "}<button className="chip" onClick={() => setNotes(null)}>Close</button>
     </div>}
@@ -591,7 +644,7 @@ export function CaseBookPage(c: Nav) {
             onChange={(e) => setBundle({ ...b, section_names: b.section_names.map((x: string, j: number) => (j === k ? e.target.value : x)) })} />
           <button className="btn tiny" disabled={secN < 2} title={`Remove section ${n}`} aria-label={`Remove section ${n}`} onClick={() => {
             if (!confirm(`Remove section ${n} from every case of ${b.name}?`)) return;
-            setBundle({ ...b, section_names: b.section_names.filter((_: string, j: number) => j !== k),
+            setBundle({ ...b, section_names: b.section_names.filter((_: string, j: number) => j !== k), machine: (b.machine ?? []).filter((_: Json, j: number) => j !== k),
               cases: b.cases.map((x: Json) => ({ ...x, sections: x.sections.filter((_: Json, j: number) => j !== k) })) });
           }}>×</button></span>))}
       <button className="btn" onClick={() => setBundle({ ...b, section_names: [...b.section_names, `Stage ${secN + 1}`],
@@ -604,7 +657,9 @@ export function CaseBookPage(c: Nav) {
     <select className="inp tiny" value={val} aria-label={label} onChange={(e) => on(e.target.value)}>{opts.map((u) => <option key={u} value={u}>{u3(u)}</option>)}</select>;
   const conditions = () => <>
     {status}{bundleBar}{sectionsBar}
-    <div className="card">
+    <MachineEditor b={b} setBundle={setBundle} fixed={machineState(c.project, bIdx)}
+      used={c.results?.bundle?.index === bIdx && c.results?.bundle?.name === b.name ? c.results.sizing : undefined} />
+    <div className="card" style={{ marginTop: 14 }}>
       <h3>Operating conditions · {b.name}</h3>
       <div className="scroll"><table className="t bk cb">
         <thead><tr><th>Use</th><th>Case</th><th>Group</th><th>Section</th><th>Suction pressure</th><th>Suction temperature</th><th>Discharge pressure</th>
@@ -773,4 +828,117 @@ function GasBook({ book, setBook, bi, cm }: { book: Json; setBook: (b: Json) => 
         (Riazi-Daubert, Kesler-Lee); the analysis then uses the Peng-Robinson model.</p>
     </div>
   </>;
+}
+
+// ------------------------------------------------------------------ machine of a bundle (0.6.2)
+/** A list of numbers typed as "15 / 15 / 17" (also commas or spaces); stored when the box is left or Enter is pressed. */
+function ListInput({ value, onChange, label, integer, width = 220 }: { value: number[]; onChange: (v: number[]) => void; label: string; integer?: boolean; width?: number }) {
+  const show = (v: number[]) => (v ?? []).map((x) => String(x)).join(" / ");
+  const [t, setT] = useState(show(value));
+  const focus = useRef(false);
+  useEffect(() => { if (!focus.current) setT(show(value)); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = () => {
+    const xs = t.split(/[\/,;\s]+/).map((x) => x.trim()).filter(Boolean).map(Number).filter((x) => Number.isFinite(x) && x > 0);
+    const v = integer ? xs.map(Math.round) : xs;
+    if (show(v) !== show(value)) onChange(v);
+    setT(show(v));
+  };
+  return <input className="inp" value={t} aria-label={label} title={label} style={{ width }} placeholder="e.g. 340 / 330 / 320"
+    onFocus={() => { focus.current = true; }} onBlur={() => { focus.current = false; commit(); }}
+    onChange={(e) => setT(e.target.value)} onKeyDown={(e) => e.key === "Enter" && commit()} />;
+}
+
+/** A text box stored on every keystroke. */
+const TextIn = ({ value, onChange, label, width = 160 }: { value: string; onChange: (v: string) => void; label: string; width?: number }) =>
+  <input className="inp" value={value ?? ""} aria-label={label} title={label} style={{ width }} onChange={(e) => onChange(e.target.value)} />;
+
+const blankMachine = () => ({ impellers: null, impeller_diameters_mm: [], vanes: [] });
+
+/** The machine of one bundle: rate the vendor's machine or let CentriForge design it; arrangement, impellers per section, speed,
+ *  design case and the construction data from the datasheet. Edits go into the case book (they change the results like any input). */
+export function MachineEditor({ b, setBundle, used, fixed }: { b: Json; setBundle: (nb: Json) => void; used?: Json; fixed?: string }) {
+  const n = b.section_names.length;
+  const mach: Json[] = Array.from({ length: n }, (_, i) => ({ ...blankMachine(), ...(b.machine?.[i] ?? {}) }));
+  const setMach = (i: number, patch: Json) => setBundle({ ...b, machine: mach.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
+  const con: Json = b.construction ?? {};
+  const setCon = (patch: Json) => setBundle({ ...b, construction: { ...con, ...patch } });
+  const entered: (number | null)[] = mach.map((m) => m.impellers ?? null);
+  const nEntered = entered.filter((x) => x != null).length;
+  const sum = entered.reduce((a: number, x) => a + (x ?? 0), 0);
+  const dsTotal: number | null = con.impellers_total ?? (con.vanes?.length || null);
+  const mismatch = nEntered === n && dsTotal != null && sum !== dsTotal;
+  const names: string[] = [...new Set<string>((b.cases ?? []).filter((x: Json) => x.use).map((x: Json) => x.name))];
+  const src = (f: string) => con.source?.[f] ? <span className="muted small"> · datasheet p. {con.source[f].page + 1}</span> : null;
+  const nozzles: Json[] = con.nozzles ?? [];
+  const setNoz = (i: number, patch: Json) => setCon({ nozzles: nozzles.map((z, j) => (j === i ? { ...z, ...patch } : z)) });
+  const filled = Object.entries(con).filter(([k, v]) => k !== "source" && v != null && v !== "" && !(Array.isArray(v) && !v.length)).length;
+  const conRow = (f: string, input: ReactNode) => { const [l, u] = CON[f]; return (
+    <tr key={f}><th scope="row" className="q">{l}{u && <span className="u">{u}</span>}</th><td>{input}{src(f)}</td></tr>); };
+
+  return (
+    <div className="card mc-card" id="machine-card">
+      <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+        <h3 style={{ margin: 0 }}>Machine · {b.name}</h3>
+        {fixed && <span className={`wf-s ${fixed === "fixed" ? "done" : fixed === "outdated" ? "outdated" : "todo"}`}>
+          {fixed === "fixed" ? "✓ Machine fixed" : fixed === "outdated" ? "↻ Fixed with other inputs – fix it again" : "○ Not fixed yet"}</span>}
+      </div>
+      <p className="muted small" style={{ marginTop: 0 }}>All sections of the bundle sit on one shaft in one casing and run at one speed.</p>
+      <div className="mc-grid">
+        <label>Machine
+          <select className="inp" value={b.mode ?? "design"} aria-label="Machine mode" onChange={(e) => setBundle({ ...b, mode: e.target.value })}>
+            <option value="vendor">Vendor machine – rate it</option><option value="design">CentriForge design</option></select></label>
+        <label>Arrangement
+          <select className="inp" value={b.arrangement ?? ""} aria-label="Arrangement" onChange={(e) => setBundle({ ...b, arrangement: e.target.value || null })}>
+            <option value="">Automatic ({n === 2 ? "back-to-back" : "in-line"})</option><option value="in_line">In-line</option>
+            <option value="back_to_back">Back-to-back</option></select></label>
+        <label>Rated speed<span className="u">rpm, blank = automatic</span>
+          <Num value={b.speed_rated_rpm ?? null} label="Rated speed rpm" width={120} placeholder="automatic" onChange={(v) => setBundle({ ...b, speed_rated_rpm: v })} /></label>
+        <label>Design case<span className="u">the machine is sized or rated on it</span>
+          <select className="inp" value={b.design_case ?? ""} aria-label="Design case" onChange={(e) => setBundle({ ...b, design_case: e.target.value || null })}>
+            <option value="">Automatic (highest vendor speed, else rated / design case)</option>
+            {names.map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+      </div>
+      <div className="mc-imps">
+        <span className="mc-lab">Impellers per section<span className="u">blank = from the section head</span></span>
+        {b.section_names.map((sn: string, i: number) => (
+          <label key={i} className="imp-inline">{sn}
+            <Num value={entered[i]} label={`${sn} impellers`} width={92} placeholder="from head"
+              onChange={(v) => setMach(i, { impellers: v == null ? null : Math.max(1, Math.min(12, Math.round(v))) })} /></label>))}
+        <span className="mc-total">Total {nEntered === n ? <b>{sum}</b> : nEntered ? <><b>{sum}</b> entered + the rest from head</> : "from head"}
+          {dsTotal != null && <> · datasheet <b>{dsTotal}</b></>}
+          {used?.stages_per_section && <span className="muted"> · last run {used.stages_per_section.join(" + ")}</span>}</span>
+      </div>
+      {mismatch && <p className="status attention mc-warn">Check: the sections add up to {sum} impellers, the datasheet gives {dsTotal}.</p>}
+      {b.mode === "vendor" && !dsTotal && nEntered < n && <p className="muted small">No impeller count on the datasheet: enter the impellers per section to rate the
+        vendor's machine, or the count is taken from the head.</p>}
+      <details className="mc-con">
+        <summary>Construction data <span className="muted">— {filled ? `${filled} item${filled === 1 ? "" : "s"}${con.source && Object.keys(con.source).length ? ", read from the datasheet" : ""}, editable` : "none yet"}</span></summary>
+        <div className="scroll"><table className="t bk mc-table"><tbody>
+          {conRow("impellers_total", <Num value={con.impellers_total ?? null} label="Impellers on the datasheet" width={70} onChange={(v) => setCon({ impellers_total: v == null ? null : Math.round(v) })} />)}
+          {conRow("vanes", <ListInput value={con.vanes ?? []} integer label="Vanes per impeller" onChange={(v) => setCon({ vanes: v })} />)}
+          {conRow("impeller_diameters_mm", <ListInput value={con.impeller_diameters_mm ?? []} label="Impeller diameters mm" onChange={(v) => setCon({ impeller_diameters_mm: v })} />)}
+          {conRow("shaft_diameters_impellers_mm", <ListInput value={con.shaft_diameters_impellers_mm ?? []} label="Shaft diameter at the impellers mm" onChange={(v) => setCon({ shaft_diameters_impellers_mm: v })} />)}
+          {conRow("shaft_diameter_coupling_mm", <Num value={con.shaft_diameter_coupling_mm ?? null} label="Shaft diameter at the coupling mm" width={90} onChange={(v) => setCon({ shaft_diameter_coupling_mm: v })} />)}
+          {conRow("critical_speeds_rpm", <ListInput value={con.critical_speeds_rpm ?? []} label="Critical speeds rpm" onChange={(v) => setCon({ critical_speeds_rpm: v })} />)}
+          {conRow("casing_split", <select className="inp" value={con.casing_split ?? ""} aria-label="Casing split" onChange={(e) => setCon({ casing_split: e.target.value })}>
+            <option value="">Not given</option><option value="horizontal">Horizontal (axial split)</option><option value="radial">Radial (barrel)</option></select>)}
+          {conRow("casing_material", <TextIn value={con.casing_material} label="Casing material" onChange={(v) => setCon({ casing_material: v })} />)}
+          {conRow("impeller_material", <TextIn value={con.impeller_material} label="Impeller material" onChange={(v) => setCon({ impeller_material: v })} />)}
+          {conRow("max_casing_capacity_am3_h", <Num value={con.max_casing_capacity_am3_h ?? null} label="Maximum casing capacity Am³/h" width={90} onChange={(v) => setCon({ max_casing_capacity_am3_h: v })} />)}
+          {conRow("settle_out_pressure_bara", <Num value={con.settle_out_pressure_bara ?? null} label="Settle-out pressure bara" width={90} onChange={(v) => setCon({ settle_out_pressure_bara: v })} />)}
+        </tbody></table></div>
+        <h4 className="mc-h4">Nozzles</h4>
+        {nozzles.length ? <div className="scroll"><table className="t mc-noz">
+          <thead><tr><th>Service</th><th>Size</th><th>Rating</th><th>Facing</th><th>Orientation</th><th /></tr></thead>
+          <tbody>{nozzles.map((z, i) => <tr key={i}>
+            {(["service", "size", "rating", "facing", "orientation"] as const).map((k) => <td key={k}>
+              <TextIn value={z[k]} width={k === "service" ? 190 : 90} label={`Nozzle ${i + 1} ${k}`} onChange={(v) => setNoz(i, { [k]: v })} /></td>)}
+            <td><button className="btn tiny" aria-label={`Remove nozzle ${i + 1}`} onClick={() => setCon({ nozzles: nozzles.filter((_, j) => j !== i) })}>×</button></td></tr>)}
+          </tbody></table></div> : <p className="muted small">No nozzles listed.</p>}
+        <button className="btn" style={{ marginTop: 8 }} onClick={() => setCon({ nozzles: [...nozzles, { service: "", size: "", rating: "", facing: "", orientation: "" }] })}>Add nozzle</button>
+        <p className="muted small">Read from the datasheet's construction pages and checked against the analysis: critical speeds against the lateral analysis,
+          the maximum casing capacity against the highest inlet flow, the settle-out pressure against the casing design pressure.</p>
+      </details>
+    </div>
+  );
 }

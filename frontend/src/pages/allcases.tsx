@@ -10,9 +10,12 @@ const ORDER: Record<string, number> = { fail: 0, attention: 1, review: 2, pass: 
 const bySeverity = <T extends { status: string }>(xs: T[]) => [...xs].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9));
 
 // ------------------------------------------------------------------ shared run-all result
-/** Inputs that change the run-all result: everything but labels and the datasheet's vendor columns. */
+/** The case book without the analysis scope and the machine decision (they do not change the run of all cases). */
+const bookKey = (b: Json) => b && { ...b, active_bundle: undefined, active_section: undefined, active_case: undefined, bundle_analysis: undefined,
+  bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) };
+/** Inputs that change the run-all result: everything but labels, the datasheet's vendor columns, the scope and the single-section cases. */
 export const runAllKey = (p: Json) => JSON.stringify(p ? { ...p, name: undefined, description: undefined, revision: undefined, datasheet: undefined,
-  test_tags: undefined, test_doc: undefined, dynamics: undefined } : p);
+  test_tags: undefined, test_doc: undefined, dynamics: undefined, cases: undefined, gas: p.gas?.backend, case_book: bookKey(p.case_book) } : p);
 
 type Store = { res: Json; key: string; busy: boolean; pending: string; err: string; errKey: string };
 let store: Store = { res: null, key: "", busy: false, pending: "", err: "", errKey: "" };
@@ -45,6 +48,17 @@ function useRunAll(c: Ctx) {
   }, [k, has]); // eslint-disable-line react-hooks/exhaustive-deps
   return { res: fresh ? store.res : null, busy: store.busy, err: store.errKey === k ? store.err : "", has, run: () => startRun(c.project) };
 }
+
+/** The run-all result held for these inputs (fresh), the last one held for other inputs (out of date), without starting a run. */
+export function useRunAllHeld(p: Json): { res: Json; outdated: boolean } {
+  const [, force] = useState(0);
+  useEffect(() => { const f = () => force((x) => x + 1); subs.add(f); return () => { subs.delete(f); }; }, []);
+  const fresh = !!store.res && store.key === runAllKey(p);
+  return { res: fresh ? store.res : null, outdated: !!store.res && !fresh };
+}
+
+/** A tab to open on the next visit of All cases (from the Performance stage: "Curves of all cases"). */
+export const nextTab = { allcases: "" };
 
 /** The picked section and case survive a visit to another page and are shared by both pages. */
 const picked = { sec: 0, kase: "" as string };
@@ -103,14 +117,15 @@ export function AllCasesPage(c: Nav) {
   const [sec, setSecState] = useState(picked.sec);
   const [view, setView] = useState("");          // "" = combined map of the design case, else a case name
   const [onlyDiff, setOnlyDiff] = useState(false);
+  const [initial] = useState(() => { const t = nextTab.allcases; nextTab.allcases = ""; return t || undefined; });
   const setSec = (i: number) => { picked.sec = i; picked.kase = ""; setSecState(i); setView(""); };
-  const lead = <>Every bundle × section × case run with its own gas on the machine sized for the section's design case (at the vendor's rated speed when
-    the datasheet gives it).</>;
+  const lead = <>Every bundle × section × case run with its own gas on the bundle's machine (all sections on one shaft). Each case runs at one bundle
+    speed: the section that needs the highest speed sets it, the other sections throttle their excess pressure or recycle.</>;
   if (!ra.has) return <Empty c={c} title="All cases" lead={lead} />;
   const res = ra.res;
   const runBtn = <button className="btn primary" disabled={ra.busy} onClick={ra.run}>{ra.busy ? "Running…" : res ? "Run all cases again" : "Run all cases"}</button>;
   if (!res) {
-    return <ModulePage title="All cases" lead={lead} extra={runBtn} tabs={[{ id: "results", label: "Results", body: () => <>
+    return <ModulePage title="All cases" lead={lead} extra={runBtn} initial={initial} tabs={[{ id: "results", label: "Results", body: () => <>
       {ra.busy ? <Spinner text="Running every case of every section… (usually 5 to 15 s)" /> : <p className="muted">Press Run all cases to size each section
         on its design case and run every case on it.</p>}
       {ra.err && <div className="error">{ra.err}</div>}</> }]} />;
@@ -123,8 +138,21 @@ export function AllCasesPage(c: Nav) {
   const checks: Json[] = res.checks ?? [];
   const nBad = checks.filter((k) => k.status === "fail" || k.status === "attention").length;
 
-  const machineLine = m ? <p className="ac-machine"><b>Machine of {secLabel(s)}:</b> {m.stages} impellers · impeller diameter {fmt(m.impeller_diameter_mm, 0)} mm ·
-    tip speed {fmt(m.tip_speed_m_s, 0)} m/s · design speed {fmt(m.speed_rpm, 0)} rpm ({m.speed_from}) · sized on {m.design_case}</p> : null;
+  const machineLine = m ? <p className="ac-machine"><b>{secLabel(s)}:</b> {m.stages} of the bundle's {m.impellers_total ?? m.stages} impellers ·
+    head coefficient ψ {fmt(m.psi, 2)} {m.fits === false ? <span className="status attention">outside 0.30–0.70</span> : m.fits ? <span className="status pass">fits</span> : null}</p> : null;
+  const bu: Json = (res.bundles ?? []).find((x: Json) => x.bundle_index === s?.bundle_index);
+  const bm = bu?.machine;
+  const bundleCard = bu ? <div className="card ac-bundle">
+    <h3>Bundle · {bu.bundle}</h3>
+    {bm ? <p className="ac-machine"><b>{bm.configuration}</b> · impeller diameter {fmt(bm.impeller_diameter_m * 1e3, 0)} mm · tip speed {fmt(bm.tip_speed_m_s, 0)} m/s ·
+      rated speed {fmt(bm.speed_rpm, 0)} rpm ({bm.bundle?.speed_from}) · {bm.bundle?.mode === "vendor" ? "vendor machine, rated" : "CentriForge design"} on {bm.bundle?.design_case}</p>
+      : <p className="muted">{(bu.notes ?? []).join(" ") || "The machine of this bundle could not be built."}</p>}
+    {bu.cases?.length ? <Table rows={bu.cases} rowClass={(r) => (r.feasible ? "" : "fail")}
+      cols={[["Case", (r) => r.case], ["Bundle speed rpm", (r) => r.speed_rpm, 0], ["Speed %", (r) => r.speed_pct, 1], ["Set by", (r) => r.governing_section ?? "–"],
+        ["Total power kW", (r) => r.power_kw, 0],
+        ["Status", (r) => <span className={`status ${r.feasible ? "pass" : "fail"}`}>{r.feasible ? "Feasible" : "Not feasible"}</span>]]} /> : null}
+    <p className="muted small">One speed per case for the whole bundle: “Set by” is the section that needs the highest speed. Total power is the sum of the sections' shaft power.</p>
+  </div> : null;
   const skipped = s?.skipped?.length ? <div className="notice">Not run in {secLabel(s)}: {s.skipped.map((k: Json) => `${k.case} (missing ${k.missing.join(", ")})`).join(" · ")}.
     Fill the missing values on Cases & bundles.</div> : null;
   const busyLine = ra.busy ? <Spinner text="Running every case again…" /> : null;
@@ -139,22 +167,26 @@ export function AllCasesPage(c: Nav) {
       ["Highest speed rpm", fmt(sm.max_speed_rpm, 0)],
     ] as Kpi[]} />
     <SectionPick sections={sections} value={si} onChange={setSec} />
+    {bundleCard}
     {skipped}
-    <div className="card">
+    <div className="card" style={{ marginTop: 14 }}>
       <h3>Cases · {secLabel(s)}</h3>
       {machineLine}
       {s.cases.length ? <Table rows={s.cases} rowClass={(r) => (r.feasible ? (r.is_design ? "sel" : "") : "fail")}
         cols={[["Case", (r) => caseLabel(r)], ["MW kg/kmol", (r) => r.mw, 2], ["Ps bara", (r) => r.suction_bara, 2], ["Ts °C", (r) => r.suction_c, 1],
           ["Pd bara", (r) => r.discharge_bara ?? r.discharge_req_bara, 2], ["Mass flow kg/h", (r) => r.mass_flow_kg_h, 0], ["Speed %", (r) => r.speed_pct, 1],
+          ["Set by this section", (r) => (r.governs ? "Yes" : r.own_speed_pct != null ? `No (alone ${fmt(r.own_speed_pct, 1)} %)` : "–")],
+          ["Excess pressure bar", (r) => r.excess_bar ?? null, 2],
           ["Head kJ/kg", (r) => r.head_kj_kg, 1], ["ηp %", (r) => r.eta_p_pct, 1], ["Shaft power kW", (r) => r.power_kw, 0], ["Td °C", (r) => r.discharge_c, 1],
           ["Turndown %", (r) => r.turndown_pct, 1], ["Recycle kg/h", (r) => r.recycle_kg_h, 0],
           ["Status", (r) => <span className={`status ${r.feasible ? "pass" : "fail"}`}>{r.feasible ? "Feasible" : "Not feasible"}</span>]]} />
         : <p className="muted">No case of this section could be run.</p>}
       {s.cases.some((r: Json) => r.notes?.length) && <ul className="ac-notes">{s.cases.filter((r: Json) => r.notes?.length).map((r: Json) =>
         <li key={r.case}><b>{r.case}:</b> {r.notes.join("; ")}</li>)}</ul>}
-      <p className="muted small">Pd is the discharge pressure reached (the required one when the case was not solved). Turndown is the flow margin to surge at
-        the case's speed; recycle is the flow added by the anti-surge valve to stay on the control line. The design case is highlighted, cases not feasible
-        are tinted red.</p>
+      <p className="muted small">Pd is the discharge pressure reached (the required one when the case was not solved). “Set by this section” says whether this
+        section sets the bundle speed (otherwise the speed it would need alone). Excess pressure is what a section run at the higher bundle speed throttles off.
+        Turndown is the flow margin to surge at the case's speed; recycle is the flow added by the anti-surge valve to stay on the control line. The design case
+        is highlighted, cases not feasible are tinted red.</p>
     </div>
     {(res.notes ?? []).length > 0 && <ul className="muted small ac-notes">{res.notes.map((n: string) => <li key={n}>{n}</li>)}</ul>}
   </>;
@@ -226,7 +258,7 @@ export function AllCasesPage(c: Nav) {
   };
 
   return (
-    <ModulePage title="All cases" lead={lead} extra={runBtn}
+    <ModulePage title="All cases" lead={lead} extra={runBtn} initial={initial}
       tabs={[
         { id: "results", label: "Results", badge: `${sm.feasible}/${sm.cases}`, body: results },
         { id: "curves", label: "Curves", body: curves },

@@ -303,8 +303,12 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.5.9** ✅ | Easier to use | Readable labels and units, project dashboard, one page layout everywhere (results, inputs, checks, how it is calculated), case picker, search, status in the sidebar, dark-mode charts, text size |
 | **0.6.0** ✅ | Datasheet import and cases | Read a client datasheet (PDF with text or Excel) on the PC, review screen with the source highlighted, remembered client layouts; case manager with bundles, sections, gas per section, pseudo-components, barg and dry basis |
 | **0.6.1** ✅ | Curves, datasheet and report | Run all cases, performance curves per case and section plus a combined map, vendor comparison, editable datasheet in our own layout with checks, performance report in Word, PDF and Excel |
-| 0.6.2 | FEA on Datum Mesh | Real impeller geometry meshed with Gmsh and solved by the Datum Mesh engine, driven from Python; our solver kept as a cross-check |
-| 0.6.3 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
+| **0.6.2** ✅ | Workflow and bundle machine | Stage-by-stage design workflow with a bundle › section › case scope; a bundle is one machine (all impellers on one shaft, vendor or own design, back-to-back or in-line); construction pages read; one speed per case |
+| 0.6.3 | Geometry model | One parametric machine description (flow path, rotor, stator, nozzles) for the drawings and FEA |
+| 0.6.4 | 2D drawings | GAD, cross-section, rotor and stator drafts as DXF (DWG through the ODA converter when installed) |
+| 0.6.5 | 3D model | Impellers, rotor and casing as STEP, assembly view in the app |
+| 0.6.6 | FEA on Datum Mesh | Real impeller geometry meshed with Gmsh and solved by the Datum Mesh engine, driven from Python; our solver kept as a cross-check |
+| 0.6.7 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 
