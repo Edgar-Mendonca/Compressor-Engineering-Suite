@@ -208,6 +208,13 @@ def run_project(project, level: str = "full") -> dict:
     design_idx = next((i for i, c in enumerate(project.cases) if c.is_design), 0)
     res["piping"] = piping_analysis(gas, cases[design_idx], res["performance_map"], project)
 
+    # Step 13: machine geometry (stator, casing, nozzles) for the drawings and the 3D model.
+    from compsuite.geometry import machine_geometry
+    res["geometry"] = machine_geometry(project, res)
+    if full is not None:
+        res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], crit, None,
+                                                      res["geometry"]["casing"]["design_pressure_bara"])
+
     # Step 14: verification.
     res["checklist"] = build_checklist(project, res)
     res["summary"] = summary(res)

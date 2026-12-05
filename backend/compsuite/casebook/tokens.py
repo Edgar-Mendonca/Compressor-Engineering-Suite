@@ -8,6 +8,7 @@ reader handles both. For Excel a "page" is a sheet and a cell is a token placed 
 from __future__ import annotations
 
 import io
+import threading
 from dataclasses import dataclass, field
 
 
@@ -89,8 +90,16 @@ def read(data: bytes, filename: str) -> list[Page]:
     raise ValueError("Use a PDF with text or an Excel file (.xlsx, .xlsm)")
 
 
+_PDFIUM = threading.Lock()   # pdfium is not thread-safe: the review screen requests several pages at once
+
+
 def render_png(data: bytes, page: int, scale: float = 1.6) -> bytes:
     """One PDF page as PNG, for the review screen."""
+    with _PDFIUM:
+        return _render_png(data, page, scale)
+
+
+def _render_png(data: bytes, page: int, scale: float) -> bytes:
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(data)
     img = doc[page].render(scale=scale).to_pil()

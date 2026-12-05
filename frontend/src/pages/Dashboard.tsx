@@ -3,6 +3,7 @@ import { fmt, type Json } from "../api";
 import { MODULES } from "../modules";
 import { checksFor, counts, Kpis, Table, type Ctx, type Kpi } from "./common";
 import { StageOverview, type StageInfo } from "../workflow";
+import { CASING_WORD } from "./drawings";
 
 /** The page for each checklist module id, from the module list. */
 export function pageForCheck(mod: string): string | undefined {
@@ -36,6 +37,8 @@ export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: bool
         Math.min(...sm) < (project?.criteria?.surge_margin_min ?? 0.1) ? "fail" : "pass"],
       ["Speed range rpm", `${fmt(Math.min(...sp), 0)}–${fmt(Math.max(...sp), 0)}`, s && `rated ${fmt(s.speed_rpm, 0)} rpm`],
       ["Configuration", s?.configuration ?? "–"],
+      ...(r.geometry ? [["Casing bore × length mm", `${fmt(r.geometry.casing.inner_diameter_mm, 0)} × ${fmt(r.geometry.casing.length_mm, 0)}`,
+        `${CASING_WORD[r.geometry.casing.type] ?? r.geometry.casing.type} · total mass ${fmt(r.geometry.masses.total_kg / 1000, 1)} t`]] : []),
     ] as Kpi[]) : []),
   ];
   const attn = all.filter((i) => i.status === "fail" || i.status === "attention").sort((a, b) => (a.status === "fail" ? -1 : 1) - (b.status === "fail" ? -1 : 1));

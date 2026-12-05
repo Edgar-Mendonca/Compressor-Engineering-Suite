@@ -1,11 +1,11 @@
 // 0.6.2: the stage-by-stage workflow – stage bar with states, scope switcher (bundle › section › case), Back / Next,
-// the provisional banner, the "Fix machine" decision and the Drawings placeholder.
+// the provisional banner and the "Fix machine" decision. The Drawings page (0.6.3 geometry) is in pages/drawings.tsx.
 import { useState } from "react";
 import { api, fmt, type Json } from "./api";
 import { GROUPS, MODULES } from "./modules";
 import { useRunAllHeld, nextTab } from "./pages/allcases";
 import { bookChecks, hasCompleteCase, importAttention } from "./pages/casebook";
-import { checksFor, counts, ModulePage, type Ctx } from "./pages/common";
+import { checksFor, counts, type Ctx } from "./pages/common";
 import { machineFingerprint, machineState } from "./pages/fingerprint";
 
 export const STAGES = GROUPS.filter((g) => g.n);
@@ -79,14 +79,23 @@ export function useStages(project: Json, results: Json, stale: boolean): Record<
     : ra.res ? { state: prov ? "provisional" : "done", note: prov ? "Machine not fixed: curves are provisional" : "Curves and datasheet of every case", page: "datasheet" }
       : { state: ra.outdated ? "outdated" : "todo", note: "Run all cases for the curves and the datasheet", page: "datasheet" };
   for (const s of ["mechanical", "rotordynamics", "auxiliaries", "report"]) out[s] = fromChecks(s, prov);
-  out.drawings = { state: "todo", note: "Drawings and the 3D model come in 0.6.4 / 0.6.5", page: "drawings" };
+  // ⑧ Drawings: the geometry model (0.6.3); DXF / DWG and STEP follow in 0.6.4 / 0.6.5
+  {
+    const gc: Json[] = results?.geometry?.checks ?? [];
+    const gf = gc.filter((k) => k.status === "fail").length, ga = gc.filter((k) => k.status === "attention").length;
+    out.drawings = !results ? { state: "todo", note: "Run the analysis (Run all) to build the geometry model", page: "drawings" }
+      : stale ? { state: "outdated", note: "Inputs changed since the last run: press Run all", page: "drawings" }
+        : !results.geometry ? { state: "todo", note: "Press Run all to build the geometry model", page: "drawings" }
+          : prov ? { state: "provisional", note: `Machine not fixed: the geometry is provisional${gf || ga ? ` (${[gf ? `${gf} fail` : "", ga ? `${ga} need attention` : ""].filter(Boolean).join(" · ")})` : ""}`, page: "drawings" }
+            : gf || ga ? { state: "attention", note: [gf ? `${gf} fail` : "", ga ? `${ga} need attention` : ""].filter(Boolean).join(" · ") + " (geometry checks)", page: "drawings" }
+              : { state: "done", note: "Geometry model ready; DXF / DWG drawings come in 0.6.4", page: "drawings" };
+  }
   return out;
 }
 
-/** The next step: the first stage not started or out of date, else the first that needs attention or is provisional
- *  (Drawings is a placeholder and skipped). */
+/** The next step: the first stage not started or out of date, else the first that needs attention or is provisional. */
 export function nextStep(stages: Record<string, StageInfo>): { stage: (typeof STAGES)[number]; info: StageInfo } | null {
-  const open = STAGES.filter((g) => g.id !== "drawings" && stages[g.id]);
+  const open = STAGES.filter((g) => stages[g.id]);
   const s = open.find((g) => ["todo", "outdated"].includes(stages[g.id].state)) ?? open.find((g) => stages[g.id].state !== "done");
   return s ? { stage: s, info: stages[s.id] } : null;
 }
@@ -260,25 +269,4 @@ export function StageOverview({ stages, open, project }: { stages: Record<string
         const m = machineState(project, i); return `${b.name} ${m === "fixed" ? "fixed" : m === "outdated" ? "out of date" : "not fixed"}`; }).join(" · ")}.</p>}
     </div>
   );
-}
-
-/** Drawings stage: placeholder until 0.6.4 / 0.6.5. */
-export function DrawingsPage(c: Ctx) {
-  const items: [string, string, string][] = [
-    ["General arrangement (GAD)", "DXF / DWG", "0.6.4"], ["Cross-section of the bundle", "DXF / DWG", "0.6.4"],
-    ["Rotor drawing", "DXF / DWG", "0.6.4"], ["Stator drawings (casing, diaphragms, division wall)", "DXF / DWG", "0.6.4"], ["3D model of the bundle", "STEP", "0.6.5"],
-  ];
-  return <ModulePage title="Drawings & 3D model"
-    lead={<>GAD, cross-section, rotor and stator drawings (DXF / DWG) and the 3D model (STEP) come in 0.6.4 / 0.6.5. They will be made from the fixed
-      machine of the bundle, so finish ③ Machine and the mechanical stages first.</>}
-    tabs={[{ id: "plan", label: "Planned", body: () => (
-      <div className="card ac-reportcard">
-        <h3>What this stage will produce</h3>
-        <div className="scroll"><table className="t"><thead><tr><th>Drawing</th><th>Format</th><th>Release</th></tr></thead>
-          <tbody>{items.map(([a, b, r]) => <tr key={a}><td>{a}</td><td>{b}</td><td>{r}</td></tr>)}</tbody></table></div>
-        <p className="muted small">0.6.3 adds the geometry model of the bundle that these drawings are built from. Until then the 3D rotor (Rotor, shaft & thrust)
-          and the CAD and FE exports on Reports & projects give the geometry of the current machine.</p>
-        <div className="row"><button className="btn" onClick={() => c.open?.("rotor")}>Open the 3D rotor</button>
-          <button className="btn" onClick={() => c.open?.("reports")}>Open Reports & projects</button></div>
-      </div>) }]} />;
 }

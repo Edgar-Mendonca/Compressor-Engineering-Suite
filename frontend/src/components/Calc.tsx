@@ -133,7 +133,7 @@ const PAGE: [string, string][] = [["compression", "thermo"], ["aero.cfd", "cfd"]
   ["structural.disk", "impellers"], ["structural", "impfea"], ["materials", "materials"], ["mechanical", "rotor"], ["bearings", "bearings"],
   ["seals", "bearings"], ["rotordynamics", "lateral"], ["torsional", "torsional"], ["auxiliary", "auxiliary"], ["piping", "auxiliary"],
   ["optimization", "optimize"], ["cfd", "cfd"], ["dynamics", "dynamics"], ["testing.ptc10", "perftest"], ["testing.mrt", "mrt"],
-  ["testing.perf", "perftest"], ["testing.mech", "mrt"], ["testing", "shoptest"]];
+  ["testing.perf", "perftest"], ["testing.mech", "mrt"], ["testing", "shoptest"], ["geometry", "drawings"]];
 export const pageOf = (module: string) => PAGE.find(([p]) => (module ?? "").startsWith(p))?.[1] ?? "";
 let THEORY: Record<string, string> = {};
 api.theory().then((l: Json[]) => { THEORY = Object.fromEntries(l.map((p) => [p.id, p.title])); }).catch(() => undefined);

@@ -224,6 +224,8 @@ def build_checklist(project, res: dict) -> dict:
                 "Material certification, hardness and SSC qualification per ISO 15156",
                 "Datasheet completeness and purchaser specification review"):
         items.append(_item("Review", txt, "Qualified engineering review", "not evaluated by software", None, "-", "-"))
+    for c in (res.get("geometry") or {}).get("checks", []):
+        items.append(_status_item("Geometry", c["item"], "-", c["text"], c["status"], "ASME VIII-1 / B16.5 / API 617", "drawings"))
     counts = {k: sum(1 for i in items if i["status"] == k) for k in ("pass", "fail", "attention", "review")}
     return {"items": items, "counts": counts, "criteria_edition": cr.edition,
             "disclaimer": "Preliminary engineering checks. Not a certificate of compliance. Qualified review required."}

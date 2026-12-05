@@ -617,6 +617,21 @@ class Datasheet(BaseModel):
     notes: str = ""
 
 
+class GeometryInputs(BaseModel):
+    """Inputs of the machine geometry (stator, casing, nozzles); blank values are worked out from the design."""
+    casing_type: Literal["auto", "barrel", "horizontal_split"] = Field("auto", description="auto = barrel when the datasheet says radial split or the pressure is high")
+    diffuser_ratio: float = Field(1.55, ge=1.2, le=2.2, description="Vaneless diffuser outlet / impeller tip diameter D3/D2")
+    design_pressure_bara: Optional[float] = Field(None, description="Blank = 1.1 x the highest of settle-out and every case's discharge pressure")
+    design_temperature_c: Optional[float] = Field(None, description="Blank = highest discharge temperature + 15 °C")
+    corrosion_allowance_mm: float = Field(3.0, ge=0, le=12)
+    weld_efficiency: float = Field(1.0, ge=0.6, le=1.0)
+    suction_nozzle_velocity_m_s: float = Field(20.0, ge=5, le=60)
+    discharge_nozzle_velocity_m_s: float = Field(30.0, ge=5, le=80)
+    volute_velocity_m_s: float = Field(25.0, ge=5, le=80)
+    casing_id_mm: Optional[float] = Field(None, description="Blank = from the stator")
+    casing_length_mm: Optional[float] = Field(None, description="Blank = from the rotor")
+
+
 class Project(BaseModel):
     name: str = "Example export gas compressor"
     description: str = "Single-casing centrifugal compressor, preliminary study"
@@ -641,6 +656,7 @@ class Project(BaseModel):
     test_tags: dict[str, Any] = Field(default_factory=dict, description="User instrument tags for the shop test pages and reports (key -> tag or {tag, description})")
     test_doc: dict[str, Any] = Field(default_factory=dict, description="Test report document data: number, revision, client, equipment tag, sign-off names")
     case_book: CaseBook = Field(default_factory=CaseBook, description="Bundles, cases and sections from the datasheet")
+    geometry: GeometryInputs = Field(default_factory=GeometryInputs, description="Machine geometry: stator, casing and nozzles")
     datasheet: Datasheet = Field(default_factory=Datasheet, description="Performance datasheet: vendor columns and custom lines")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
 

@@ -3,6 +3,14 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.3 - 2026-12-05
+- **Machine geometry**: one parametric description of the whole bundle (rotor, impellers, diffusers, return channels, discharge collectors, casing, end covers, nozzles, bearings and seals). The drawings (0.6.4), the 3D model (0.6.5) and the FEA (0.6.6) are made from it
+- **Drawings & 3D model page**: cross-section of the machine (back-to-back sections mirrored), dimensions, masses, nozzle schedule and checks; download the geometry (JSON) and the cross-section (SVG)
+- **Casing sizing**: design pressure from the cases and the settle-out pressure, shell and end-cover thickness to ASME VIII Div. 1 (UG-27 / UG-34) with corrosion allowance, barrel or horizontally split (automatic, from the datasheet, pressure and hydrogen partial pressure)
+- **Nozzles** per section sized for the suction and discharge velocity, flange class from ASME B16.5; datasheet nozzle sizes checked at the same flow
+- Every geometry input is editable (diffuser ratio, design pressure and temperature, corrosion allowance, velocities, casing bore and length); blank = calculated
+- Back-to-back rotors: the second section now starts at the non-drive end and discharges toward the division wall
+
 ## 0.6.2 - 2026-12-05
 - **Design workflow**: a stage bar takes you through ① Requirements → ② Case screening → ③ Machine → ④ Performance → ⑤ Mechanical → ⑥ Rotordynamics → ⑦ Auxiliaries → ⑧ Drawings → ⑨ Report. Each stage shows Done, Needs attention, Out of date or Provisional; Back / Next on every page; the sidebar is grouped by stage
 - **Scope switcher** in the top bar: Bundle › Section › Case. Every page follows it

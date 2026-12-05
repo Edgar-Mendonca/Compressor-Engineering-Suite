@@ -9,7 +9,8 @@ import { STEPS, TutorialCard } from "./Tutorial";
 import * as P from "./pages/Pages";
 import { DashboardPage } from "./pages/Dashboard";
 import { checksFor, counts } from "./pages/common";
-import { DrawingsPage, PROVISIONAL_STAGES, ProvisionalBanner, ScopeSwitcher, StageBar, StageFoot, stageOfPage, useStages } from "./workflow";
+import { DrawingsPage, geometryDot } from "./pages/drawings";
+import { PROVISIONAL_STAGES, ProvisionalBanner, ScopeSwitcher, StageBar, StageFoot, stageOfPage, useStages } from "./workflow";
 /** The case book as far as it changes the results: only in bundle analysis, without the case picked and the machine decision. */
 const bookRunKey = (b: Json) => (b?.bundle_analysis ? { ...b, active_case: undefined, source: undefined,
   bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) } : undefined);
@@ -38,7 +39,7 @@ const RENDER: Record<string, (c: P.Ctx) => JSX.Element> = {
 };
 
 /** Theory page for each module page (the handbook opens on the module the user came from). */
-const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"], ["import", "cases"], ["cases", "cases"], ["allcases", "cases"], ["datasheet", "cases"]]));
+const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"], ["import", "cases"], ["cases", "cases"], ["allcases", "cases"], ["datasheet", "cases"], ["drawings", "drawings"]]));
 
 const DRAFT_KEY = "compsuite.draft.v1";
 const THEMES = ["auto", "light", "dark"] as const;
@@ -178,6 +179,7 @@ export default function App() {
   const open = (id: string) => { if (id === "theory" && page !== "theory") from.current = page; setPage(id); document.querySelector("main")?.scrollTo(0, 0); };
   const caseNames: string[] = (results?.operating_points ?? project?.cases ?? []).map((x: Json, i: number) => x.case ?? x.name ?? `Case ${i + 1}`);
   const dot = (m: (typeof MODULES)[number]) => {
+    if (m.id === "drawings") return geometryDot(results);   // the geometry checks are not in the project checklist
     if (!results || !m.checks.length || m.checks.includes("*")) return "";
     const n = counts(checksFor(results, m.checks));
     return !n.total ? "" : n.fail ? "fail" : n.attention ? "attention" : "pass";

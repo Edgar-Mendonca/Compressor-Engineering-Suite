@@ -159,5 +159,5 @@ def test_full_analysis_on_the_whole_bundle(project):
     cas = r["casings"][0]
     assert len(cas["impellers"]["impellers"]) == 7 and r["bundle"]["arrangement"] == "back_to_back"
     labels = [x["label"] for x in cas["rotor"]["sections"]]
-    assert "Division wall" in labels and labels.index("Division wall") == labels.index("Impeller 5") - 1
+    assert "Division wall" in labels and labels.index("Division wall") == labels.index("Impeller 7") - 1   # section 2 starts at the NDE end
     assert all(len(o) and o.get("case") for o in r["operating_points"])

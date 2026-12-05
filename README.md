@@ -304,7 +304,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.6.0** ✅ | Datasheet import and cases | Read a client datasheet (PDF with text or Excel) on the PC, review screen with the source highlighted, remembered client layouts; case manager with bundles, sections, gas per section, pseudo-components, barg and dry basis |
 | **0.6.1** ✅ | Curves, datasheet and report | Run all cases, performance curves per case and section plus a combined map, vendor comparison, editable datasheet in our own layout with checks, performance report in Word, PDF and Excel |
 | **0.6.2** ✅ | Workflow and bundle machine | Stage-by-stage design workflow with a bundle › section › case scope; a bundle is one machine (all impellers on one shaft, vendor or own design, back-to-back or in-line); construction pages read; one speed per case |
-| 0.6.3 | Geometry model | One parametric machine description (flow path, rotor, stator, nozzles) for the drawings and FEA |
+| **0.6.3** ✅ | Geometry model | One parametric machine description (flow path, rotor, stator, casing, nozzles) for the drawings and FEA; cross-section preview, casing to ASME VIII, nozzles to ASME B16.5 |
 | 0.6.4 | 2D drawings | GAD, cross-section, rotor and stator drafts as DXF (DWG through the ODA converter when installed) |
 | 0.6.5 | 3D model | Impellers, rotor and casing as STEP, assembly view in the app |
 | 0.6.6 | FEA on Datum Mesh | Real impeller geometry meshed with Gmsh and solved by the Datum Mesh engine, driven from Python; our solver kept as a cross-check |

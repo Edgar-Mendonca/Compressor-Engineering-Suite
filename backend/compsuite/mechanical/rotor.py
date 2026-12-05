@@ -119,12 +119,23 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
         z_b1 = sd.coupling_overhang_mm / 1e3
         add(z_b1 - 0.12 + L_j / 2 + 0.05, d_j, "Journal 1")
         add(end_zone, d_seal, "Seal sleeve DE")
-        imp_z = []
-        for i, (st, p) in enumerate(zip(stages, pitches)):
-            if i > 0 and st["section"] != stages[i - 1]["section"]:
-                add(0.5 * D2, d_imp, "Division wall" if st.get("direction", 1) != stages[i - 1].get("direction", 1) else "Intercooler nozzle zone")
-            z0 = add(p, d_imp, f"Impeller {st['index'] + 1}")
-            imp_z.append(z0 + p / 2)
+        # Placement along the shaft: a back-to-back section (direction -1) flows from the NDE end toward the division wall, so its
+        # first impeller sits at the NDE end.
+        order, i = [], 0
+        while i < len(stages):
+            j = i
+            while j < len(stages) and stages[j]["section"] == stages[i]["section"]:
+                j += 1
+            blk = list(range(i, j))
+            order += blk[::-1] if stages[i].get("direction", 1) < 0 else blk
+            i = j
+        imp_z = [0.0] * len(stages)
+        for n_, i in enumerate(order):
+            st, prev = stages[i], stages[order[n_ - 1]] if n_ else None
+            if prev is not None and st["section"] != prev["section"]:
+                add(0.5 * D2, d_imp, "Division wall" if st.get("direction", 1) != prev.get("direction", 1) else "Intercooler nozzle zone")
+            z0 = add(pitches[i], d_imp, f"Impeller {st['index'] + 1}")
+            imp_z[i] = z0 + pitches[i] / 2
         z_bp0 = add(n_bp_len, d_imp, "Balance piston")
         add(end_zone, d_seal, "Seal sleeve NDE")
         z_j2 = add(L_j + 0.10, d_j, "Journal 2")
