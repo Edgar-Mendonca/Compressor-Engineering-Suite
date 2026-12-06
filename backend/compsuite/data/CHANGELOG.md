@@ -3,6 +3,14 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.6 - 2026-12-06
+- **Analysis for every machine type**: overhung and integrally geared machines now get their own rotor analysis – bearings, shaft integrity, seals, lateral rotordynamics (Campbell, damped modes, unbalance response, Level I stability), impeller stress and thrust
+- **Overhung rotor** from the machine geometry: impeller beyond the inboard bearing, thrust carried by the thrust bearing (no balance piston), unbalance case at the overhung impeller
+- **Pinion rotors**: one analysis per pinion at its own speed, impellers scaled to the pinion diameters; the gear mesh force loads the bearings and bends the shaft; journals sized for the mesh force (L/D 0.8)
+- **Gear meshes**: tangential, separating and axial forces, unit load and K-factor per pinion; mesh and windage loss added to the oil system
+- **Branched torsional train**: driver, coupling and bull gear with one shaft line per pinion, each meshing with the bull gear
+- The casing selector shows the overhung rotor or each pinion; the "not valid" banners are gone
+
 ## 0.6.5 - 2026-12-05
 - **Machine type**: between-bearing (in-line / back-to-back), **overhung** (single stage) or **integrally geared**, chosen on the geometry inputs
 - **Overhung machines**: impeller on the shaft end, axial suction, vaneless diffuser and volute with tangential discharge, bearing housing with both bearings on the drive side; overhang and volute wall checked

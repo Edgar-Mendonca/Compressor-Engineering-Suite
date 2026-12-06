@@ -486,6 +486,13 @@ export function TorsionalPage(c: Ctx) {
             `${fmt(md.gear.mesh_k_bull_nm_rad / 1e6, 0)} / ${fmt(md.gear.mesh_k_pinion_nm_rad / 1e6, 1)} MN·m/rad`]]}
           cols={[["Gear", (x) => x[0]], ["Value", (x) => x[1]]]} />}
       </div>
+      {c.results?.gear && <><h4>Gear meshes (integrally geared)</h4>
+        <p className="muted small">Bull gear Ø {fmt(c.results.gear.bull_gear_mm, 0)} mm at {fmt(c.results.gear.bull_gear_rpm, 0)} rpm, face width {fmt(c.results.gear.face_width_mm, 0)} mm.
+          K-factor K = F<sub>t</sub>/(b·d<sub>p</sub>)·(u+1)/u against the usual limit {fmt(c.results.gear.k_allow_n_mm2, 1)} N/mm²; mesh and windage loss {fmt(c.results.gear.loss_kw, 0)} kW goes to the oil system.</p>
+        <Table rows={c.results.gear.meshes} cols={[["Pinion", (x) => x.pinion, 0], ["Speed rpm", (x) => x.speed_rpm, 0], ["Ratio", (x) => x.ratio, 3],
+          ["Power kW", (x) => x.power_kw, 0], ["Pitch Ø mm", (x) => x.pitch_diameter_mm, 1], ["Tangential kN", (x) => x.tangential_kn, 1],
+          ["Separating kN", (x) => x.separating_kn, 1], ["Axial kN", (x) => x.axial_kn, 1], ["Unit load N/mm", (x) => x.unit_load_n_mm, 0],
+          ["K-factor N/mm²", (x) => x.k_factor_n_mm2, 2], ["Status", (x) => x.status]]} /></>}
       <p className="muted small">Rated torque M = 9549·P/N: {Object.entries(md.rated_torque_nm).map(([k, v]: [string, Json]) => `${md.lines[k].label} ${fmt(v / 1e3, 2)} kN·m`).join(" · ")}.
         Coupling stiffness per API 671 with {fmt(tr.coupling_penetration_factor ?? 1 / 3, 2)} shaft penetration.</p>
       <details><summary>Station table ({md.stations.length} stations)</summary>

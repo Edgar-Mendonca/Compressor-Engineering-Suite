@@ -141,12 +141,22 @@ def shaft_integrity(model, rotor: dict, mat: dict, project, stage_powers_w: list
             if zb < zi:
                 m += Rb * (zi - zb)
         M[i] = m
+    gf = rotor.get("gear_force")
+    if gf:      # pinion: mesh force between the bearings (simply supported), added at right angles to the weight moment (conservative)
+        b1, b2 = sorted(brg_z)[:2]
+        zg, F, L = gf["z_m"], gf["force_n"], b2 - b1
+        Mg = np.where(z <= zg, F * np.clip(z - b1, 0, None) * (b2 - zg) / L, F * (zg - b1) * np.clip(b2 - z, 0, None) / L)
+        M = np.hypot(M, Mg)
     # Torque: enters at the coupling, each impeller absorbs its stage power.
     imp = [m for m in rotor["masses"] if m["kind"] == "impeller"]
     T_imp = [p / omega for p in stage_powers_w]
     T = np.zeros_like(z)
+    zin = rotor.get("torque_input_z_m")
     for i, zi in enumerate(z):
-        T[i] = sum(t for m, t in zip(imp, T_imp) if m["z_m"] > zi) if zi >= rotor["coupling_hub_z_m"] else 0.0
+        if zin is not None:     # torque enters at the gear and flows out to the impellers on both sides
+            T[i] = sum(t for m, t in zip(imp, T_imp) if (m["z_m"] - zin) * (zi - zin) > 0 and abs(m["z_m"] - zin) > abs(zi - zin))
+        else:
+            T[i] = sum(t for m, t in zip(imp, T_imp) if m["z_m"] > zi) if zi >= rotor["coupling_hub_z_m"] else 0.0
     thrust = abs(rotor["thrust"]["residual_n"]) + rotor["thrust"]["design_swing_n"]
     sections = rotor["sections"]
     Sy, Su = mat["yield_mpa"], mat["uts_mpa"]

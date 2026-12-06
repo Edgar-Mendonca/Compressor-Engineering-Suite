@@ -133,9 +133,7 @@ def run_project(project, level: str = "full") -> dict:
     speed = sizing["speed_rpm"]
     omega = speed * math.pi / 30
     db = project.design_basis
-    n_mcs = speed * db.max_continuous_speed_pct / 100
-    n_bear = 8 if level == "full" else 4
-    speeds_rad = np.linspace(0.3, 1.35, n_bear) * n_mcs * math.pi / 30
+    simple = project.geometry.machine_type == "between_bearing"
     for ci, idxs in enumerate(sizing["casings"]):
         stages = [sizing["stages"][i] for i in idxs]
         power_w = sum(s["power_kw"] for s in stages) * 1e3 * (1 + db.mechanical_loss_fraction)
@@ -148,71 +146,49 @@ def run_project(project, level: str = "full") -> dict:
         imps = impeller_set(sub, gas, rotor["shaft_diameter_impellers_m"], imp_mat, project.criteria,
                              [v.model_dump() for v in getattr(project, "impeller_vendor", [])])
         rotor = build_rotor(project, sizing, stages, imps["impellers"], power_w, shaft_mat, imp_mat)
-
-        # Bearings: static loads from a provisional model on stiff supports.
-        stiff = [fe.Support(f"Bearing {i + 1}", z, fe.constant_support(kxx=1e9, kyy=1e9)) for i, z in enumerate(rotor["bearing_z_m"])]
-        prov = fe_model(rotor, shaft_mat, stiff)
-        loads = prov.static_bearing_loads()
-        bcases = None
-        if project.bearings.journal_type == "user" and project.bearings.user_coefficients:
-            uc = project.bearings.user_coefficients.model_dump()
-            supports = [fe.Support(f"Bearing {i + 1}", z, fe.constant_support(**uc)) for i, z in enumerate(rotor["bearing_z_m"])]
-            tables = {"bearings": {s.label: {"geometry": {"type": "user"}, "speeds_rpm": [], "rows": []} for s in supports},
-                      "trace": record("bearings", "User-supplied coefficients", uc)}
-            rated = {s.label: {"h_min_m": float("nan"), "babbitt_temperature_est_c": float("nan"), "unit_load_mpa": float("nan"),
-                               "power_loss_kw": 0.0} for s in supports}
-        else:
-            jb = {label: (size_journal(W, rotor["journal_diameter_m"], project.bearings), max(W, 100.0)) for label, W in loads.items()}
-            tables = bearing_tables(jb, speeds_rad, project.bearings)
-            supports = _supports_from_tables(tables, rotor, speeds_rad)
-            bcases = bearing_cases(jb, speeds_rad, project.bearings) if level == "full" else None
-            bd = project.bearings
-            rated = {label: bearing_performance(b, W, omega * db.max_continuous_speed_pct / 100, bd.oil_grade,
-                                                bd.oil_supply_temperature_c, bd.oil_temperature_rise_c)
-                     for label, (b, W) in jb.items()}
-        model = fe_model(rotor, shaft_mat, supports)
-        static = fe.static_deflection(model, omega)
-        shaft = shaft_integrity(model, rotor, shaft_mat, project, [s["power_kw"] * 1e3 for s in stages], omega, static)
-        seals = seal_analysis(gas, sub, imps["impellers"], project, rotor)
-        lateral = lateral_analysis(model, rotor, sizing, project, seals["total_wachel_q_n_m"], bcases, stages, imps["impellers"], seals) \
-            if level == "full" else \
-            _lateral_fast(model, rotor, sizing, project, seals["total_wachel_q_n_m"])
-        stress = impeller_stress(imps["impellers"], stages, imp_mat, lateral["speeds"], project.criteria)
-        fea = impeller_fea(imps["impellers"], stages, imp_mat, lateral["speeds"], project.criteria) if level == "full" else None
-        casings.append({"stages": idxs, "impellers": imps, "rotor": rotor, "bearings": tables, "bearing_rated": rated,
-                        "static": static, "shaft": shaft, "seals": seals, "lateral": lateral, "impeller_stress": stress, "impeller_fea": fea, "_imp_mat": imp_mat,
-                        "thrust": thrust_analysis(rotor, imps["impellers"], stages, lateral["speeds"], sizing.get("mass_flow_kg_s", 0.0),
-                                                  project.train.coupling_type),
-                        "mass_properties": model.mass_properties(), "_model": model, "_shaft_material": shaft_mat})
+        if not simple:      # overhung / integrally geared: only the layout here; their own rotors are analysed after the geometry
+            casings.append({"stages": idxs, "impellers": imps, "rotor": rotor})
+            continue
+        casings.append(analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, speed, level))
     res["casings"] = casings
-    if full is not None:
-        from compsuite.casebook.machine import construction_checks
-        lat = casings[0]["lateral"]
-        crit = [c["speed_rpm"] for bc in (lat.get("bearing_cases") or [])[:1] for u in bc.get("unbalance") or [] for c in u.get("criticals", []) if c.get("speed_rpm")]
-        res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], crit, None)
+    if simple:
+        _bundle_checks(res, project, full, casings)
     res["material_assessment"] = material_assessment(gas, sizing, project,
                                                      [i for c in casings for i in c["impellers"]["impellers"]])
     res["_gas"] = gas
-
-    # Step 10: torsional train (driver + first casing).
-    cas0 = casings[0]
-    train = build_train(project, cas0["rotor"], sizing, shaft_mat)
-    res["torsional"] = torsional_analysis(project, train, sizing, shaft_mat)
-    if len(casings) > 1:
-        res["torsional"]["trace"].warn("Multi-casing train: torsional model includes the driver and casing 1 only")
-
-    # Step 12: auxiliaries.
-    rated_rows = [r for c in casings for r in c["bearing_rated"].values()]
-    res["lube"] = lube_system(rated_rows, {**cas0["rotor"]["thrust"], "inner_diameter_m": cas0["rotor"]["journal_diameter_m"] * 1.1},
-                              omega, project, project.seals.shaft_end_seal)
     design_idx = next((i for i, c in enumerate(project.cases) if c.is_design), 0)
     res["piping"] = piping_analysis(gas, cases[design_idx], res["performance_map"], project)
 
     # Step 13: machine geometry (stator, casing, nozzles) for the drawings and the 3D model.
     from compsuite.geometry import machine_geometry
     res["geometry"] = machine_geometry(project, res)
+    extra_loss = 0.0
+    if not simple:
+        # Overhung / integrally geared: rotor, bearings, rotordynamics, seals, stress and thrust of each rotor (one per pinion),
+        # then the gear and the branched torsional train.
+        from compsuite.mechanical.machines import analyse_machine
+        extra_loss = analyse_machine(project, res, gas, sizing, shaft_mat, imp_mat, level, analyse_rotor)
+        casings = res["casings"]
+        _bundle_checks(res, project, full, casings)
+    else:
+        # Step 10: torsional train (driver + first casing).
+        train = build_train(project, casings[0]["rotor"], sizing, shaft_mat)
+        res["torsional"] = torsional_analysis(project, train, sizing, shaft_mat)
+        if len(casings) > 1:
+            res["torsional"]["trace"].warn("Multi-casing train: torsional model includes the driver and casing 1 only")
+
+    # Step 12: auxiliaries.
+    cas0 = casings[0]
+    rated_rows = [r for c in casings for r in c["bearing_rated"].values()]
+    if extra_loss:
+        rated_rows.append({"power_loss_kw": extra_loss})
+    res["lube"] = lube_system(rated_rows, {**cas0["rotor"]["thrust"], "inner_diameter_m": cas0["rotor"]["journal_diameter_m"] * 1.1},
+                              cas0["speed_rpm"] * math.pi / 30 if "speed_rpm" in cas0 else omega, project, project.seals.shaft_end_seal)
+    if extra_loss:
+        res["lube"]["trace"].assumptions.append(f"Gear mesh and windage loss {extra_loss:.0f} kW added to the oil heat load")
     if full is not None:
-        res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], crit, None,
+        from compsuite.casebook.machine import construction_checks
+        res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], res.pop("_crit"), None,
                                                       res["geometry"]["casing"]["design_pressure_bara"])
 
     # Step 14: verification.
@@ -220,6 +196,64 @@ def run_project(project, level: str = "full") -> dict:
     res["summary"] = summary(res)
     res["elapsed_s"] = time.time() - t0
     return res
+
+
+def _bundle_checks(res, project, full, casings) -> None:
+    if full is None:
+        return
+    from compsuite.casebook.machine import construction_checks
+    lat = casings[0]["lateral"]
+    crit = [c["speed_rpm"] for bc in (lat.get("bearing_cases") or [])[:1] for u in bc.get("unbalance") or [] for c in u.get("criticals", []) if c.get("speed_rpm")]
+    res["_crit"] = crit
+    res["bundle"]["checks"] = construction_checks(project.case_book.bundles[full["bundle"]["index"]], crit, None)
+
+
+def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, speed, level, extra_loads=None, label=None) -> dict:
+    """Bearings, shaft integrity, seals, lateral rotordynamics, impeller stress and thrust of one rotor running at `speed`.
+    `extra_loads` {bearing: (Fx, Fy) N} adds static loads to the rotor weight (gear mesh forces of a pinion, y up)."""
+    db = project.design_basis
+    omega = speed * math.pi / 30
+    sub = dict(sub, speed_rpm=speed)
+    n_mcs = speed * db.max_continuous_speed_pct / 100
+    speeds_rad = np.linspace(0.3, 1.35, 8 if level == "full" else 4) * n_mcs * math.pi / 30
+    stiff = [fe.Support(f"Bearing {i + 1}", z, fe.constant_support(kxx=1e9, kyy=1e9)) for i, z in enumerate(rotor["bearing_z_m"])]
+    loads = {k: abs(v) for k, v in fe_model(rotor, shaft_mat, stiff).static_bearing_loads().items()}
+    if extra_loads:
+        loads = {k: math.hypot(extra_loads.get(k, (0, 0))[0], extra_loads.get(k, (0, 0))[1] - v) for k, v in loads.items()}
+    bdes = project.bearings.model_copy(update={"length_to_diameter": rotor["journal_ld"]}) if rotor.get("journal_ld") else project.bearings
+    bcases = None
+    if project.bearings.journal_type == "user" and project.bearings.user_coefficients:
+        uc = project.bearings.user_coefficients.model_dump()
+        supports = [fe.Support(f"Bearing {i + 1}", z, fe.constant_support(**uc)) for i, z in enumerate(rotor["bearing_z_m"])]
+        tables = {"bearings": {s.label: {"geometry": {"type": "user"}, "speeds_rpm": [], "rows": []} for s in supports},
+                  "trace": record("bearings", "User-supplied coefficients", uc)}
+        rated = {s.label: {"h_min_m": float("nan"), "babbitt_temperature_est_c": float("nan"), "unit_load_mpa": float("nan"),
+                           "power_loss_kw": 0.0} for s in supports}
+    else:
+        jb = {lb: (size_journal(W, rotor["journal_diameter_m"], bdes), max(W, 100.0)) for lb, W in loads.items()}
+        tables = bearing_tables(jb, speeds_rad, bdes)
+        supports = _supports_from_tables(tables, rotor, speeds_rad)
+        bcases = bearing_cases(jb, speeds_rad, bdes) if level == "full" else None
+        bd = bdes
+        rated = {lb: bearing_performance(b, W, omega * db.max_continuous_speed_pct / 100, bd.oil_grade,
+                                         bd.oil_supply_temperature_c, bd.oil_temperature_rise_c)
+                 for lb, (b, W) in jb.items()}
+    model = fe_model(rotor, shaft_mat, supports)
+    static = fe.static_deflection(model, omega)
+    shaft = shaft_integrity(model, rotor, shaft_mat, project, [s["power_kw"] * 1e3 for s in stages], omega, static)
+    seals = seal_analysis(gas, sub, imps["impellers"], project, rotor)
+    lateral = lateral_analysis(model, rotor, sub, project, seals["total_wachel_q_n_m"], bcases, stages, imps["impellers"], seals) \
+        if level == "full" else _lateral_fast(model, rotor, sub, project, seals["total_wachel_q_n_m"])
+    stress = impeller_stress(imps["impellers"], stages, imp_mat, lateral["speeds"], project.criteria)
+    fea = impeller_fea(imps["impellers"], stages, imp_mat, lateral["speeds"], project.criteria) if level == "full" else None
+    out = {"stages": [s["index"] for s in stages], "impellers": imps, "rotor": rotor, "bearings": tables, "bearing_rated": rated,
+           "static": static, "shaft": shaft, "seals": seals, "lateral": lateral, "impeller_stress": stress, "impeller_fea": fea, "_imp_mat": imp_mat,
+           "thrust": thrust_analysis(rotor, imps["impellers"], stages, lateral["speeds"], sub.get("mass_flow_kg_s", 0.0),
+                                     project.train.coupling_type),
+           "mass_properties": model.mass_properties(), "_model": model, "_shaft_material": shaft_mat, "speed_rpm": speed}
+    if label:
+        out["label"] = label
+    return out
 
 
 def _lateral_fast(model, rotor, sizing, project, q):

@@ -9,8 +9,7 @@ flows); the between-bearing geometry is computed first and supplies the design p
   impellers. Each pinion runs at its own speed: with the tip speed of the design kept, the first impeller of a pinion is
   sized for a constant flow coefficient, D2 ∝ sqrt(Q); the second impeller turns at the same pinion speed, D2 ∝ Q^(1/3).
 
-The rotordynamic and mechanical analysis of CentriForge is still the between-bearing model; for these types it is flagged
-as not valid (0.6.6 adds the overhung and pinion models).
+Their rotors are analysed in mechanical/machines.py (0.6.6).
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ import math
 from compsuite.geometry.model import NPS, _ellipse, _up, nozzle_bore_mm
 
 TAU_SHAFT_MPA = 40.0        # torsional design stress of a pinion shaft (preliminary)
+PINION_LD = 0.8             # length / diameter of the pinion journal bearings
 V_PITCH_MAX = 150.0         # m/s, usual upper limit of the bull gear pitch-line velocity
 _RHO = 7850.0
 
@@ -200,7 +200,7 @@ def overhung(project, res: dict, base: dict) -> dict:
                                                   "total_kg": m_tot, "casing_cog_z_mm": (z_b1 * 1e3 + e["z_exit_mm"]) / 2},
             "dimensions": {"length_mm": length + 200, "casing_length_mm": casing["length_mm"], "width_mm": OD + 300, "height_above_centre_mm": OD / 2 + 1.4 * bd,
                            "overall_height_mm": OD + 1.4 * bd + 300, "bearing_span_mm": span * 1e3},
-            "checks": checks, "analysis_note": "Rotordynamics, thrust and bearing results use the between-bearing rotor model: not valid for an overhung machine. Its own rotor model comes in the next release."}
+            "checks": checks, "analysis_note": "Rotor analysis pending (overhung rotor)"}
 
 
 def integrally_geared(project, res: dict, base: dict) -> dict:
@@ -237,8 +237,11 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
         p.update({"pitch_diameter_mm": dp, "centre_distance_mm": a, "angle_deg": angles[k], "x_mm": a * math.cos(math.radians(angles[k])),
                   "y_mm": a * math.sin(math.radians(angles[k]))})
         # axial layout of the pinion (z = 0 at the gear mid-plane), then shifted to start at 0 for the rotor model
-        dj = _up(max(1.1 * p["shaft_m"] * 1e3, 40), 5) / 1e3
-        Lj = 0.8 * dj
+        # journal: torsion, and the gear mesh force (≈ 0.55 of it on one bearing) at 75 % of the allowable unit load with L/D = 0.8
+        F_n = 2 * p["power_kw"] * 1e3 / (p["speed_rpm"] * math.pi / 30) / (dp / 1e3) / math.cos(math.radians(tr.gear_pressure_angle_deg))
+        d_load = math.sqrt(0.55 * F_n / (0.75 * project.criteria.bearing_max_unit_load_mpa * 1e6 * PINION_LD)) * 1e3
+        dj = _up(max(1.1 * p["shaft_m"] * 1e3, 40, d_load), 5) / 1e3
+        Lj = PINION_LD * dj
         parts, masses, bearings, z_imps = [], [], [], []
         gr = groups[k]
         for side, i in enumerate(gr):
@@ -262,6 +265,7 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
         masses = [{"label": f"Impeller {i + 1}", "kind": "impeller", "z_m": zc, "mass_kg": _RHO * 0.25 * math.pi / 4 * (im["D2_mm"] / 1e3) ** 2 * im["axial_length_mm"] / 1e3}
                   for (i, im), zc in zip(z_imps, zc_imp)]
         rm = _rotor_model(parts, masses, bearings, dj, Lj, d_hub, dj)
+        rm["journal_ld"] = PINION_LD
         p["rotor_model"] = rm
         p["gear_z_mm"] = (zz[4] + b_face / 2e3) * 1e3
         wall = _wall(P, g.diffuser_ratio * max(p["D2_mm"]) / 2, S, g.weld_efficiency, g.corrosion_allowance_mm)
@@ -332,4 +336,4 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
                            "height_above_centre_mm": gearbox["height_mm"] / 2 + vol_max, "overall_height_mm": gearbox["height_mm"] + vol_max,
                            "bearing_span_mm": pins[0]["rotor_model"]["bearing_span_m"] * 1e3},
             "checks": checks,
-            "analysis_note": "Rotordynamics, torsional and bearing results use the between-bearing rotor at one speed: not valid for an integrally geared machine. The pinion and gear models come in the next release."}
+            "analysis_note": "Rotor analysis pending (pinion rotors)"}

@@ -334,6 +334,68 @@ def build_train(project, rotor: dict, sizing: dict, shaft_material: dict) -> Tra
     return train
 
 
+def geared_train(project, pinions: list[dict], casings: list[dict], gearbox: dict, shaft_material: dict) -> Train:
+    """Branched train of an integrally geared machine: driver, low-speed coupling, bull gear (shaft line 1) and one shaft line per
+    pinion (lines 2...), each pinion meshing with the bull gear. Speeds are referred to pinion 1."""
+    from compsuite.torsional.api617 import CouplingPart, Element, MeshPart, RotorPart, build
+    tr, db = project.train, project.design_basis
+    n_b = gearbox["bull_gear_rpm"]
+    N_ref = pinions[0]["speed_rpm"]
+    P_kw = tr.motor_rated_power_kw or sum(p["power_kw"] for p in pinions) * 1.1
+    T_d = 9549 * P_kw / n_b
+    mc = _mat(shaft_material)
+    md = _mat(shaft_material, tr.driveline_shaft_yield_mpa, tr.driveline_shaft_uts_mpa)
+    G = mc["shear_modulus_pa"]
+    electric = "motor" in db.driver_type
+    drv = "Motor" if electric else "Driver"
+    r_d = n_b / N_ref
+    if tr.motor_elements:
+        e_drv = _els(tr.motor_elements)
+    else:
+        J = tr.driver_inertia_kgm2 or 0.04 * P_kw * (1500.0 / n_b) ** 2
+        d = _d_end(T_d)
+        n_core = 4 if electric else 1
+        e_drv = [Element(0.3, 0.8 * d, label="NDE stub")]
+        e_drv += [Element(2.5 * d / n_core, 1.3 * d, added_ip=J / n_core, core=electric, excite=not electric,
+                          label="Core" if electric else "Driver body") for _ in range(n_core)]
+        e_drv.append(Element(0.6, d, label="Shaft end"))
+    ip, k, tm, ta = _coupling(tr.ls_coupling, T_d, _d_end(T_d), G, tr.coupling_penetration_factor)
+    beta = math.radians(tr.gear_helix_angle_deg)
+    at = math.atan(math.tan(math.radians(tr.gear_pressure_angle_deg)) / math.cos(beta))
+    D_b, b = gearbox["bull_gear_mm"] / 1e3, gearbox["face_width_mm"] / 1e3
+    d_bs = _d_end(T_d)
+    J_b = 0.6 * md["density_kg_m3"] * math.pi * D_b**4 * b / 32
+    e_b = [Element(0.4, d_bs, label="Shaft end"), Element(b / 2, 1.3 * d_bs, label="Gear"),
+           Element(b / 2, 1.3 * d_bs, added_ip=J_b, mesh=True, label="Gear"), Element(0.3, d_bs, label="NDE stub")]
+    parts = [RotorPart(drv, e_drv, r_d, 1, md, -1), CouplingPart(f"Coupling {drv}-Bull gear", ip, k, r_d, 1, tm, ta),
+             RotorPart("Bull gear", e_b, r_d, 1, md, -1)]
+    k_lin = tr.gear_mesh_stiffness_n_mm * 1e3 if tr.gear_mesh_stiffness_n_mm else 20e6 * b * 1e3
+    meshes, lines = [], {1: (f"{drv} + Bull gear", n_b)}
+    for p, cas in zip(pinions, casings):
+        name = f"Pinion {p['pinion']}"
+        els = compressor_elements(cas["rotor"])
+        for e in els:
+            if e.label == "Gear":
+                e.mesh = True
+                break
+        line = p["pinion"] + 1
+        parts.append(RotorPart(name, els, p["speed_rpm"] / N_ref, line, mc, 1))
+        meshes.append(MeshPart(f"Mesh {p['pinion']}", k_lin, D_b / 2 * math.cos(at), p["pitch_diameter_mm"] / 2e3 * math.cos(at), "Bull gear", name))
+        lines[line] = (name, p["speed_rpm"])
+    train, meta = build(parts, meshes)
+    train.meta = meta
+    train.info = {"geared": True, "gear_ratio": N_ref / n_b, "driver_rpm": n_b, "compressor_rpm": N_ref, "rated_power_kw": P_kw,
+                  "lines": lines, "electric": electric, "ref_rotor": "Pinion 1",
+                  "gear": {"ratio": N_ref / n_b, "pinion_teeth": None, "bull_gear_teeth": None, "module_mm": None,
+                           "pressure_angle_deg": tr.gear_pressure_angle_deg, "helix_angle_deg": tr.gear_helix_angle_deg,
+                           "transverse_pressure_angle_deg": math.degrees(at), "pinion_pitch_diameter_mm": pinions[0]["pitch_diameter_mm"],
+                           "bull_pitch_diameter_mm": D_b * 1e3, "face_width_mm": b * 1e3, "mesh_stiffness_n_mm": k_lin / 1e3,
+                           "mesh_k_bull_nm_rad": k_lin * (D_b / 2 * math.cos(at)) ** 2,
+                           "mesh_k_pinion_nm_rad": k_lin * (pinions[0]["pitch_diameter_mm"] / 2e3 * math.cos(at)) ** 2, "estimated": True,
+                           "pinions": len(pinions)}}
+    return train
+
+
 def _sc_terms(rows, T_rated, line_hz):
     return [{"mk_nm": r.mk_knm * 1e3 if r.mk_knm is not None else r.mk_pu * T_rated, "alpha": r.alpha_1_s,
              "omega": r.omega_rad_s if r.omega_rad_s is not None else r.omega_x_line * 2 * math.pi * line_hz,
@@ -422,7 +484,7 @@ def torsional_analysis(project, train: Train, sizing: dict, shaft_material: dict
                      f"band {x['band_hz'][0]:.1f}-{x['band_hz'][1]:.1f} Hz and not cleared by the stress analysis")
 
     # 1 % rated torque at 1X compressor speed at the compressor coupling hub (legacy sweep).
-    comp_first = meta["rotors"]["Compressor"]["first"]
+    comp_first = meta["rotors"][info.get("ref_rotor", "Compressor")]["first"]
     sp = np.linspace(0.05 * N, 1.2 * N, 200)
     F = A.force_vector(train, [comp_first], 0.01 * T_rated)
     Tsw = np.array([np.abs(A.harmonic(md, F, v * math.pi / 30, tr.modal_damping_ratio)) for v in sp])

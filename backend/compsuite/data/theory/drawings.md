@@ -109,7 +109,23 @@ $$D_{bg} = \max_k (d_{p,k}\,i_k), \qquad d_{p,k} = \frac{D_{bg}}{i_k}, \qquad v_
 The pitch-line velocity is checked against 150 m/s.
 
 ### Analysis of these types
-Rotordynamics, thrust, bearings and torsional analysis still use the between-bearing rotor at one speed. For overhung and integrally geared machines those results are marked not valid. The overhung rotor, the pinion rotors and the gear model come in 0.6.6.
+Each rotor of these machines is analysed with the same chain as a between-bearing rotor: journal bearings, shaft integrity, seals, lateral rotordynamics (Campbell diagram, damped modes, API 617 unbalance response, Level I stability), impeller stress and thrust. Each runs at its own speed. The rotor and pinion layouts come from the geometry above. The casing selector at the top shows the overhung rotor, or one entry per pinion.
+
+**Overhung rotor.** The impeller sits beyond the inboard bearing. The eye faces away from the coupling, so the impeller thrust acts away from it. No balance piston is fitted, so the thrust bearing carries the full impeller thrust. Besides the API 617 mode-shape and coupling cases, the unbalance response adds a case at the overhung impeller, with $U_a = 2\,U_r$ from the load on the nearest journal. If the design has more than one impeller, only stage 1 is on the overhung rotor, and the machine type check fails.
+
+**Pinion rotors.** The impellers keep their design shape, scaled by $s = D_{2,k}/D_2$ at the same tip speed: mass $\propto s^3$, inertia $\propto s^5$, thrust $\propto s^2$. Torque enters at the gear and flows out to the impellers on both sides. The gear mesh force acts at the gear mid-plane:
+
+$$F_t = \frac{2T}{d_p}, \qquad F_r = F_t \tan\alpha_t, \qquad F_a = F_t \tan\beta, \qquad \tan\alpha_t = \frac{\tan\alpha_n}{\cos\beta}$$
+
+Lever arms split $F_t$ and $F_r$ between the two journals, and each journal's share is added as a vector to its weight load. The direction depends on where the pinion sits round the bull gear. The mesh force also adds a bending moment between the bearings, taken at right angles to the weight moment. The axial force $F_a$ goes to the thrust collars. The pinion journals use $L/D = 0.8$. Their diameter is the largest of three values: $1.1\,d$, 40 mm, and the diameter that keeps 55 % of the mesh force at 75 % of the allowable unit load.
+
+**Gear.** Each mesh is checked with the K-factor and the unit load:
+
+$$K = \frac{F_t}{b\,d_p}\,\frac{u+1}{u}, \qquad w = \frac{F_t}{b}$$
+
+Here $u$ is the pinion ratio and $b$ the face width. $K$ is compared with 3.5 N/mm², a usual limit for high-speed hardened gears (preliminary). The mesh and windage loss, taken as 1 % of the transmitted power, is added to the oil heat load.
+
+**Torsional.** The train has one branch per pinion. The driver, the low-speed coupling and the bull gear form shaft line 1. Each pinion is its own shaft line, coupled to the bull gear through the mesh stiffness on the base circles. Everything is referred to the speed of pinion 1. Each line's 1X and 2X excitations enter the interference diagram and the separation checks.
 
 ## Drawings
 The drawing set is made from the geometry above, so it always matches the calculations:

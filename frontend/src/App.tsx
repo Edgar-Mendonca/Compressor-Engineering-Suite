@@ -265,8 +265,8 @@ export default function App() {
               <button className="btn" onClick={() => setSearch("")} title="Search modules, cases and inputs (Ctrl+K)">Search</button>
               <button className="btn" disabled={!project} onClick={() => fileSave(false)} title="Save (Ctrl+S)">Save</button>
               {results && results.casings?.length > 1 && (
-                <select className="inp" value={casing} onChange={(e) => setCasing(Number(e.target.value))} aria-label="Casing">
-                  {results.casings.map((_: Json, i: number) => <option key={i} value={i}>Casing {i + 1}</option>)}
+                <select className="inp" value={casing} onChange={(e) => setCasing(Number(e.target.value))} aria-label={results.casings[0]?.pinion ? "Pinion" : "Casing"}>
+                  {results.casings.map((k: Json, i: number) => <option key={i} value={i}>{k.label ?? `Casing ${i + 1}`}</option>)}
                 </select>
               )}
               {stale && <span className="pill attention">Inputs changed</span>}

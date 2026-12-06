@@ -557,6 +557,12 @@ def unbalance_distributions(model, rotor: dict, modes: list[dict], loads: dict, 
         k = int(np.argmax(s3 if s3.max() > 0 else np.abs(modes[2]["shape"])))
         out.append({"case": 3, "label": "3rd mode (overhang)", "unbalances": [
             ub(z[k], w_of(z[k]), ua_over_ur * residual_unbalance_g_mm(w_of(z[k]), nmc), 0.0, "Ua = 2 Ur, W = nearest journal load")]})
+    # Overhung impellers (overhung and integrally geared machines): unbalance at each impeller beyond the bearings.
+    for m in rotor["masses"]:
+        if m["kind"] == "impeller" and not brg[0].z - 1e-9 <= m["z_m"] <= brg[-1].z + 1e-9:
+            w = w_of(m["z_m"])
+            out.append({"case": len(out) + 1, "label": f"Overhung {m['label'].lower()}", "unbalances": [
+                ub(m["z_m"], w, ua_over_ur * residual_unbalance_g_mm(w, nmc), 0.0, "Ua = 2 Ur at the overhung impeller, W = nearest journal load")]})
     return out
 
 

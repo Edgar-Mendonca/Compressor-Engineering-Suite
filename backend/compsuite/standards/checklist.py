@@ -101,7 +101,7 @@ def build_checklist(project, res: dict) -> dict:
                        min(phis) >= 0.01 and max(phis) <= 0.16, "Industrial practice (Lüdtke)", "aero.sizing",
                        attention=min(phis) < 0.015))
     for ci, cas in enumerate(res["casings"]):
-        tag = f"casing {ci + 1}"
+        tag = cas.get("label") or f"casing {ci + 1}"
         for imp in cas["impellers"]["impellers"]:
             items.append(_item("Impellers", f"Tip speed vs material capability - {tag} imp {imp['index'] + 1}",
                                f"<= {imp['max_tip_speed_for_material_m_s']:.0f} m/s", f"{sz['tip_speed_m_s']:.0f} m/s",
