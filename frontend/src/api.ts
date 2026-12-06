@@ -74,23 +74,34 @@ export const api = {
   drawingTemplateDelete: (id: string) => req("DELETE", `/api/drawings/templates/${encodeURIComponent(id)}`),
   dwgStatus: () => req("GET", "/api/drawings/dwg"),
   dwgSetPath: (path: string) => req("POST", "/api/drawings/dwg", { path }),
+  // 3D model of the machine (0.6.7): parts and a triangle mesh for the viewer
+  model3d: (project: Json, signal?: AbortSignal) => req("POST", "/api/model3d", { project, level: "fast" }, signal),
 };
 
-/** Drawing files (dxf, dwg or pdf) of the given drawings (default: the whole set), saved under the name the server gives.
- *  Throws with the server's message (e.g. no DWG converter). */
-export async function downloadDrawings(fmt: "dxf" | "dwg" | "pdf", project: Json, kinds?: string[]): Promise<string | null> {
-  const r = await fetch(`/api/drawings/export/${fmt}`, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ project, level: "fast", kinds }) });
+/** POST a project and save the file the server sends under the name it gives (Content-Disposition); throws with the server's message. */
+async function downloadNamed(url: string, body: Json, fallback: string): Promise<string> {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) {
     const d = await r.json().catch(() => ({}));
     throw new Error(typeof d.detail === "string" ? d.detail : `${r.status} ${r.statusText}`);
   }
   const cd = r.headers.get("Content-Disposition") ?? "";
   const m = /filename\*=UTF-8''([^;]+)/i.exec(cd) ?? /filename="?([^";]+)"?/i.exec(cd);
-  const name = m ? decodeURIComponent(m[1]) : `drawings.${fmt}`;
+  const name = m ? decodeURIComponent(m[1]) : fallback;
   const { saveBlob } = await import("./files");
   await saveBlob(await r.blob(), name);
   return name;
+}
+
+/** Drawing files (dxf, dwg or pdf) of the given drawings (default: the whole set), saved under the name the server gives.
+ *  Throws with the server's message (e.g. no DWG converter). */
+export async function downloadDrawings(fmt: "dxf" | "dwg" | "pdf", project: Json, kinds?: string[]): Promise<string | null> {
+  return downloadNamed(`/api/drawings/export/${fmt}`, { project, level: "fast", kinds }, `drawings.${fmt}`);
+}
+
+/** The 3D model as STEP (AP214 assembly of named solids) or STL (mesh), saved under the name the server gives. */
+export async function download3d(fmt: "step" | "stl", project: Json): Promise<string> {
+  return downloadNamed(`/api/model3d/export/${fmt}`, { project, level: "fast" }, `model.${fmt}`);
 }
 
 /** Performance report of every case (docx, pdf or xlsx); the server runs all cases again. */

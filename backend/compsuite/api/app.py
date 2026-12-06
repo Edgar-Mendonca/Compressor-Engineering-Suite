@@ -431,6 +431,36 @@ def drawing_preview(req: DrawingReq):
     return {"svg": _dr().to_svg(doc, info), "info": info}
 
 
+class Model3dReq(BaseModel):
+    project: Project
+    level: str = "full"
+
+
+@app.post("/api/model3d")
+def model3d(req: Model3dReq):
+    """Parts and triangle mesh of the 3D model of the machine (mm)."""
+    from compsuite.cad import model3d as m3
+    return m3.model(req.project, _run_cached(req.project, req.level))
+
+
+@app.post("/api/model3d/export/{fmt}")
+def model3d_export(fmt: str, req: Model3dReq):
+    """The 3D model as STEP (AP214 assembly, exact solids) or binary STL."""
+    import re
+
+    from compsuite.cad import model3d as m3
+    if fmt not in ("step", "stl"):
+        raise HTTPException(422, "Formats: step, stl")
+    res = _run_cached(req.project, req.level)
+    parts = m3.machine_parts(res["geometry"])
+    d = req.project.drawings
+    stem = re.sub(r'[^A-Za-z0-9._\-]+', "_", f"{req.project.name}_3D".encode("ascii", "replace").decode()) or "model"
+    if fmt == "step":
+        data = m3.to_step(parts, req.project.name, d.drawn_by, d.company)
+        return Response(data, media_type="application/step", headers={"Content-Disposition": f'attachment; filename="{stem}.step"'})
+    return Response(m3.to_stl(parts, req.project.name), media_type="model/stl", headers={"Content-Disposition": f'attachment; filename="{stem}.stl"'})
+
+
 @app.post("/api/drawings/export/{fmt}")
 def drawing_export(fmt: str, req: DrawingReq):
     res = _run_cached(req.project, req.level)

@@ -3,6 +3,11 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.6.7 - 2026-12-06
+- **3D model** of the machine for every type (between-bearing, overhung, integrally geared): shaft, impellers, bearings, casing, covers, nozzles, volutes, bull gear, pinions and gearbox, viewed in the app (3D model tab: orbit, section view, transparent casing, layers, part list)
+- **STEP export** (AP214 assembly, one named and coloured solid per part, mm): exact solids of revolution (planes, cylinders, cones) and faceted volutes; opens in SolidWorks, Inventor, Creo, NX, FreeCAD and others. **STL** export as well
+- No CAD kernel needed in the installer: CentriForge writes the STEP file itself; every body is checked in OpenCASCADE in the tests (valid solid, volume to 1 %)
+
 ## 0.6.6 - 2026-12-06
 - **Analysis for every machine type**: overhung and integrally geared machines now get their own rotor analysis – bearings, shaft integrity, seals, lateral rotordynamics (Campbell, damped modes, unbalance response, Level I stability), impeller stress and thrust
 - **Overhung rotor** from the machine geometry: impeller beyond the inboard bearing, thrust carried by the thrust bearing (no balance piston), unbalance case at the overhung impeller

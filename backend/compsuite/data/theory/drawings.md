@@ -161,3 +161,24 @@ Tags with other names are mapped once (for example DRAWING_NO → drawing number
 - **DWG**: converted from the same DXF by the free ODA File Converter, which you install once.
 
 Until the drawings are checked and approved, they carry the mark "Preliminary – not for construction".
+
+## 3D model
+The 3D model is built from the same geometry as the drawings. It covers all three machine types. Two kinds of body make it up:
+
+- **Solids of revolution.** The shaft, impellers (hub and shroud), bearings, casing, covers and nozzles are each a closed $(z, r)$ profile turned a full turn about their axis. The STEP file stores them exactly. Each profile edge becomes one face: a plane when $\Delta z = 0$, a cylinder when $\Delta r = 0$, otherwise a cone with half-angle $\arctan(|\Delta r| / |\Delta z|)$. Circles bound each face. A sloped edge that would end in a point on the axis is moved 0.5 mm off the axis, so that no face ends in an apex. Profile points are rounded to 0.01 mm.
+- **Faceted solids.** The volutes and the gearbox are closed polyhedra with planar faces. A volute is a tube round the shaft. Its circular section grows with the angle $\theta$ from the tongue:
+
+$$\rho(\theta) = \max\left(r_c\sqrt{\theta/360^\circ},\ 0.12\,r_c\right), \qquad R(\theta) = r_3 + \rho(\theta)$$
+
+  The body radius is $\rho + t$, with $t$ the volute wall. The largest section is at the top, where the discharge nozzle leaves.
+
+The STEP file is ISO 10303-21, AP214 (automotive design schema), in millimetres. It is an assembly with one named, coloured part per body, and every CAD program opens it as solids that can be measured and edited. The axes are:
+
+- $z$ along the shaft, from the coupling end. For an integrally geared machine, $z$ is the bull gear axis, and each pinion sits at its own $(x, y)$.
+- $y$ points up.
+- $x$ is horizontal.
+
+The tests read every body back in OpenCASCADE, check that it is a valid solid, and compare its volume with Pappus's theorem, $V = 2\pi \bar r A$ (for the faceted solids, with the divergence theorem). STL gives the same model as triangles, for viewers and 3D printing.
+
+The model shows the layout, not detailed design. Impeller blades, bolting, the split flanges, supports and the baseplate are not modelled.
+

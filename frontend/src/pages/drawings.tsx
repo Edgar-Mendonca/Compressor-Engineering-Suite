@@ -1,12 +1,14 @@
 // 0.6.3: the Drawings & 3D model page – the geometry model of the machine (results.geometry): cross-section, dimensions and
 // masses, inputs, checks and the calculation steps. 0.6.4: the drawing set (DXF / DWG / PDF) and title blocks, in drawingset.tsx.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fmt, type Json } from "../api";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, download3d, fmt, type Json } from "../api";
 import { Register, Val } from "../components/Calc";
 import { safeName, saveBlob } from "../files";
 import { AnalysisBanner, ProvisionalBanner } from "../workflow";
 import { DrawingSet, TitleBlock } from "./drawingset";
-import { ModulePage, Table, Trace, type Ctx } from "./common";
+import { ModulePage, Spinner, Table, Trace, type Ctx } from "./common";
+
+const MachineModel3D = lazy(() => import("../components/MachineModel3D").then((m) => ({ default: m.MachineModel3D })));
 
 // ------------------------------------------------------------------ words
 export const CASING_WORD: Record<string, string> = { barrel: "Barrel (radially split)", horizontal_split: "Horizontally split" };
@@ -362,6 +364,57 @@ const kv = (rows: [string, ReactNode, string?][]) => (
 );
 const V = ({ l, v, nd = 0 }: { l: string; v: number; nd?: number }) => <Val label={l}>{fmt(v, nd)}</Val>;
 
+// ------------------------------------------------------------------ 3D model tab (0.6.7)
+/** Models by the results they were made for: a new run gives a new results object and so a new model. */
+const models = new WeakMap<object, Json>();
+const STEP_NOTE = <>The 3D model is in the 3D model tab. STEP opens in any CAD program (SolidWorks, Inventor, Creo, NX, FreeCAD) as an assembly of named solids.</>;
+
+function Model3DTab({ c }: { c: Ctx }) {
+  const res: Json = c.results;
+  const [data, setData] = useState<Json | null>(() => models.get(res) ?? null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const proj = useRef(c.project);
+  proj.current = c.project;
+  useEffect(() => {
+    const hit = models.get(res);
+    if (hit) { setData(hit); setErr(""); setLoading(false); return; }
+    setLoading(true); setErr("");
+    const ac = new AbortController();
+    api.model3d(proj.current, ac.signal).then((d: Json) => { models.set(res, d); setData(d); setLoading(false); })
+      .catch((e) => { if (!ac.signal.aborted) { setErr((e as Error).message); setLoading(false); } });
+    return () => ac.abort();
+  }, [res]);
+  const go = async (fmt: "step" | "stl") => {
+    setBusy(fmt); setMsg(null);
+    try { setMsg({ text: `Saved ${await download3d(fmt, c.project)}` }); }
+    catch (e) { setMsg({ text: (e as Error).message, error: true }); }
+    finally { setBusy(""); }
+  };
+  const nParts = data?.parts?.length ?? 0;
+  const note = <p className="muted small m3d-note">STEP: an AP214 assembly with one named, coloured solid per part, in mm – it opens in SolidWorks, Inventor, Creo,
+    NX or FreeCAD. STL: one triangle mesh, for viewers, 3D printing and meshing. Preliminary geometry, not the vendor's detailed design.</p>;
+  return <div className="card">
+    <div className="row m3d-head">
+      <h3 style={{ margin: 0 }}>3D model</h3>
+      {data && <span className="geo-caption" data-testid="m3d-caption"><b>{MACHINE_WORD[data.machine_type] ?? cap(data.machine_type)}</b> · {nParts} parts · millimetres</span>}
+      <span className="spacer" />
+      <span className="row m3d-export" data-testid="m3d-export">
+        <button className="btn primary" disabled={!!busy} onClick={() => go("step")} data-testid="m3d-step">{busy === "step" ? "Preparing…" : "STEP (3D CAD)"}</button>
+        <button className="btn" disabled={!!busy} onClick={() => go("stl")} data-testid="m3d-stl">{busy === "stl" ? "Preparing…" : "STL (mesh)"}</button>
+      </span>
+    </div>
+    {msg && <p className={`m3d-msg ${msg.error ? "status fail" : "muted"}`} role={msg.error ? "alert" : "status"} data-testid="m3d-msg">{msg.error ? "✕ " : ""}{msg.text}</p>}
+    {c.stale && <p className="status attention small">! The inputs changed since the last run: the model shows the last run; the downloads use the current inputs.</p>}
+    {err ? <><p className="status fail" role="alert">✕ The 3D model could not be built: {err}</p>{note}</>
+      : !data ? <><Spinner text="Building the 3D model…" />{note}</>
+        : <>{loading && <Spinner text="Updating the 3D model…" />}
+          <Suspense fallback={<Spinner text="Loading the 3D view…" />}><MachineModel3D data={data} note={note} /></Suspense></>}
+  </div>;
+}
+
 function velocityWord(n: Json) {
   if (n.velocity_m_s <= n.target_m_s * 1.0001) return "At or below target";
   if (n.velocity_m_s <= 1.15 * n.target_m_s) return "Within 15 % of target";
@@ -386,10 +439,10 @@ export function DrawingsPage(c: Ctx) {
   const file = safeName(c.project?.name ?? "compressor");
   const downloadJson = () => { const { trace: _t, ...rest } = g; void _t; saveBlob(new Blob([JSON.stringify(rest, null, 1)], { type: "application/json" }), `${file}_geometry.json`); };
   const downloadSvg = () => model && saveBlob(new Blob([exportSvg(model, gv, hidden, title)], { type: "image/svg+xml" }), `${file}_cross_section${pin ? `_pinion_${pin.pinion}` : ""}.svg`);
-  const note = <p className="muted small geo-note">The drawings (DXF, DWG, PDF) are in the Drawings tab; the STEP 3D model follows in a later release.</p>;
+  const note = <p className="muted small geo-note">The drawings (DXF, DWG, PDF) are in the Drawings tab. {STEP_NOTE}</p>;
   const lead = <>The geometry model of the machine – between-bearing, overhung or integrally geared: stator or volutes, casing, nozzles, rotor and
     bearings – built from the design results, and the drawing set made from it: general arrangement, cross-section, rotor, stator and nozzle schedule
-    as DXF, DWG or PDF. Preliminary: for proposals, layout and checks, not the vendor's detailed design.</>;
+    as DXF, DWG or PDF, and a 3D model as STEP or STL. Preliminary: for proposals, layout and checks, not the vendor's detailed design.</>;
   const titleTab = { id: "titleblock", label: "Title block & templates", body: () => <TitleBlock c={c} /> };
 
   if (!g) {
@@ -400,6 +453,8 @@ export function DrawingsPage(c: Ctx) {
         <p className="muted">The title-block data and your own templates can be set up now, in the Title block &amp; templates tab.</p></div> },
       { id: "section", label: "Cross-section", body: () => (
         <div className="card"><p className="muted">{none}</p>{note}</div>) },
+      { id: "model3d", label: "3D model", body: () => <div className="card"><p className="muted">{c.results ? "These results have no geometry model: press Run all to build it."
+        : "Press Run all to build the geometry model: the 3D model of the machine is made from it and appears here, ready to download as STEP (3D CAD) or STL (mesh)."}</p></div> },
       titleTab]} />;
   }
   const cs = g.casing, dims = g.dimensions, ms = g.masses;
@@ -518,6 +573,7 @@ export function DrawingsPage(c: Ctx) {
     tabs={[
       { id: "drawings", label: "Drawings", body: () => <DrawingSet c={c} /> },
       { id: "section", label: "Cross-section", body: section },
+      { id: "model3d", label: "3D model", body: () => <Model3DTab c={c} /> },
       { id: "dims", label: "Dimensions & masses", body: tables },
       { id: "inputs", label: "Inputs", body: () => <GeometryInputs c={c} g={g} /> },
       { id: "checks", label: "Checks", badge: nBad || "", body: checkList },

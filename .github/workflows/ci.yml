@@ -15,7 +15,7 @@ jobs:
       - name: Install CalculiX (used by the FE cross-check test)
         run: sudo apt-get update && sudo apt-get install -y calculix-ccx
       - name: Install package
-        run: pip install -e "backend[test,coolprop]"
+        run: pip install -e "backend[test,coolprop,stepcheck]"
       - name: Lint (ruff, errors and unused code)
         run: pip install ruff && ruff check backend/compsuite --select F,E9
       - name: Tests

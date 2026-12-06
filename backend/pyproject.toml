@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "compsuite"
-version = "0.6.6"
+version = "0.6.7"
 description = "CentriForge: open-source integrated compressor engineering, design, simulation and selection suite (preliminary engineering)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,6 +31,8 @@ coolprop = ["CoolProp>=6.6"]
 ross = ["ross-rotordynamics"]
 fluids = ["fluids"]
 cad = ["cadquery"]
+# Test only: OpenCASCADE reads back every STEP body (valid solid, volume). Not bundled in the installer.
+stepcheck = ["cadquery-ocp>=7.8"]
 desktop = ["pywebview>=5,<7"]
 test = ["pytest>=7", "httpx>=0.24", "reportlab>=4"]
 
