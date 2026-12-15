@@ -6,7 +6,7 @@
   <a href="https://github.com/Edgar-Mendonca/Compressor-Engineering-Suite/releases/latest"><img src="https://img.shields.io/github/v/release/Edgar-Mendonca/Compressor-Engineering-Suite?label=download&color=0b5cad" alt="Latest release"></a>
   <a href="https://github.com/Edgar-Mendonca/Compressor-Engineering-Suite/actions/workflows/ci.yml"><img src="https://github.com/Edgar-Mendonca/Compressor-Engineering-Suite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-0b5cad" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-0b5cad" alt="React + TypeScript">
+  <img src="https://img.shields.io/badge/frontend-SolidJS%20%2B%20TypeScript-0b5cad" alt="SolidJS + TypeScript">
   <img src="https://img.shields.io/badge/scope-API%20617%20centrifugal-22b8e6" alt="API 617 centrifugal">
 </p>
 
@@ -27,7 +27,9 @@ Process → Thermodynamics → Selection & aerodynamics → Impellers → Rotor 
 > conclusions require review by a qualified engineer.
 
 <p align="center">
-  <img src="docs/images/launcher.png" alt="CentriForge launcher with version, updates and the 14 modules in workflow order" width="98%">
+  <img src="docs/images/map.png" alt="The CentriForge window: ribbon, view bar with a status dot per view, performance map and status bar" width="98%">
+  <img src="docs/images/home.png" alt="File page: templates, recent projects, roadmap and updates" width="49%">
+  <img src="docs/images/map-dark.png" alt="The same window in the dark theme" width="49%">
   <img src="docs/images/materials.png" alt="Material assessment: dew-point and SSC domain charts" width="98%">
   <img src="docs/images/map.png" alt="Performance map with surge and stonewall limits and operating cases" width="49%">
   <img src="docs/images/rotor.png" alt="3D rotor with animated mode shape" width="49%">
@@ -71,7 +73,7 @@ Process → Thermodynamics → Selection & aerodynamics → Impellers → Rotor 
 | **Lube oil & piping** | Oil flow, pump, cooler, reservoir; NPS sizing, pressure drop, recycle valve, orifice | Pressure-drop network; pulsation; dynamic anti-surge | API 614 console sizing; anti-surge controller tuning |
 | **Optimisation & verification** | Parametric studies, sensitivities, constrained optimisation, configuration comparison; checklist of every module's checks with references | Multi-start global search; edition-specific criteria files | OpenMDAO; sign-off workflow |
 | **Reports & data** | Datasheet; calculation report (HTML / PDF); **lateral, stability, torsional, mechanical running test and performance test reports**; Excel, JSON, STL, STEP, CalculiX decks; project revisions | Word export; API datasheet form layout | Company templates; design comparison report |
-| **Platform** | Windows desktop app with installer and one-click updates; engine in its own process (no UI freezes); launcher; FastAPI + React; JSON project files; CLI; CI and release builds with a self-test | User accounts | Docker image; macOS / Linux installers; code-signed installer |
+| **Platform** | Windows desktop app with installer and one-click updates; engine in its own process (no UI freezes); ribbon window with Tell Me (Ctrl+K), help cards and a status dot per view; FastAPI + SolidJS; JSON project files; CLI; CI and release builds with a self-test | User accounts | Docker image; macOS / Linux installers; code-signed installer |
 | **Machine types** | Centrifugal compressors (API 617 scope) | Reciprocating (API 618) and screw compressors | Axial compressors; pumps and steam turbines on the same core |
 
 ## Quick start
@@ -82,9 +84,9 @@ Process → Thermodynamics → Selection & aerodynamics → Impellers → Rotor 
    download **`CentriForge-Setup-x.y.z.exe`**.
 2. Run it. It installs for your user only (no administrator rights) and adds Start-menu and desktop shortcuts.
    Windows SmartScreen may warn because the installer is not code-signed: choose *More info → Run anyway*.
-3. Start **CentriForge**. It opens in its own window on the launcher page. No Python, Node.js or command line needed.
+3. Start **CentriForge**. It opens in its own window on the File page (templates, recent projects, updates). No Python, Node.js or command line needed.
 
-**Updates:** the launcher checks GitHub Releases when it opens. When a newer version exists, click
+**Updates:** the File page checks GitHub Releases when it opens. When a newer version exists, click
 **UPDATE TO x.y.z**: it downloads the installer, installs silently and restarts CentriForge.
 Projects are stored in `Documents\CentriForge` and are never touched by updates or uninstalling.
 
@@ -145,7 +147,7 @@ compsuite run project.json --out results  # report.html, report.pdf, results.xls
 
 ## Modules and workflows
 
-The launcher lists the modules in engineering order. Each module reads the shared project model and the results of
+The view bar on the left lists the modules in engineering order, Setup first, each with a status dot (pass, warning, fail, not run); the ribbon holds the commands and Ctrl+K finds any command or view. Each module reads the shared project model and the results of
 the last **Run analysis**; inputs changed afterwards are flagged until the next run.
 
 | Group | Module | What you do there |
@@ -246,8 +248,13 @@ flowchart LR
 - **Adapters, not lock-in.** Built-in methods always work; external engines (CoolProp, ROSS, CalculiX, CadQuery)
   are used when installed and are compared against the built-in methods in the tests.
 
-Technology: Python, NumPy, SciPy, pandas, pydantic, FastAPI, SQLite, matplotlib; React, TypeScript, Vite, Plotly,
-Three.js.
+Technology: Python, NumPy, SciPy, CoolProp, pandas, pydantic, FastAPI, SQLite, matplotlib, ezdxf; SolidJS, TypeScript, Vite,
+Plotly, Three.js.
+
+**The window** follows the design of the [Datum](https://github.com/Edgar-Mendonca/Datum) family of engineering apps (same author):
+ribbon with a FILE page, a view bar with Setup first, Tell Me (Ctrl+K), a **?** help card beside every group and page,
+IBM Plex type and one accent colour. CentriForge stays an independent app; later releases add links to the Datum apps
+(graphs to Datum Plot, impeller FEA on Datum Mesh, compressor data to Datum Schema).
 
 ## Validation
 
@@ -273,7 +280,8 @@ backend/            Python engineering core (package "compsuite"), FastAPI serve
   compsuite/        thermo, compression, aero, impeller, mechanical, rotordynamics, bearings, seals,
                     torsional, structural, auxiliary, piping, materials, optimization, standards,
                     reporting, cad, api, core (model, workflow, storage, traceability)
-frontend/           React + TypeScript app: launcher, module pages, Plotly charts, Three.js viewers
+frontend/           SolidJS + TypeScript window (src/shell: ribbon, view bar, File page, Tell Me, help) around the
+                    module pages (React, being ported to SolidJS), Plotly charts, Three.js viewers
 docs/               architecture, validation, library evaluation, roadmap, logo and screenshots
 packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Setup), logo generator
 .github/workflows/  CI (tests, frontend build) and Release (Windows installer on version tags)
@@ -309,13 +317,19 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.6.5** ✅ | Overhung and integrally geared machines | Geometry and drawings for overhung (single stage) and integrally geared machines, machine type selection |
 | **0.6.6** ✅ | Analysis for all machine types | Overhung rotor, gear and pinion models, lateral and torsional per pinion |
 | **0.6.7** ✅ | 3D model | Impellers, rotor and casing as STEP, assembly view in the app, all machine types |
-| 0.6.8 | FEA on Datum Mesh | Real impeller geometry meshed with Gmsh and solved by the Datum Mesh engine, driven from Python; our solver kept as a cross-check |
-| 0.6.9 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
+| **0.7.0** ✅ | The Datum window | New window in SolidJS: ribbon, view bar with status dots, File page, Tell Me (Ctrl+K), help cards, new logo |
+| 0.7.1 | A detailed machine | Real parts (impellers with blades, diaphragms with return vanes, labyrinths, bearings, gas seals, casing, flanged nozzles), rotor–stator clearance checks, reworked cross-section, rotor, stator drawings, new assembly and impeller drawings, detailed 3D |
+| 0.7.2 | Setup steps | Step-by-step setup panel, several projects open at once, recovery, Getting Started and Glossary |
+| 0.7.3 | One report style | Print preview for every view; title block, check summary and formulas with numbers on every page |
+| 0.7.4 | Links to Datum apps | Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc |
+| 0.7.5 | AI Link | Claude reads and changes the open project (MCP) |
+| 0.7.6 | FEA on Datum Mesh | Impeller and disc stress solved by Datum Mesh; our solver kept as a cross-check |
+| 0.7.7 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 
 The release notes are in [backend/compsuite/data/CHANGELOG.md](backend/compsuite/data/CHANGELOG.md); the
-launcher shows them too.
+File page shows them too.
 
 **Publishing a release** (maintainers): set `__version__` and `RELEASE_DATE` in `backend/compsuite/__init__.py`, the
 version in `backend/pyproject.toml` and `frontend/package.json`, add a CHANGELOG section, rebuild `frontend/dist`, then run
