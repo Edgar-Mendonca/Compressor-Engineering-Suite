@@ -52,10 +52,17 @@ function useRunAll(c: Ctx) {
 /** The run-all result held for these inputs (fresh), the last one held for other inputs (out of date), without starting a run. */
 export function useRunAllHeld(p: Json): { res: Json; outdated: boolean } {
   const [, force] = useState(0);
-  useEffect(() => { const f = () => force((x) => x + 1); subs.add(f); return () => { subs.delete(f); }; }, []);
+  useEffect(() => onRunAll(() => force((x) => x + 1)), []);
+  return runAllHeld(p);
+}
+/** The same without a hook (the 0.7 shell reads it for the view bar), with its change listener and the run itself. */
+export const runAllHeld = (p: Json): { res: Json; outdated: boolean } => {
   const fresh = !!store.res && store.key === runAllKey(p);
   return { res: fresh ? store.res : null, outdated: !!store.res && !fresh };
-}
+};
+export const onRunAll = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+export const runAllCases = (p: Json) => startRun(p);
+export const runAllBusy = () => store.busy;
 
 /** A tab to open on the next visit of All cases (from the Performance stage: "Curves of all cases"). */
 export const nextTab = { allcases: "" };

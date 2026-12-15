@@ -28,7 +28,10 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** State of every stage from the project, the results and the run of all cases held in memory. */
 export function useStages(project: Json, results: Json, stale: boolean): Record<string, StageInfo> {
-  const ra = useRunAllHeld(project);
+  return stagesOf(project, results, stale, useRunAllHeld(project));
+}
+/** The same without a hook: `ra` is the run of all cases held (pages/allcases runAllHeld). */
+export function stagesOf(project: Json, results: Json, stale: boolean, ra: { res: Json; outdated: boolean }): Record<string, StageInfo> {
   const out: Record<string, StageInfo> = {};
   const book = project?.case_book;
   const hasBook = (book?.bundles?.length ?? 0) > 0;

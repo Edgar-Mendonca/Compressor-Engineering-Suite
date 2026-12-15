@@ -118,10 +118,12 @@ export type PageTab = { id: string; label: string; badge?: string | number; body
  * (Results, Inputs, Checks, How it is calculated, plus any extra the page needs).
  * Tabs never wrap: they scroll sideways on a narrow window.
  */
+/** A tab to open on the next module page shown (the 0.7 view bar opens Drawings on its 3D model tab this way). */
+export const pageTab = { next: "" };
 export function ModulePage({ title, lead, checks, tabs, extra, initial }: {
   title: string; lead?: ReactNode; checks?: Json[]; tabs: PageTab[]; extra?: ReactNode; initial?: string }) {
   const shown = tabs.filter(Boolean);
-  const [tab, setTab] = useState(initial ?? shown[0]?.id);
+  const [tab, setTab] = useState(() => { const t = pageTab.next; pageTab.next = ""; return t && shown.some((x) => x.id === t) ? t : initial ?? shown[0]?.id; });
   const cur = shown.find((t) => t.id === tab) ?? shown[0];
   return (
     <>
