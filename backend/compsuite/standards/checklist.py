@@ -91,6 +91,13 @@ def build_checklist(project, res: dict) -> dict:
         items.append(_item("Aerodynamics", f"Surge margin - {op['case']}", f">= {cr.surge_margin_min:.0%}",
                            f"{op['surge_margin']:.1%}", op["surge_margin"] >= cr.surge_margin_min, "Purchaser specification / API 617 4.x",
                            "aero.performance", attention=op["surge_margin"] < cr.surge_margin_min * 1.5))
+        tg = getattr(project, "targets", None)
+        if tg is not None:
+            sm_t = tg.surge_margin_target_pct / 100
+            items.append(_status_item("Aerodynamics", f"Surge margin vs project target - {op['case']}", f">= {tg.surge_margin_target_pct:g} % (project target)",
+                                      f"{op['surge_margin']:.1%}", "pass" if op["surge_margin"] >= sm_t else "attention", "Project targets",
+                                      "aero.targets", "" if op["surge_margin"] >= sm_t else
+                                      f"Below the {tg.surge_margin_target_pct:g} % project target; the acceptance limit {cr.surge_margin_min:.0%} is checked separately"))
         lo, hi = db.min_operating_speed_pct / 100, db.max_continuous_speed_pct / 100
         items.append(_item("Aerodynamics", f"Speed within operating range - {op['case']}", f"{lo:.0%} - {hi:.0%}",
                            f"{op['speed_frac']:.1%}", lo - 1e-6 <= op["speed_frac"] <= hi + 1e-6, "Design basis", "aero.performance"))
@@ -169,6 +176,11 @@ def build_checklist(project, res: dict) -> dict:
         items.append(_item("Seals", f"Balance piston leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
                            f"{seals['balance_piston']['leakage_pct']:.2f} %",
                            seals["balance_piston"]["leakage_pct"] <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice", "seals"))
+        lk = seals.get("leakage")
+        if lk:
+            items.append(_status_item("Seals", f"Eye + interstage leakage per stage - {tag}", f"<= {lk['limit_pct']:g} % of mass flow, worst stage (attention from {lk['attention_fraction']:.0%} of it)",
+                                      f"{lk['eye_interstage_pct']:.2f} %", lk["status"], "Project targets", "seals.leakage",
+                                      f"Worst: stage {lk.get('worst_stage')}; all {len(seals['labyrinths'])} stages together {lk.get('total_pct', 0):.2f} % ({lk['eye_interstage_kg_s']:.3f} kg/s)"))
         cond = seals["end_seals"].get("conditioning")
         if cond and cond.get("superheat_margin_c") is not None:
             items.append(_item("Seals", f"Seal gas superheat above dew point - {tag}", f">= {project.seals.seal_gas_superheat_margin_c} degC",

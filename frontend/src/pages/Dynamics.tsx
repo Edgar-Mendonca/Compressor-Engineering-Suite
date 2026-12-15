@@ -98,7 +98,9 @@ export function DynamicsPage(c: Ctx) {
       const m = await post("/api/dynamics/model", { network: reset ? null : net, reset });
       const n = reset || !net ? m.network : net;
       setScs(m.scenarios); setSc(m.scenarios[key]);
-      if (reset || !net) store(n);
+      // the network built from the design stays on the page until the user edits or resets it: opening the page must not
+      // change the project (0.7.2 fix: it set the unsaved mark after every run)
+      if (reset) store(n); else if (!net) setNet(n);
       setBusy("");
       await simulate(n, m.scenarios[key], m.scenarios[key]?.title ?? key);   // show a result on open: one study takes a few seconds
     } catch (e) { setErr(String(e)); setBusy(""); }

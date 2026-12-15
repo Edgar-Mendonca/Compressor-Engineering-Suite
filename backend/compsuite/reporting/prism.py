@@ -29,7 +29,12 @@ PALETTES = {
     "prism": ["#000000", "#E8251F", "#2C65B0", "#2EA049", "#8C3FA0", "#F28E1C", "#A65628", "#F781BF"],
     "colorblind": ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F0E442", "#000000"],
     "grayscale": ["#000000", "#555555", "#888888", "#AAAAAA", "#333333", "#777777", "#999999", "#CCCCCC"],
+    "datum": ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#7B4FA8", "#5B6878", "#56B4E9", "#000000"],
 }
+# Datum Plot look (0.7.2 page kit): a thin grey frame, faint major grid, muted ticks, regular-weight axis titles.
+DATUM = {"axis_style": "datum", "grid": "major", "palette": "datum", "title_bold": False, "font_size": 10.5, "line_width": 1.6,
+         "marker_size": 6.5}
+DATUM_INK = {"frame": "#9AA3AD", "grid": "#E6E8E5", "tick": "#5B6878", "title": "#3B4859"}
 MARKERS = {"circle": "o", "square": "s", "diamond": "D", "triangle-up": "^", "triangle-down": "v", "cross": "P",
            "x": "X", "star": "*", "none": ""}
 DASHES = {"solid": "-", "dash": "--", "dot": ":", "dashdot": "-."}
@@ -45,6 +50,18 @@ def _title(v: Any) -> str:
 
 
 def _style_axes(ax, o: dict, fs: float):
+    if o["axis_style"] == "datum":
+        for side in ("left", "bottom", "right", "top"):
+            ax.spines[side].set_linewidth(0.8)
+            ax.spines[side].set_color(DATUM_INK["frame"])
+        ax.tick_params(direction="out", length=3, width=0.8, labelsize=fs * 0.95, colors=DATUM_INK["tick"])
+        ax.tick_params(which="minor", direction="out", length=2, width=0.6, colors=DATUM_INK["tick"])
+        if o["grid"] in ("major", "both"):
+            ax.grid(True, which="major", color=DATUM_INK["grid"], lw=0.8)
+        if o["grid"] == "both":
+            ax.grid(True, which="minor", color="#F1F2EF", lw=0.5)
+        ax.set_axisbelow(True)
+        return
     lw = 1.4
     for side in ("left", "bottom", "right", "top"):
         ax.spines[side].set_linewidth(lw)
@@ -69,7 +86,8 @@ def _apply_axis(ax, spec_axis: dict, o: dict, which: str, fs: float):
     label = _title(spec_axis.get("title")) if label in (None, "") else label
     log = o.get(f"{which}log")
     log = spec_axis.get("type") == "log" if log is None else log
-    getattr(ax, f"set_{which[0]}label")(label, fontsize=fs, fontweight="bold" if o["title_bold"] else "normal", color="#000000")
+    getattr(ax, f"set_{which[0]}label")(label, fontsize=fs, fontweight="bold" if o["title_bold"] else "normal",
+                                        color=DATUM_INK["title"] if o["axis_style"] == "datum" else "#000000")
     if log:
         getattr(ax, f"set_{which[0]}scale")("log")
     spec_log = spec_axis.get("type") == "log"
@@ -129,11 +147,12 @@ def render(spec: dict, opts: dict | None = None, fmt: str = "svg", dpi: int = 60
 def _render(spec: dict, opts: dict | None, fmt: str, dpi: int) -> dict:
     layout = spec.get("layout") or {}
     # the page may suggest a legend place ("below", "outside", a matplotlib loc); the user's own chart options win
-    o = {**DEFAULTS, **({"legend": layout["legend_pos"]} if isinstance(layout.get("legend_pos"), str) else {}), **(opts or {})}
+    base = {**DEFAULTS, **(DATUM if (opts or {}).get("look") == "datum" else {})}
+    o = {**base, **({"legend": layout["legend_pos"]} if isinstance(layout.get("legend_pos"), str) else {}), **(opts or {})}
     fs = float(o["font_size"])
     traces = spec.get("data") or []
     pal = PALETTES.get(o["palette"], PALETTES["engineering"])
-    rc = {"font.family": FONT, "font.size": fs, "svg.fonttype": "none", "pdf.fonttype": 42, "axes.unicode_minus": False}
+    rc = {"font.family": (["IBM Plex Sans"] + FONT) if o["axis_style"] == "datum" else FONT, "font.size": fs, "svg.fonttype": "none", "pdf.fonttype": 42, "axes.unicode_minus": False}
     import matplotlib
     with matplotlib.rc_context(rc):
         fig = Figure(figsize=(float(o["width_in"]), float(o["height_in"])), facecolor="white")
@@ -171,7 +190,8 @@ def _render(spec: dict, opts: dict | None, fmt: str, dpi: int) -> dict:
             label = name if t.get("showlegend", True) is not False else "_nolegend_"
             try:
                 target.plot(xs, ys, ls=DASHES.get(dash, "-") if has_line else "none", lw=lw, color=color,
-                            marker=marker or None, ms=ms, mfc=color, mec="#000000" if has_mark else color,
+                            marker=marker or None, ms=ms, mfc=color,
+                            mec=((mk.get("line") or {}).get("color") or "#000000") if has_mark else color,
                             mew=0.8, label=label, zorder=3)
             except (TypeError, ValueError):  # categorical or non-numeric data
                 continue
@@ -179,7 +199,8 @@ def _render(spec: dict, opts: dict | None, fmt: str, dpi: int) -> dict:
                 txt = t["text"] if isinstance(t["text"], list) else [t["text"]] * len(xs)
                 for xv, yv, s in zip(xs, ys, txt):
                     if s:
-                        target.annotate(str(s), (xv, yv), xytext=(4, 4), textcoords="offset points", fontsize=fs * 0.8)
+                        target.annotate(str(s), (xv, yv), xytext=(4, 4), textcoords="offset points", fontsize=fs * 0.8,
+                                        color=DATUM_INK["title"] if o["axis_style"] == "datum" else "#000000")
         for s in layout.get("shapes") or []:
             _shape(ax, s, ax2)
         for a in layout.get("annotations") or []:
@@ -197,7 +218,13 @@ def _render(spec: dict, opts: dict | None, fmt: str, dpi: int) -> dict:
             for side in ("left", "bottom", "top"):
                 ax2.spines[side].set_visible(False)
             ax2.spines["right"].set_linewidth(1.4)
-            ax2.tick_params(direction="out" if o["axis_style"] == "prism" else "in", length=5, width=1.4, labelsize=fs * 0.92)
+            if o["axis_style"] == "datum":
+                ax2.spines["right"].set_linewidth(0.8)
+                ax2.spines["right"].set_color(DATUM_INK["frame"])
+                ax2.tick_params(direction="out", length=3, width=0.8, labelsize=fs * 0.95, colors=DATUM_INK["tick"])
+                ax2.yaxis.label.set_color(DATUM_INK["title"])
+            else:
+                ax2.tick_params(direction="out" if o["axis_style"] == "prism" else "in", length=5, width=1.4, labelsize=fs * 0.92)
         title = o.get("title") if o.get("title") not in (None, "") else _title(layout.get("title"))
         if title:
             ax.set_title(title, fontsize=fs * 1.1, fontweight="bold", pad=10)

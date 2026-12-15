@@ -129,6 +129,8 @@ export const TitleBar = () => {
           <button class="asw" classList={{ on: S().autosave }} title={S().autosave ? "AutoSave is on: a recovery copy of the project is kept after every change. Click to turn it off." : "AutoSave is off. Click to keep a recovery copy after every change."}
             onClick={() => setAutosave(!S().autosave)}><span class="k">AutoSave</span><span class="sw"><i /></span></button>
           <button title="Save (Ctrl+S)" data-cmd="save" onClick={() => CMDS.save.run()}><Icon n="save" /></button>
+          <button title="Undo (Ctrl+Z)" data-cmd="undo" disabled={!S().undo.length} onClick={() => CMDS.undo.run()}><Icon n="undo" /></button>
+          <button title="Redo (Ctrl+Y)" data-cmd="redo" disabled={!S().redo.length} onClick={() => CMDS.redo.run()}><Icon n="redo" /></button>
           <button title="Print (Ctrl+P)" data-cmd="print" onClick={() => CMDS.print.run()}><Icon n="print" /></button>
         </div>
         <div class="title">

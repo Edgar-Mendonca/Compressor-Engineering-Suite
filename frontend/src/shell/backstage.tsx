@@ -107,9 +107,9 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.2</span><b>Setup steps</b><span>The step panel, several open projects, recovery, Getting Started and Glossary.</span></div>
-            <div><span class="rmv">0.7.3</span><b>One report style</b><span>Print preview for every view: title block, check summary, formulas with numbers.</span></div>
-            <div><span class="rmv">0.7.4</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div></div></section>
+          <div class="rmtile"><div class="next"><span class="rmv">0.7.3</span><b>One report style</b><span>Every page in the new look; print preview for every view with title block, check summary and formulas.</span></div>
+            <div><span class="rmv">0.7.4</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div>
+            <div><span class="rmv">0.7.5</span><b>AI Link</b><span>Claude reads and changes the open project.</span></div></div></section>
       </div>
       <UpdateCard />
     </div>
@@ -138,7 +138,7 @@ const Export = () => (
         <XT icon="v-model3d" t="3D model" d="The machine as an assembly of named solids, or a mesh." cmds={[["x-step", "STEP"], ["x-stl", "STL"]]} />
         <XT icon="v-rotor" t="Rotor CAD" d="The rotor alone (STEP needs CadQuery on the server)." cmds={[["x-rotor-step", "STEP"], ["x-rotor-stl", "STL"]]} />
       </div></section>
-    <p class="note"><Icon n="help" />Sending maps and checks to the Datum apps comes in 0.7.3.</p>
+    <p class="note"><Icon n="help" />Sending maps and checks to the Datum apps comes in 0.7.4.</p>
   </div>
 );
 
@@ -211,7 +211,7 @@ export const Backstage = () => {
       <section class="bsmain">
         <Show when={S().backstage === "home"}><Home /></Show>
         <Show when={S().backstage === "new"}><div class="bspage"><h1>New project</h1><div class="bsnew"><ReactPage id="new" /></div>
-          <p class="note"><Icon n="help" />The full Setup step panel comes in 0.7.2; until then the Setup view lists the steps.</p></div></Show>
+          <p class="note"><Icon n="help" />After creating the project, the Setup view takes you through the inputs step by step.</p></div></Show>
         <Show when={S().backstage === "import"}><Import /></Show>
         <Show when={S().backstage === "export"}><Export /></Show>
         <Show when={S().backstage === "print"}><div class="bspage" data-testid="print"><h1>Print</h1>

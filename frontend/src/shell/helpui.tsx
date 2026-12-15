@@ -1,13 +1,16 @@
 /** @jsxImportSource solid-js */
-// Help cards and the Help tab's pages: Getting Started, Glossary, Shortcuts, What Is This Tool?
+// Help cards and the Help tab's pages: Shortcuts, What Is This Tool?; Getting started and the Glossary open the Help panel.
 import { For, Show } from "solid-js";
-import { GETTING_STARTED, GLOSSARY, HELP, SHORTCUTS } from "./help";
-import { Dialog, openDialog } from "./ui";
+import { HELP, SHORTCUTS } from "./help";
+import { openHelpPanel } from "./helppanel";
+import { Dialog, closeDialog, openDialog } from "./ui";
 
 export const helpCard = (k: string) => openDialog(() => {
   const h = HELP[k];
   return (
-    <Dialog title={h?.t ?? "Help"} testid="helpcard">
+    <Dialog title={h?.t ?? "Help"} testid="helpcard" foot={<span class="hclinks">
+      <button class="lnk" data-testid="hc-gs" onClick={() => { closeDialog(); openHelpPanel("gs"); }}>Getting started</button>
+      <button class="lnk" data-testid="hc-gl" onClick={() => { closeDialog(); openHelpPanel("gl"); }}>Glossary</button></span>}>
       <div class="helpcard"><p>{h?.what ?? "No help for this yet."}</p>
         <Show when={h?.how?.length}><h4>How to use it</h4><ul><For each={h!.how}>{(x) => <li>{x}</li>}</For></ul></Show>
         <Show when={h?.tip}><p class="muted">{h!.tip}</p></Show></div>
@@ -18,7 +21,8 @@ export const helpCard = (k: string) => openDialog(() => {
 const table = (rows: [string, string][], cls: string) => (
   <dl class={`hdl ${cls}`}><For each={rows}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For></dl>
 );
-export const gettingStarted = () => openDialog(() => <Dialog title="Getting started" wide testid="helpcard">{table(GETTING_STARTED, "gs")}</Dialog>);
-export const glossary = () => openDialog(() => <Dialog title="Glossary: compressor terms" wide testid="helpcard">{table(GLOSSARY, "gl")}</Dialog>);
+/** Getting started and the glossary live in the Help panel (helppanel.tsx). */
+export const gettingStarted = () => openHelpPanel("gs");
+export const glossary = (q = "") => openHelpPanel("gl", typeof q === "string" ? q : "");
 export const shortcuts = () => openDialog(() => <Dialog title="Keyboard shortcuts" testid="helpcard">{table(SHORTCUTS, "sc")}</Dialog>);
 export const whatIs = () => helpCard("whatis");

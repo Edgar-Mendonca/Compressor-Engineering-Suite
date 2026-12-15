@@ -1,9 +1,12 @@
 /** @jsxImportSource solid-js */
 // 0.7.0: the CentriForge window, the Datum way (FAMILY §6, Datum Plan's main.tsx): title bar, ribbon, document tabs,
 // view bar with status dots, the page (a React island until the pages are ported), status bar, File page and Tell Me.
+// 0.7.2: document tabs (doctabs.tsx), crash recovery and the Setup step panel (setup.tsx).
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
-import { pageTab } from "../pages/common";
-import { cancel, init, open, run, setZoom, store } from "../store";
+import { cancel, init, open, setZoom, store } from "../store";
+import { DocTabs, RecoveryPrompt } from "./doctabs";
+import { SetupPanel } from "./setup";
+import { HelpPanel } from "./helppanel";
 import { Backstage } from "./backstage";
 import { CMDS, backstage, setTellMe, tellMe, toggleRibbon, viewTitle } from "./cmds";
 import { helpCard } from "./helpui";
@@ -13,16 +16,6 @@ import { D, S, dotWord, machineWord, viewDot } from "./state";
 import { TellMe } from "./tellme";
 import { DialogHost, Help, Icon, Menu, Toasts, closeDialog, dialogOpen } from "./ui";
 import { GROUP_NAMES, VIEWS, viewOf } from "./views";
-
-const DocTabs = () => (
-  <div class="plantabs" data-testid="doctabs">
-    <Show when={S().project} fallback={<div class="plantab none">No project open</div>}>
-      <div class="plantab on" title={`Rev ${S().project.revision ?? 0}${S().filePath ? ` · ${S().filePath}` : S().savedId ? ` · saved #${S().savedId}` : " · not saved yet"}`}>
-        <Icon n="v-map" /><span class="nm">{S().project.name}</span><Show when={S().dirty}><i class="dot" title="Unsaved changes">●</i></Show>
-      </div>
-    </Show>
-  </div>
-);
 
 const SideBar = () => {
   const groups = createMemo(() => VIEWS.reduce<string[]>((a, v) => (a.includes(v.group) ? a : [...a, v.group]), []));
@@ -39,32 +32,6 @@ const SideBar = () => {
         }}</For>
       </>}</For>
     </nav>
-  );
-};
-
-const STEPS: [string, string, string][] = [["Project", "project", "Title, client and description, driver and the design limits"], ["Machine type", "drawings:inputs", "Between bearings, overhung or integrally geared (Drawings › Inputs)"],
-  ["Datasheet", "import", "Import the client datasheet, or enter by hand"], ["Gas", "gas", "Composition and property model"], ["Cases", "cases", "The operating cases (case book)"],
-  ["Train", "torsional", "Driver, gear and couplings"], ["Standards", "project", "API 617 criteria and the checks"], ["Finish", "finish", "Run everything and open the dashboard"]];
-/** Setup (0.7.0): the Design basis page with the set-up steps on the right; each step opens the page that holds it. */
-const SetupSteps = () => {
-  const done = (i: number) => {
-    const p = S().project, r = S().results;
-    return [!!p?.name, !!r?.geometry, (p?.case_book?.bundles?.length ?? 0) > 0, Object.keys(p?.gas?.components ?? {}).length > 0,
-      (p?.cases?.length ?? 0) > 0 || (p?.case_book?.bundles?.length ?? 0) > 0, !!r, !!r, !!r && !D.stale()][i];
-  };
-  const go = async (t: string) => {
-    if (t === "finish") { open("dashboard"); if (S().project && (!S().results || D.stale())) await run(S().project); return; }
-    const [page, tabName] = t.split(":");
-    if (tabName) pageTab.next = tabName;
-    open(page);
-  };
-  return (
-    <aside class="setup" data-testid="setup-steps">
-      <header><Icon n="v-setup" />Setup<span class="sm">8 steps</span><Help k="setup" open={helpCard} /></header>
-      <ol class="ssteps"><For each={STEPS}>{([l, t, d], i) => (
-        <li classList={{ done: done(i()) }}><button onClick={() => go(t)}><b>{i() + 1} · {l}</b><span>{d}</span></button></li>)}</For></ol>
-      <p class="muted small sfoot">Each step can be skipped. The full step panel comes in 0.7.2.</p>
-    </aside>
   );
 };
 
@@ -98,7 +65,7 @@ const StatusBar = () => {
 
 const Work = () => {
   const v = () => viewOf(S().page);
-  const key = () => (S().project && S().schema ? `view:${v().id}:${v().page}` : "");
+  const key = () => (S().project && S().schema ? `view:${v().id}:${v().page}:${S().active}` : "");
   return (
     <div class="work">
       <SideBar />
@@ -106,11 +73,10 @@ const Work = () => {
         <div class="ptitle"><span class="crumb">{GROUP_NAMES[v().group]} › {viewTitle(v().id)}</span><Help k={v().id} open={helpCard} title={`What is ${viewTitle(v().id)}?`} /></div>
         <Show when={S().error}><div class="ferr" role="alert">{S().error}<button class="x" aria-label="Dismiss" onClick={() => store.set({ error: "" })}>×</button></div></Show>
         <Show when={key()} keyed fallback={<p class="muted pad">{S().project ? "Loading…" : "Start or open a project (File › Home)."}</p>}>{(k) =>
-          <div class="pgrow" classList={{ withsetup: v().id === "setup" }}>
-            <div class="content" style={{ zoom: S().zoom / 100 }}><ReactPage id={k} tab={v().tab} /></div>
-            <Show when={v().id === "setup"}><SetupSteps /></Show>
-          </div>}</Show>
+          <Show when={v().id === "setup"} fallback={<div class="pgrow"><div class="content" style={{ zoom: S().zoom / 100 }}><ReactPage id={k} tab={v().tab} /></div></div>}>
+            <SetupPanel /></Show>}</Show>
       </main>
+      <HelpPanel />
     </div>
   );
 };
@@ -121,6 +87,7 @@ const keys = (e: KeyboardEvent) => {
   if ((ctrl && k === "k") || (e.altKey && k === "q")) { e.preventDefault(); setTellMe(true); }
   else if (ctrl && k === "s") run_(e.shiftKey ? "saveas" : "save");
   else if (ctrl && k === "o") run_("open");
+  else if (ctrl && (k === "z" || k === "y") && !(e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable]")) run_(k === "y" || e.shiftKey ? "redo" : "undo");
   else if (ctrl && k === "n") run_("new");
   else if (ctrl && k === "p") run_("print");
   else if (ctrl && (k === "=" || k === "+")) run_("zoom-in");
@@ -140,7 +107,7 @@ export const Shell = () => {
     <div class="cfw">
       <TitleBar /><Ribbon /><DocTabs /><Work /><StatusBar />
       <Show when={S().backstage}><Backstage /></Show>
-      <TellMe /><DialogHost /><Menu /><Toasts />
+      <TellMe /><RecoveryPrompt /><DialogHost /><Menu /><Toasts />
       <ReactPage id="overlay" class="overlay-island" />
     </div>
   );

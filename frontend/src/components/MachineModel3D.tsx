@@ -1,5 +1,6 @@
-// 0.6.7: the 3D model of the machine (POST /api/model3d): one mesh per part, layer and part toggles, transparent casing,
+// 0.6.7: the 3D model of the machine (POST /api/model3d): one mesh per part, part toggles, transparent casing,
 // a section view through x = 0, hover / click names with the volume, and the view buttons Fit, Iso, Front, Side, Top.
+// 0.7.2: part groups (rotor, stator, casing, seals, bearings, nozzles; from the mesh entries' `group`) and an explode slider.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -13,8 +14,17 @@ const LAYER_NAME: Record<string, string> = Object.fromEntries(LAYERS);
 const SHELL = new Set(["CASING", "VOLUTE", "NOZZLE", "GEARBOX"]);
 const SHELL_OPACITY = 0.35;
 
+/** Part groups of the toggles: the backend's group (rotor, stator, casing, bearings_seals), with seals, bearings and nozzles apart. */
+export const GROUPS: [string, string][] = [["rotor", "Rotor"], ["stator", "Stator"], ["casing", "Casing"], ["seals", "Seals"], ["bearings", "Bearings"], ["nozzles", "Nozzles"]];
+const GROUP_NAME: Record<string, string> = Object.fromEntries(GROUPS);
+export const groupOf = (m: Json): string => (m.layer === "NOZZLE" ? "nozzles" : m.group === "bearings_seals" ? (m.layer === "BEARING" ? "bearings" : "seals") : m.group ?? "casing");
+/** Exploded view at full slider, in model radii (R) and lengths (L): [lift up (y) in R, axial spread about the middle (share of the
+ *  part's distance from it), push to the nearer end in L]. The rotor stays; the casing lifts off, the stator and seals open up axially. */
+const EXPLODE: Record<string, [number, number, number]> = {
+  rotor: [0, 0, 0], casing: [1.5, 0.1, 0], nozzles: [2.1, 0.1, 0], stator: [0.6, 0.45, 0], seals: [-0.8, 0.35, 0], bearings: [0, 0, 0.3] };
+
 export type ViewKind = "fit" | "iso" | "front" | "side" | "top";
-type Opts = { hiddenLayers: Set<string>; hiddenParts: Set<string>; transparent: boolean; section: boolean; sel: string | null };
+type Opts = { hiddenGroups: Set<string>; hiddenParts: Set<string>; transparent: boolean; section: boolean; sel: string | null; explode: number };
 type Viewer = { update: (o: Opts) => void; view: (k: ViewKind) => void; dispose: () => void };
 type Callbacks = { hover: (name: string | null, x: number, y: number) => void; pick: (name: string | null) => void };
 
@@ -56,7 +66,7 @@ function createViewer(el: HTMLDivElement, data: Json, cb: Callbacks, initial: Op
     const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...(m.colour as [number, number, number])), metalness: 0.12, roughness: 0.62,
       side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     const mesh = new THREE.Mesh(g, mat);
-    mesh.userData = { name: m.name, layer: m.layer };
+    mesh.userData = { name: m.name, layer: m.layer, group: groupOf(m), centre: g.boundingSphere!.center.clone() };
     group.add(mesh);
     meshes.push(mesh);
     const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 35), new THREE.LineBasicMaterial({ color: 0x1d2733, transparent: true, opacity: 0.45 }));
@@ -64,6 +74,17 @@ function createViewer(el: HTMLDivElement, data: Json, cb: Callbacks, initial: Op
     mesh.add(e);
     edges.push(e);
   }
+
+  // the model's middle and size, for the exploded view
+  const all = new THREE.Box3();
+  for (const m of meshes) all.expandByObject(m);
+  const mid = all.getCenter(new THREE.Vector3()), size = all.getSize(new THREE.Vector3());
+  const R = Math.max(size.x, size.y) / 2, L = size.z;
+  const offset = (m: THREE.Mesh, t: number) => {
+    const [up, spread, end] = EXPLODE[m.userData.group as string] ?? [0, 0, 0];
+    const dz = (m.userData.centre as THREE.Vector3).z - mid.z;
+    return new THREE.Vector3(0, up * R * t, (spread * dz + end * L * Math.sign(dz)) * t);
+  };
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = false;
@@ -106,8 +127,9 @@ function createViewer(el: HTMLDivElement, data: Json, cb: Callbacks, initial: Op
   const update = (o: Opts) => {
     opts = o;
     for (const m of meshes) {
-      const { name, layer } = m.userData;
-      m.visible = !o.hiddenLayers.has(layer) && !o.hiddenParts.has(name);
+      const { name, layer, group: gp } = m.userData;
+      m.visible = !o.hiddenGroups.has(gp) && !o.hiddenParts.has(name);
+      m.position.copy(offset(m, o.explode));
       const mat = m.material as THREE.MeshStandardMaterial;
       const see = o.transparent && SHELL.has(layer) && name !== o.sel;
       mat.transparent = see;
@@ -196,26 +218,28 @@ function createViewer(el: HTMLDivElement, data: Json, cb: Callbacks, initial: Op
 export function MachineModel3D({ data, note }: { data: Json; note?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
-  const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set());
+  const [hiddenGroups, setHiddenGroups] = useState<Set<string>>(new Set());
+  const [explode, setExplode] = useState(0);
   const [hiddenParts, setHiddenParts] = useState<Set<string>>(new Set());
   const [transparent, setTransparent] = useState(true);
   const [section, setSection] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [hover, setHover] = useState<{ name: string; x: number; y: number } | null>(null);
   const [failed, setFailed] = useState("");
-  const opts: Opts = { hiddenLayers, hiddenParts, transparent, section, sel };
+  const opts: Opts = { hiddenGroups, hiddenParts, transparent, section, sel, explode };
   const optsRef = useRef(opts);
   optsRef.current = opts;
 
   const parts: Json[] = data.parts ?? [];
   const byName = useMemo(() => Object.fromEntries(parts.map((p) => [p.name, p])), [parts]);
+  const groupOfPart = useMemo(() => Object.fromEntries((data.mesh as Json[]).map((m) => [m.name, groupOf(m)])), [data]);
   const colour = useMemo(() => {
     const c: Record<string, number[]> = {};
-    for (const m of data.mesh as Json[]) c[m.layer] ??= m.colour;
+    for (const m of data.mesh as Json[]) c[groupOf(m)] ??= m.colour;
     return c;
   }, [data]);
-  const layers = LAYERS.filter(([l]) => colour[l]);
-  const extra = Object.keys(colour).filter((l) => !LAYER_NAME[l]);
+  const groups = GROUPS.filter(([g]) => colour[g]);
+  const extra = Object.keys(colour).filter((g) => !GROUP_NAME[g]);
 
   useEffect(() => {
     const el = box.current;
@@ -235,24 +259,25 @@ export function MachineModel3D({ data, note }: { data: Json; note?: ReactNode })
     viewer.current = v;
     return () => { v.dispose(); viewer.current = null; };
   }, [data]);
-  useEffect(() => { viewer.current?.update(opts); }, [hiddenLayers, hiddenParts, transparent, section, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { viewer.current?.update(opts); }, [hiddenGroups, hiddenParts, transparent, section, sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { viewer.current?.update(opts); viewer.current?.view("fit"); }, [explode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flip = (set: (f: (s: Set<string>) => Set<string>) => void, k: string) =>
     set((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const label = (name: string) => {
     const p = byName[name];
-    return p ? <><b>{p.name}</b> · {LAYER_NAME[p.layer] ?? p.layer} · {fmt(p.volume_cm3, 0)} cm³</> : name;
+    return p ? <><b>{p.name}</b> · {GROUP_NAME[groupOfPart[name]] ?? LAYER_NAME[p.layer] ?? p.layer} · {fmt(p.volume_cm3, 0)} cm³</> : name;
   };
   const shown = parts.filter((p) => !hiddenParts.has(p.name)).length;
 
   return <div className="m3d" data-testid="m3d">
     <div className="m3d-tools">
-      <div className="m3d-layers" role="group" aria-label="Layers">
-        {[...layers, ...extra.map((l) => [l, l] as [string, string])].map(([l, n]) => {
-          const on = !hiddenLayers.has(l);
-          return <label key={l} className={`geo-layer m3d-chip ${on ? "" : "off"}`}>
-            <input type="checkbox" checked={on} onChange={() => flip(setHiddenLayers, l)} data-testid={`m3d-layer-${l}`} />
-            <i className="m3d-sw" style={{ background: rgb(colour[l]), opacity: transparent && SHELL.has(l) ? 0.55 : 1 }} aria-hidden="true" />{n}</label>;
+      <div className="m3d-layers" role="group" aria-label="Part groups">
+        {[...groups, ...extra.map((g) => [g, g] as [string, string])].map(([g, n]) => {
+          const on = !hiddenGroups.has(g);
+          return <label key={g} className={`geo-layer m3d-chip ${on ? "" : "off"}`}>
+            <input type="checkbox" checked={on} onChange={() => flip(setHiddenGroups, g)} data-testid={`m3d-group-${g}`} />
+            <i className="m3d-sw" style={{ background: rgb(colour[g]), opacity: transparent && (g === "casing" || g === "nozzles") ? 0.55 : 1 }} aria-hidden="true" />{n}</label>;
         })}
       </div>
       <div className="m3d-switches">
@@ -260,6 +285,9 @@ export function MachineModel3D({ data, note }: { data: Json; note?: ReactNode })
           Transparent casing</label>
         <label className="m3d-switch"><input type="checkbox" checked={section} onChange={(e) => setSection(e.target.checked)} data-testid="m3d-section" />
           Section view</label>
+        <label className="m3d-switch m3d-explode" title="Pull the part groups apart: the casing lifts off, the stator and seals open up along the shaft">
+          Explode<input type="range" min="0" max="100" step="5" value={Math.round(explode * 100)} onChange={(e) => setExplode(Number(e.target.value) / 100)}
+            data-testid="m3d-explode" aria-label="Explode" /><span className="mono small">{Math.round(explode * 100)} %</span></label>
       </div>
     </div>
     <div className="m3d-box" ref={box} data-testid="m3d-canvas">
@@ -282,11 +310,11 @@ export function MachineModel3D({ data, note }: { data: Json; note?: ReactNode })
         <button className="btn" onClick={() => setHiddenParts(new Set())} disabled={!hiddenParts.size}>Show all parts</button>
       </div>
       <div className="scroll m3d-plist"><table className="t" data-testid="m3d-parts">
-        <thead><tr><th>Show</th><th>Part</th><th>Layer</th><th className="n">Volume cm³</th></tr></thead>
+        <thead><tr><th>Show</th><th>Part</th><th>Group</th><th className="n">Volume cm³</th></tr></thead>
         <tbody>{parts.map((p) => <tr key={p.name} className={p.name === sel ? "m3d-on" : ""}>
           <td><input type="checkbox" checked={!hiddenParts.has(p.name)} onChange={() => flip(setHiddenParts, p.name)} aria-label={`Show ${p.name}`} /></td>
           <td><button className="dw-link" onClick={() => setSel((s) => (s === p.name ? null : p.name))}>{p.name}</button></td>
-          <td>{LAYER_NAME[p.layer] ?? p.layer}{hiddenLayers.has(p.layer) && <span className="muted"> (layer hidden)</span>}</td>
+          <td>{GROUP_NAME[groupOfPart[p.name]] ?? LAYER_NAME[p.layer] ?? p.layer}{hiddenGroups.has(groupOfPart[p.name]) && <span className="muted"> (group hidden)</span>}</td>
           <td className="n">{fmt(p.volume_cm3, 0)}</td></tr>)}</tbody></table></div>
     </details>
   </div>;

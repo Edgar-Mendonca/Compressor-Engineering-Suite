@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { fmt, type Json } from "../api";
-import { Plot } from "../components/Plot";
 import { FIELDS } from "../components/feaFields";
 import { MeridionalSketch, VelocityTriangles } from "../components/ImpellerSketches";
 import { Register } from "../components/Calc";
 import { MODULES } from "../modules";
-import { Lazy, NeedRun, cas, sub, ImpellerFEAView, SectionPlot, Kpis, Table, Trace, ModulePage, Checks, Toc, checksFor, type Ctx } from "./common";
+import { Lazy, cas, sub, ImpellerFEAView, SectionPlot, Kpis, Trace, checksFor, splitUnit, type Ctx } from "./common";
+import { CheckBar, ChartFrame, colsOf, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton,
+  SplitLayout, kfmt, usePageTab, useSys, type Mark } from "../kit/kit";
+import { digitsIn, show, toShown, toSI, unitIn } from "../kit/units";
 
 export function ImpellerFEA({ fea }: { fea: Json }) {
   const [sel, setSel] = useState(0);
@@ -56,11 +58,22 @@ const VT_GROUPS: [string, string, Col[]][] = [
     ["Head coefficient ψ", (i) => i.head_coefficient, 3], ["Work μ", (i) => i.work_coefficient, 3]]],
 ];
 
+const unitOfLabel = (l: string) => splitUnit(l);
+
+/** The impeller design page (0.7.2 page kit): the impeller picked, its vendor values on the left; velocity triangles, meridional
+ *  section, aero table, speeds, mass properties, material, disk stress and the vendor validation on the right. */
 export function ImpellerPage(c: Ctx) {
   const k = cas(c);
+  const sys = useSys();
   const [sel, setSel] = useState(0);
   const [grp, setGrp] = useState("inlet");
-  if (!k) return <NeedRun results={c.results} />;
+  const checks = checksFor(c.results, MODULE.checks);
+  const tabs = [{ id: "results", label: "Results" }, { id: "vendor", label: "Vendor data", n: (c.project.impeller_vendor ?? []).length || "" },
+    { id: "checks", label: "Checks", n: checks.length || "" }, { id: "how", label: "How it is calculated" }];
+  const [tab, setTab] = usePageTab("impellers", tabs);
+  const header = <PageHeader crumb={["Mechanical"]} title="Impeller design" help="impellers" tabs={tabs} tab={tab} onTab={setTab} />;
+  if (!k) return <KitPage id="impellers">{header}<CheckBar items={checks} /><div className="kscroll">
+    {c.running ? <Skeleton caption="Running the analysis · impellers" /> : <EmptyState text="This page shows the impellers once the analysis has run: velocity triangles, geometry, mass properties and the disk stress." />}</div></KitPage>;
   const imps: Json[] = k.impellers.impellers;
   const st = k.impeller_stress.impellers;
   const i0 = Math.min(sel, imps.length - 1);
@@ -70,113 +83,133 @@ export function ImpellerPage(c: Ctx) {
   const mcs = sp.mcs_rpm;
   const tip = (n: number) => n * Math.PI / 30 * g.D2_mm / 2000;
   const vend: Json[] = c.project.impeller_vendor ?? [];
-  const setV = (n: number, key: string, val: string) => {
+  const setV = (n: number, key: string, val: number | null) => {
     const cur = vend.find((v) => v.impeller === n) ?? { impeller: n };
-    const nv = { ...cur, [key]: val === "" ? null : Number(val) };
+    const nv = { ...cur, [key]: val };
     const rest = vend.filter((v) => v.impeller !== n);
     sub(c, "impeller_vendor", Object.entries(nv).some(([q, x]) => q !== "impeller" && x != null) ? [...rest, nv].sort((a, b) => a.impeller - b.impeller) : rest);
   };
   const dhMin = Math.min(...imps.map((q) => q.de_haller));
   const mMax = Math.max(...imps.map((q) => q.triangles.inlet.tip.relative_mach));
   const m = g.material;
-  const checks = checksFor(c.results, MODULE.checks);
   const traces = [k.impellers.trace, k.impeller_stress.trace];
   const vt = VT_GROUPS.find((x) => x[0] === grp) ?? VT_GROUPS[0];
-  const picker = <div className="chips" style={{ margin: "4px 0 10px" }}>{imps.map((q: Json, i: number) =>
-    <button key={i} className={`chip ${i0 === i ? "on" : ""}`} onClick={() => setSel(i)}>Impeller {q.index + 1}{q.vendor ? " · vendor data" : ""}</button>)}</div>;
+  const vg = vend.find((x) => x.impeller === g.index + 1) ?? {};
+  const estOf = (q: Json, f: string) => (q.estimate?.[f] != null ? q.estimate[f] : typeof q[f] === "number" ? q[f] : null);
+  const impMark = (s: Json): Mark => (s.overspeed_average_ratio > 1 ? "fail" : s.overspeed_yield_ratio > 1 ? "att" : "ok");
 
-  const results = () => (
-    <>
-      <Kpis items={[["Impellers in casing", String(imps.length)], [`D2 (impeller ${g.index + 1})`, `${fmt(g.D2_mm, 0)} mm`],
-        ["Tip speed at MCS", `${fmt(tip(mcs), 0)} m/s`, `${fmt(mcs, 0)} rpm`],
-        ["Min de Haller w2/w1,tip", fmt(dhMin, 2), "limit ≥ 0.55 (0.55–0.7 normal for shroud tip)", dhMin >= 0.7 ? "pass" : dhMin >= 0.55 ? "attention" : "fail"],
-        ["Max inlet relative Mach", fmt(mMax, 2), "limit ≤ 0.9", mMax <= 0.9 ? "pass" : "fail"],
-        ["Impellers with vendor data", String(vend.length), "enter in the Inputs tab"]]} />
-      <Toc items={[["imp-sketch", "Velocity triangles"], ["imp-vt", "Aero table"], ["imp-geo", "Geometry and mass"], ["imp-disk", "Disk stress"]]} />
-      {picker}
-      <div className="grid" id="imp-sketch">
-        <div className="card"><h3>Velocity triangles, impeller {g.index + 1}</h3><VelocityTriangles g={g} /></div>
-        <div className="card"><h3>Meridional section</h3><MeridionalSketch g={g} />
-          <p className="muted small">b2/D2 {fmt(g.b2_D2, 4)} · eye/tip {fmt(g.eye_tip_ratio, 3)} · hub/tip {fmt(g.hub_tip_ratio, 3)} · φ {fmt(g.flow_coefficient, 4)} · ψ {fmt(g.head_coefficient, 3)}</p></div>
-      </div>
-      <div className="card" style={{ marginTop: 14 }} id="imp-vt">
-        <div className="row" style={{ alignItems: "center" }}><h3 style={{ margin: 0 }}>Velocity triangles and aero checks</h3>
-          <div className="seg">{VT_GROUPS.map(([id, l]) => <button key={id} className={grp === id ? "on" : ""} onClick={() => setGrp(id)}>{l}</button>)}</div></div>
-        <Table rows={imps} cols={vt[2]} rowClass={(i) => (i.index === g.index ? "sel" : "")} />
-        <p className="muted small">Angles are measured from tangential. β1b = flow angle + design incidence; β2 blade = 90° − backsweep. A de Haller ratio w2/w1,tip below 0.55
-          (diffusion ratio above 1.8) flags excessive relative diffusion; 0.55–0.7 is normal for shroud-tip ratios.</p>
-      </div>
-      <div className="grid" style={{ marginTop: 14 }} id="imp-geo">
-        <div className="card"><h3>Speeds, impeller {g.index + 1}</h3>
-          <Table rows={[["Rated", sp.rated_rpm ?? mcs / 1.05], ["Maximum continuous (MCS)", mcs], ["Trip (1.10 × MCS)", 1.1 * mcs], ["Overspeed test (1.15 × MCS)", 1.15 * mcs]].map(([l, n]) => ({ l, n }))}
-            cols={[["Speed", (q) => q.l], ["Speed rpm", (q) => q.n, 0], ["Ratio to MCS", (q) => q.n / mcs, 3], ["Tip speed m/s", (q) => tip(q.n), 1]]} /></div>
-        <div className="card"><h3>Basic parameters, impeller {g.index + 1}</h3>
-          <Table rows={[["D2", "mm", g.D2_mm, 1], ["Bore", "mm", g.bore_mm, 1], ["Mass", "kg", g.mass_kg, 2], ["CG from back face", "mm", g.cg_mm, 1],
-            ["Ip", "kg·m²", g.ip_kgm2, 3], ["It", "kg·m²", g.it_kgm2, 3]].map(([l, u, v, n]) => ({ l, u, v, n, src: g.vendor && g.vendor[({ D2: "D2_mm", Bore: "bore_mm", Mass: "mass_kg", "CG from back face": "cg_mm", Ip: "ip_kgm2", It: "it_kgm2" } as Json)[l as string]] != null ? "vendor" : "estimate" }))}
-            cols={[["Parameter", (q) => q.l], ["Value", (q) => (q.v == null ? "–" : fmt(q.v, q.n))], ["Unit", (q) => q.u], ["Source", (q) => q.src]]} /></div>
-      </div>
-      <div className="card" style={{ marginTop: 14 }}>
-        <h3>Material, impeller {g.index + 1}</h3>
-        <Table rows={[m]} cols={[["Material", (q) => q.name], ["E GPa", (q) => q.E_gpa, 0], ["Poisson ratio ν", (q) => q.poisson, 2], ["Density kg/m³", (q) => q.density_kg_m3, 0],
-          ["Yield MPa", (q) => q.yield_mpa, 0], ["UTS MPa", (q) => q.uts_mpa, 0], ["Operating temperature °C", (q) => `${fmt(q.T_in_c, 0)} – ${fmt(q.temperature_c ?? q.T_out_c, 0)}`], ["Source", (q) => q.source]]} />
-      </div>
-      <div className="card" style={{ marginTop: 14 }}>
-        <h3>Geometry and mass properties</h3>
-        <Table rows={imps} rowClass={(i) => (i.index === g.index ? "sel" : "")} cols={[imp, ["D2 mm", (i) => i.D2_mm, 0], ["b2 mm", (i) => i.b2_mm],
-          ["Eye mm", (i) => i.D1_eye_mm, 0], ["Hub mm", (i) => i.hub_mm, 0], ["Bore mm", (i) => i.bore_mm, 0], ["Blades", (i) => String(i.blades)],
-          ["Mass kg", (i) => i.mass_kg], ["Ip kg·m²", (i) => i.ip_kgm2, 3], ["It kg·m²", (i) => i.it_kgm2, 3], ["Thrust kN", (i) => i.thrust_n / 1e3, 2],
-          ["Umax mat. m/s", (i) => i.max_tip_speed_for_material_m_s, 0]]} />
-        <p className="muted small">Umax mat. is the tip speed the material allows (centre stress of a solid spinning disk at the allowed stress).</p>
-      </div>
-      <div className="grid" style={{ marginTop: 14 }} id="imp-disk">
-        <div className="card">
-          <h3>Disk stress at MCS, impeller {g.index + 1} (rotating-disk estimate)</h3>
-          <Plot data={[
-            { x: d.r_m.map((x: number) => x * 1e3), y: d.sigma_t_pa.map((x: number) => x / 1e6), name: "Tangential", mode: "lines" },
-            { x: d.r_m.map((x: number) => x * 1e3), y: d.sigma_r_pa.map((x: number) => x / 1e6), name: "Radial", mode: "lines" },
-            { x: d.r_m.map((x: number) => x * 1e3), y: d.von_mises_pa.map((x: number) => x / 1e6), name: "von Mises", mode: "lines" },
-          ]} layout={{ xaxis: { title: "Radius (mm)" }, yaxis: { title: "Stress (MPa)" }, legend_pos: "below" }} />
-        </div>
-        <div className="card">
-          <h3>Stress summary</h3>
-          <Table rows={st} rowClass={(s) => (s.overspeed_average_ratio > 1 ? "fail" : "")} cols={[["Impeller", (s) => String(s.impeller)], ["σvm MCS MPa", (s) => s.max_vm_mcs_mpa, 0],
-            ["σvm 115 % MPa", (s) => s.max_vm_overspeed_mpa, 0], ["σθ avg 115 % MPa", (s) => s.avg_tangential_overspeed_mpa, 0],
-            ["avg / 0.9 Sy", (s) => s.overspeed_average_ratio, 2], ["Burst rpm", (s) => s.burst_speed_rpm, 0], ["Burst margin", (s) => s.burst_margin, 2],
-            ["Tip growth µm", (s) => s.tip_growth_um, 0]]} />
-          <p className="muted small">Design-level estimate. σθ avg / 0.9 Sy must be 1 or less. The 3D cyclic-sector validation (MCS, overspeed, bore contact, acceptance) is in the Impeller FEA module.</p>
-        </div>
-      </div>
-    </>
+  const inputs = (
+    <InputsPanel page="impellers">
+      <Fold id="imp" title={`Impeller ${g.index + 1} of ${imps.length}`} help="k-impeller" meta={foldMeta(imps.length)}>
+        <Field label="Impeller" value={String(i0)} options={imps.map((q, i) => [String(i), `Impeller ${q.index + 1}${q.vendor ? " · vendor data" : ""}`])} onChange={(v) => setSel(Number(v))} />
+        <Field label="Tip diameter" sym="D₂" value={g.D2_mm} unit="mm" nd={1} calc hint={g.vendor?.D2_mm != null ? "Vendor" : "Sizing"} />
+        <Field label="Tip width" sym="b₂" value={g.b2_mm} unit="mm" nd={2} calc hint={`b₂/D₂ ${kfmt(g.b2_D2, 4)}`} />
+        <Field label="Eye diameter" sym="D₁" value={g.D1_eye_mm} unit="mm" nd={1} calc hint={`Eye/tip ${kfmt(g.eye_tip_ratio, 3)}`} />
+        <Field label="Hub diameter" sym="dₕ" value={g.hub_mm} unit="mm" nd={1} calc hint={`Hub/tip ${kfmt(g.hub_tip_ratio, 3)}`} />
+        <Field label="Blades" sym="z" value={g.blades} unit="-" nd={0} calc />
+        <Field label="De Haller" sym="w₂/w₁" value={g.de_haller} unit="-" nd={2} calc state={g.de_haller < 0.55 ? "error" : g.de_haller < 0.7 ? "attention" : undefined}
+          msg={g.de_haller < 0.55 ? "Below 0.55: excessive relative diffusion." : g.de_haller < 0.7 ? "0.55 – 0.7: normal for shroud tip, check." : undefined} hint="Limit ≥ 0.55" />
+        <Field label="Inlet relative Mach" sym="Mrel₁" value={g.triangles.inlet.tip.relative_mach} unit="-" nd={2} calc hint="Limit ≤ 0.9"
+          state={g.triangles.inlet.tip.relative_mach > 0.9 ? "error" : g.triangles.inlet.tip.relative_mach > 0.81 ? "attention" : undefined}
+          msg={g.triangles.inlet.tip.relative_mach > 0.9 ? "Above 0.9." : g.triangles.inlet.tip.relative_mach > 0.81 ? "Within 90 % of the 0.9 limit." : undefined} />
+      </Fold>
+      <Fold id="vendor" title={`Vendor data, impeller ${g.index + 1}`} help="k-impeller" meta={<span>{Object.keys(vg).filter((q) => q !== "impeller" && vg[q] != null).length} entered</span>}>
+        <p>Blank = the estimate (grey). Vendor values replace the estimates in the rotor model and the FEA at the next run.</p>
+        {VENDOR_FIELDS.map(([f, l, stp]) => { const [name, u] = unitOfLabel(l); return (
+          <Field key={f} label={name} value={vg[f] ?? null} unit={u === "kg·m²" ? "kg·m²" : u || "-"} nd={stp >= 1 ? 0 : stp >= 0.1 ? 1 : stp >= 0.01 ? 2 : 3}
+            kind={f === "blades" ? "int" : "num"} nullable placeholder={estOf(g, f) != null ? kfmt(toShown(estOf(g, f), u, sys), digitsIn(2, u, sys)) : "–"}
+            hint={vg[f] != null ? "Vendor" : "Estimate"} onChange={(v) => setV(g.index + 1, f, v)} />); })}
+      </Fold>
+    </InputsPanel>
   );
 
-  const inputs = () => (
-    <div className="card">
-      <h3>Vendor impeller data (optional)</h3>
-      <p className="muted small">Values entered here replace the correlation estimates in the rotor model and the FEA (the FE wheel is scaled to the vendor mass and Ip).
-        Leave a cell blank to keep the estimate shown in grey. Run the analysis again to apply.</p>
-      <div className="scroll"><table className="t"><thead><tr><th>Parameter</th>{imps.map((q) => <th key={q.index}>Impeller {q.index + 1}</th>)}</tr></thead>
-        <tbody>{VENDOR_FIELDS.map(([f, l, stp]) => <tr key={f}><td>{l}</td>{imps.map((q) => { const v = vend.find((x) => x.impeller === q.index + 1) ?? {}; return (
-          <td key={q.index}><input className="inp cell" type="number" step={stp} style={{ width: 96 }} aria-label={`${l}, impeller ${q.index + 1}`}
-            value={v[f] ?? ""} placeholder={q.estimate?.[f] != null ? fmt(q.estimate[f], 2) : q[f] != null && typeof q[f] === "number" ? fmt(q[f], 2) : ""}
-            onChange={(e) => setV(q.index + 1, f, e.target.value)} /></td>); })}</tr>)}</tbody></table></div>
-      {imps.some((q) => q.validation?.length) && <>
-        <h3 style={{ marginTop: 12 }}>Validation: app estimate against vendor data</h3>
-        <Table rows={imps.flatMap((q) => (q.validation ?? []).map((v: Json) => ({ ...v, imp: q.index + 1 })))}
-          rowClass={(v) => (v.status === "fail" ? "fail" : v.status === "attention" ? "attention" : "")}
-          cols={[["Impeller", (v) => String(v.imp)], ["Quantity", (v) => VENDOR_LABEL[v.key] ?? v.key], ["App estimate", (v) => v.estimate, 3], ["Vendor", (v) => v.vendor, 3], ["Difference %", (v) => v.diff_pct, 1],
-            ["Limit ± %", (v) => v.limit_pct, 0], ["Status", (v) => v.status]]} /></>}
+  const results = () => <>
+    <KpiStrip items={[{ label: "Impellers in casing", value: String(imps.length) }, { label: `D2 (impeller ${g.index + 1})`, value: g.D2_mm, unit: "mm", nd: 0 },
+      { label: "Tip speed at MCS", value: tip(mcs), unit: "m/s", nd: 0, sub: `${kfmt(mcs, 0)} rpm` },
+      { label: "Min de Haller w2/w1,tip", value: dhMin, nd: 2, state: dhMin >= 0.7 ? "ok" : dhMin >= 0.55 ? "att" : "fail", sub: "limit ≥ 0.55" },
+      { label: "Max inlet relative Mach", value: mMax, nd: 2, state: mMax <= 0.9 ? "ok" : "fail", sub: "limit ≤ 0.9" },
+      { label: "Impellers with vendor data", value: String(vend.length), sub: "Vendor data tab or the inputs" }]} />
+    <div className="krow">
+      <Panel title={`Velocity triangles, impeller ${g.index + 1}`} sub="Inlet tip and outlet, one velocity scale"><VelocityTriangles g={g} /></Panel>
+      <Panel title="Meridional section" sub={`b2/D2 ${kfmt(g.b2_D2, 4)} · φ ${kfmt(g.flow_coefficient, 4)} · ψ ${kfmt(g.head_coefficient, 3)}`}><MeridionalSketch g={g} /></Panel>
+    </div>
+    <ResultTable title="Velocity triangles and aero checks" sub="Angles from tangential" rows={imps} cols={colsOf(vt[2])}
+      sel={(i) => i.index === g.index} onRow={(_, i) => setSel(i)} mark={(i) => (i.de_haller < 0.55 ? "fail" : i.de_haller < 0.7 || i.triangles.inlet.tip.relative_mach > 0.81 ? "att" : "ok")}
+      tools={<Seg value={grp} items={VT_GROUPS.map(([id, l]) => [id, l] as [string, string])} onChange={setGrp} label="Group" />}
+      foot={<span>β1b = flow angle + design incidence; β2 blade = 90° − backsweep. De Haller w2/w1,tip below 0.55 (diffusion ratio above 1.8) flags excessive relative diffusion; 0.55–0.7 is normal for shroud-tip ratios.</span>} />
+    <div className="krow">
+      <ResultTable title={`Speeds, impeller ${g.index + 1}`} rows={[["Rated", sp.rated_rpm ?? mcs / 1.05], ["Maximum continuous (MCS)", mcs], ["Trip (1.10 × MCS)", 1.1 * mcs], ["Overspeed test (1.15 × MCS)", 1.15 * mcs]].map(([l, n]) => ({ l, n }))}
+        cols={[{ key: "l", label: "Speed", get: (q) => q.l, text: true }, { key: "n", label: "Speed", sym: "N", get: (q) => q.n, unit: "rpm", nd: 0 },
+          { key: "r", label: "Ratio to MCS", get: (q) => q.n / mcs, nd: 3 }, { key: "u", label: "Tip speed", sym: "u₂", get: (q) => tip(q.n), unit: "m/s", nd: 1 }]} />
+      <ResultTable title={`Basic parameters, impeller ${g.index + 1}`} rows={([["D2", "mm", g.D2_mm, 1, "D2_mm"], ["Bore", "mm", g.bore_mm, 1, "bore_mm"], ["Mass", "kg", g.mass_kg, 2, "mass_kg"],
+        ["CG from back face", "mm", g.cg_mm, 1, "cg_mm"], ["Ip", "kg·m²", g.ip_kgm2, 3, "ip_kgm2"], ["It", "kg·m²", g.it_kgm2, 3, "it_kgm2"]] as [string, string, number, number, string][])
+        .map(([l, u, v, n, f]) => ({ l, u, v, n, src: g.vendor && g.vendor[f] != null ? "vendor" : "estimate" }))}
+        cols={[{ key: "l", label: "Parameter", get: (q) => q.l, text: true }, { key: "v", label: "Value", get: (q) => (q.v == null ? "–" : kfmt(toShown(q.v, q.u, sys), digitsIn(q.n, q.u, sys))), text: true },
+          { key: "u", label: "Unit", get: (q) => unitIn(q.u, sys), text: true, cls: () => "mut" }, { key: "s", label: "Source", get: (q) => q.src, text: true, cls: () => "mut" }]} />
+    </div>
+    <ResultTable title={`Material, impeller ${g.index + 1}`} rows={[m]} cols={[{ key: "n", label: "Material", get: (q) => q.name, text: true },
+      { key: "e", label: "Young's modulus", sym: "E", get: (q) => q.E_gpa, unit: "GPa", nd: 0 }, { key: "nu", label: "Poisson", sym: "ν", get: (q) => q.poisson, nd: 2 },
+      { key: "rho", label: "Density", sym: "ρ", get: (q) => q.density_kg_m3, unit: "kg/m³", nd: 0 }, { key: "y", label: "Yield", get: (q) => q.yield_mpa, unit: "MPa", nd: 0 },
+      { key: "u", label: "UTS", get: (q) => q.uts_mpa, unit: "MPa", nd: 0 },
+      { key: "t", label: "Operating temperature", get: (q) => `${show(q.T_in_c, "°C", sys, 0)[0]} – ${show(q.temperature_c ?? q.T_out_c, "°C", sys, 0)[0]}`, text: true, unit: unitIn("°C", sys) },
+      { key: "s", label: "Source", get: (q) => q.source, text: true, cls: () => "mut wrap" }]} />
+    <ResultTable title="Geometry and mass properties" sub="Every impeller" rows={imps} sel={(i) => i.index === g.index} onRow={(_, i) => setSel(i)}
+      cols={[{ key: "i", label: "Impeller", get: (i) => String(i.index + 1), text: true }, { key: "d2", label: "D2", get: (i) => i.D2_mm, unit: "mm", nd: 0 },
+        { key: "b2", label: "b2", get: (i) => i.b2_mm, unit: "mm", nd: 1 }, { key: "eye", label: "Eye", get: (i) => i.D1_eye_mm, unit: "mm", nd: 0 },
+        { key: "hub", label: "Hub", get: (i) => i.hub_mm, unit: "mm", nd: 0 }, { key: "bore", label: "Bore", get: (i) => i.bore_mm, unit: "mm", nd: 0 },
+        { key: "z", label: "Blades", get: (i) => String(i.blades), text: false }, { key: "m", label: "Mass", get: (i) => i.mass_kg, unit: "kg", nd: 1 },
+        { key: "ip", label: "Ip", get: (i) => i.ip_kgm2, unit: "kg·m²", nd: 3 }, { key: "it", label: "It", get: (i) => i.it_kgm2, unit: "kg·m²", nd: 3 },
+        { key: "th", label: "Thrust", get: (i) => i.thrust_n / 1e3, unit: "kN", nd: 2 }, { key: "um", label: "Umax mat.", get: (i) => i.max_tip_speed_for_material_m_s, unit: "m/s", nd: 0 }]}
+      foot={<span>Umax mat. is the tip speed the material allows (centre stress of a solid spinning disk at the allowed stress).</span>} />
+    <div className="krow">
+      <ChartFrame title={`Disk stress at MCS, impeller ${g.index + 1}`} sub="Rotating-disk estimate" height={300}
+        legend={[{ label: "Tangential σθ", color: "#0072B2" }, { label: "Radial σr", color: "#D55E00" }, { label: "von Mises", color: "#009E73" }]}
+        data={[
+          { x: d.r_m.map((x: number) => x * 1e3), y: d.sigma_t_pa.map((x: number) => x / 1e6), name: "Tangential", mode: "lines", line: { color: "#0072B2" } },
+          { x: d.r_m.map((x: number) => x * 1e3), y: d.sigma_r_pa.map((x: number) => x / 1e6), name: "Radial", mode: "lines", line: { color: "#D55E00" } },
+          { x: d.r_m.map((x: number) => x * 1e3), y: d.von_mises_pa.map((x: number) => x / 1e6), name: "von Mises", mode: "lines", line: { color: "#009E73" } },
+        ]} layout={{ xaxis: { title: "Radius r [mm]" }, yaxis: { title: "Stress σ [MPa]" } }} />
+      <ResultTable title="Stress summary" sub="Design-level estimate" rows={st} mark={impMark} sel={(s) => s.impeller === g.index + 1}
+        cols={[{ key: "i", label: "Impeller", get: (s) => String(s.impeller), text: true }, { key: "a", label: "σvm MCS", get: (s) => s.max_vm_mcs_mpa, unit: "MPa", nd: 0 },
+          { key: "b", label: "σvm 115 %", get: (s) => s.max_vm_overspeed_mpa, unit: "MPa", nd: 0 }, { key: "c", label: "σθ avg 115 %", get: (s) => s.avg_tangential_overspeed_mpa, unit: "MPa", nd: 0 },
+          { key: "r", label: "avg / 0.9 Sy", get: (s) => s.overspeed_average_ratio, nd: 2 }, { key: "bu", label: "Burst", get: (s) => s.burst_speed_rpm, unit: "rpm", nd: 0 },
+          { key: "bm", label: "Burst margin", get: (s) => s.burst_margin, nd: 2 }, { key: "tg", label: "Tip growth", get: (s) => s.tip_growth_um, unit: "µm", nd: 0 }]}
+        foot={<span>σθ avg / 0.9 Sy must be 1 or less. The 3D cyclic-sector validation (MCS, overspeed, bore contact, acceptance) is in the Impeller FEA module.</span>} />
+    </div>
+    {imps.some((q) => q.validation?.length) && <ResultTable title="Validation: app estimate against vendor data" rows={imps.flatMap((q) => (q.validation ?? []).map((v: Json) => ({ ...v, imp: q.index + 1 })))}
+      mark={(v) => markOf(v.status)} cols={[{ key: "i", label: "Impeller", get: (v) => String(v.imp), text: true }, { key: "q", label: "Quantity", get: (v) => VENDOR_LABEL[v.key] ?? v.key, text: true },
+        { key: "e", label: "App estimate", get: (v) => v.estimate, nd: 3 }, { key: "v", label: "Vendor", get: (v) => v.vendor, nd: 3 }, { key: "d", label: "Difference", get: (v) => v.diff_pct, unit: "%", nd: 1 },
+        { key: "l", label: "Limit ±", get: (v) => v.limit_pct, unit: "%", nd: 0 }, { key: "s", label: "Status", get: (v) => v.status, text: true }]} />}
+  </>;
+
+  const vendorTab = () => (
+    <div className="kscroll">
+      <section className="ktw">
+        <div className="tb"><h3>Vendor impeller data (optional)</h3><small>Blank = the estimate (grey); run again to apply</small></div>
+        <div className="ktsc"><table className="krt">
+          <thead><tr><th className="l">Parameter</th><th className="l">Unit</th>{imps.map((q) => <th key={q.index}>Impeller {q.index + 1}</th>)}</tr></thead>
+          <tbody>{VENDOR_FIELDS.map(([f, l, stp]) => { const [name, u] = unitOfLabel(l); return <tr key={f}><td className="l">{name}</td><td className="l mut">{unitIn(u, sys)}</td>{imps.map((q) => {
+            const v = vend.find((x) => x.impeller === q.index + 1) ?? {};
+            const est = estOf(q, f);
+            return <td key={q.index}><input type="number" step={stp} aria-label={`${l}, impeller ${q.index + 1}`} value={v[f] == null ? "" : toShown(v[f], u, sys)}
+              placeholder={est != null ? kfmt(toShown(est, u, sys), digitsIn(2, u, sys)).replace(/ /g, "") : ""}
+              onChange={(e) => setV(q.index + 1, f, e.target.value === "" ? null : toSI(Number(e.target.value), u, sys))} /></td>; })}</tr>; })}</tbody></table></div>
+        <div className="tf">Values entered here replace the correlation estimates in the rotor model and the FEA (the FE wheel is scaled to the vendor mass and Ip).</div>
+      </section>
     </div>
   );
 
   return (
-    <ModulePage title="Impeller design" checks={checks} extra={<Register traces={traces} />}
-      lead={<>Velocity triangles, blade angles and slip, diffusion (de Haller), meridional geometry, mass properties and the vendor data that replace the
-        correlation estimates downstream (rotor model and FEA). Structural validation is in the Impeller FEA module.</>}
-      tabs={[
-        { id: "results", label: "Results", body: results },
-        { id: "inputs", label: "Inputs", badge: vend.length || "", body: inputs },
-        { id: "checks", label: "Checks", badge: checks.length || "", body: () => <Checks items={checks} /> },
-        { id: "how", label: "How it is calculated", body: () => <>{traces.map((t, i) => <Trace key={i} trace={t} />)}</> },
-      ]} />
+    <KitPage id="impellers">
+      <Register traces={traces} />
+      {header}
+      <CheckBar items={checks} onShow={(i) => { const mm = /imp (\d+)/.exec(i.check); if (mm) { setSel(Number(mm[1]) - 1); setTab("results"); return true; } }} />
+      {tab === "results" ? <SplitLayout page="impellers" left={inputs} right={results()} />
+        : tab === "vendor" ? vendorTab()
+          : tab === "checks" ? <div className="kscroll"><ResultTable title="Checks" sub="Impellers and disk stress" rows={checks} mark={(i) => markOf(i.status)}
+            cols={[{ key: "c", label: "Check", get: (i) => i.check, text: true, cls: () => "wrap" }, { key: "l", label: "Limit", get: (i) => String(i.criterion).replace(/<=/g, "≤").replace(/>=/g, "≥"), text: true },
+              { key: "v", label: "Value", get: (i) => i.value }, { key: "r", label: "Reference", get: (i) => i.reference, text: true, cls: () => "mut" }]} /></div>
+            : <div className="kscroll content-06">{traces.map((t, i) => <Trace key={i} trace={t} />)}</div>}
+    </KitPage>
   );
 }

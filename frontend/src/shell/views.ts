@@ -1,4 +1,4 @@
-// The 28 views of the view bar (design study 3.2), in the mock-up's order. `page` is the module page each one shows
+// The 29 views of the view bar (design study 3.2), in the mock-up's order. `page` is the module page each one shows
 // (modules.ts / islands RENDER); `tab` opens that page on one of its tabs.
 import { MODULES } from "../modules";
 
@@ -23,6 +23,7 @@ export const VIEWS: View[] = [
   { id: "cfd", page: "cfd", icon: "v-cfd", label: "CFD-lite", group: "mech" },
   { id: "rotor", page: "rotor", icon: "v-rotor", label: "Rotor", group: "mech" },
   { id: "bearings", page: "bearings", icon: "v-bearing", label: "Bearings", group: "mech" },
+  { id: "seals", page: "seals", icon: "v-seal", label: "Seals", group: "mech" },
   { id: "shoptest", page: "shoptest", icon: "v-shoptest", label: "Shop tests", group: "mech" },
   { id: "lateral", page: "lateral", icon: "v-lateral", label: "Lateral", group: "dyn" },
   { id: "torsional", page: "torsional", icon: "v-torsion", label: "Torsional", group: "dyn" },

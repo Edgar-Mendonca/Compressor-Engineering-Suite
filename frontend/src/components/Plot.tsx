@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { Json } from "../api";
 import { saveBlob } from "../files";
 
@@ -14,10 +14,15 @@ const load = (k: string): Opts => { try { return JSON.parse(localStorage.getItem
 const save = (k: string, v: Opts) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } };
 const titleOf = (v: Json) => (typeof v === "string" ? v : v?.text ?? "");
 
-function chartKey(data: Json[], layout: Json) {
+function chartKey(data: Json[], layout: Json, datum = false) {
   const t = [titleOf(layout?.title), titleOf(layout?.xaxis?.title), titleOf(layout?.yaxis?.title), data.map((d) => d.name).join("|")].join("·");
-  return `cf.chart.${t}`;
+  return `cf.chart.${datum ? "d." : ""}${t}`;
 }
+
+/** What a chart frame (kit ChartFrame) can do with the chart: export it and open its editor. */
+export type PlotApi = { exportAs: (fmt: string) => Promise<void>; toggleEdit: () => void };
+/** The point under the cursor: series i, point j, its x / y. */
+export type PlotNear = { i: number; j: number; x: number; y: number; name: string; color: string };
 
 async function post(url: string, body: unknown) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -38,9 +43,17 @@ const num = (v: number) => (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0
 const MARKERS = ["", "o", "s", "D", "^", "v", "P", "X", "*"];
 const MARKER_NAMES: Record<string, string> = { "": "none", o: "circle", s: "square", D: "diamond", "^": "triangle up", v: "triangle down", P: "plus", X: "cross", "*": "star" };
 
-export function Plot({ data, layout, height = 340 }: { data: Json[]; layout?: Json; height?: number }) {
-  const key = useMemo(() => chartKey(data, layout), [data, layout]);
-  const [opts, setOpts] = useState<Opts>(() => ({ ...load(DEFAULT_KEY), ...load(key) }));
+/**
+ * `datum` draws the chart in the Datum Plot look of the 0.7.2 page kit (thin frame, faint grid, Okabe-Ito colours, legend in the
+ * frame header) and shows the hover readout as a card; `bare` leaves out the button bar (the frame has an Export menu, through
+ * `apiRef`); `readout` writes the card for a point.
+ */
+export function Plot({ data, layout, height = 340, datum = false, bare = false, apiRef, readout }: {
+  data: Json[]; layout?: Json; height?: number; datum?: boolean; bare?: boolean; apiRef?: MutableRefObject<PlotApi | null>;
+  readout?: (p: PlotNear) => ReactNode }) {
+  const key = useMemo(() => chartKey(data, layout, datum), [data, layout, datum]);
+  const base = () => (datum ? { look: "datum", legend: "none" } : load(DEFAULT_KEY));
+  const [opts, setOpts] = useState<Opts>(() => ({ ...base(), ...load(key) }));
   const [res, setRes] = useState<Json>(null);
   const [err, setErr] = useState("");
   const [edit, setEdit] = useState(false);
@@ -48,7 +61,7 @@ export function Plot({ data, layout, height = 340 }: { data: Json[]; layout?: Js
   const [width, setWidth] = useState(0);
   const box = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setOpts({ ...load(DEFAULT_KEY), ...load(key) }); }, [key]);
+  useEffect(() => { setOpts({ ...base(), ...load(key) }); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -100,7 +113,7 @@ export function Plot({ data, layout, height = 340 }: { data: Json[]; layout?: Js
         if (typeof xv !== "number" || typeof yv !== "number") return;
         const px = toFrac(xv, m.xlim, m.xlog), py = toFrac(yv, m.ylim, m.ylog);
         const d = ((px - ax) * r.width) ** 2 + ((py - ay) * r.height) ** 2;
-        if (!best || d < best.d) best = { d, i, x: xv, y: yv, px, py, name: s.name, color: s.color };
+        if (!best || d < best.d) best = { d, i, j, x: xv, y: yv, px, py, name: s.name, color: s.color };
       });
     });
     const near = best && best.d < 30 ** 2 ? best : null;
@@ -121,6 +134,7 @@ export function Plot({ data, layout, height = 340 }: { data: Json[]; layout?: Js
     await saveBlob(blob, `${name}.${fmt}`);
   };
 
+  if (apiRef) apiRef.current = { exportAs, toggleEdit: () => setEdit((e) => !e) };
   const meta = res?.meta;
   const lim = (k: string, i: number) => (opts[k]?.[i] ?? "");
   const setLim = (k: string, i: number, v: string) => {
@@ -131,21 +145,25 @@ export function Plot({ data, layout, height = 340 }: { data: Json[]; layout?: Js
 
   return (
     <div className="pchart">
-      <div className="pbar">
+      {!bare && <div className="pbar">
         <button className={`chip ${edit ? "on" : ""}`} onClick={() => setEdit(!edit)}>Edit chart</button>
         {["png", "svg", "pdf", "csv"].map((f) => <button key={f} className="chip" onClick={() => exportAs(f)}>{f.toUpperCase()}</button>)}
-      </div>
-      <div ref={box} className="plot" style={{ minHeight: h }} onMouseMove={onMove} onMouseLeave={() => setCursor(null)}>
+      </div>}
+      <div ref={box} className={`plot ${datum ? "datum" : ""}`} style={{ minHeight: h }} onMouseMove={onMove} onMouseLeave={() => setCursor(null)}>
         {res ? <div className="svg" dangerouslySetInnerHTML={{ __html: res.svg }} /> : <div className="ploading" style={{ height: h }}>Drawing chart…</div>}
         {cursor && <>
           <div className="xhair v" style={{ left: `${cursor.fx * 100}%`, top: `${(1 - cursor.a.top) * 100}%`, bottom: `${cursor.a.bottom * 100}%` }} />
           <div className="xhair h" style={{ top: `${(1 - cursor.fy) * 100}%`, left: `${cursor.a.left * 100}%`, right: `${(1 - cursor.a.right) * 100}%` }} />
           {cursor.near && <div className="xdot" style={{ left: `${(cursor.a.left + cursor.near.px * (cursor.a.right - cursor.a.left)) * 100}%`,
             top: `${(1 - (cursor.a.bottom + cursor.near.py * (cursor.a.top - cursor.a.bottom))) * 100}%`, borderColor: cursor.near.color }} />}
-          <div className="xread mono" style={{ left: `${Math.min(cursor.fx * 100 + 1, 70)}%`, top: `${(1 - cursor.a.top) * 100 + 1}%` }}>
+          {datum ? (cursor.near && <div className="ktip" style={{ left: `${Math.min(cursor.fx * 100 + 2, 66)}%`, top: `${Math.min((1 - cursor.fy) * 100 + 3, 60)}%` }}>
+            {readout?.(cursor.near) ?? <><b><i className="ksw" style={{ background: cursor.near.color }} />{cursor.near.name}</b>
+              <table><tbody><tr><td>{meta?.labels?.x || "x"}</td><td className="r">{num(cursor.near.x)}</td></tr>
+                <tr><td>{meta?.labels?.y || "y"}</td><td className="r">{num(cursor.near.y)}</td></tr></tbody></table></>}
+          </div>) : <div className="xread mono" style={{ left: `${Math.min(cursor.fx * 100 + 1, 70)}%`, top: `${(1 - cursor.a.top) * 100 + 1}%` }}>
             {cursor.near ? <><b style={{ color: cursor.near.color }}>{cursor.near.name}</b><br />x {num(cursor.near.x)} · y {num(cursor.near.y)}</>
               : <>x {num(cursor.x)} · y {num(cursor.y)}</>}
-          </div>
+          </div>}
         </>}
       </div>
       {err && <div className="error">{err}</div>}

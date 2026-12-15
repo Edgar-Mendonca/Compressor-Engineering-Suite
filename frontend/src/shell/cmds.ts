@@ -6,9 +6,12 @@ import { saveBlob, saveProject, toast } from "../files";
 import { runAllCases } from "../pages/allcases";
 import { stageOfPage } from "../workflow";
 import { TOUR_FIRST, theoryFor } from "../islands";
-import { cancel, fileOpen, fileSave, hasBook, isStale, ls, open, run, setSize, setTheme, setZoom, store, tutorial } from "../store";
+import { cancel, fileOpen, fileSave, hasBook, isStale, ls, newDoc, open, redo, run, setSize, setTheme, setZoom, store, tutorial, undo } from "../store";
 import { VIEWS, GROUP_NAMES, viewOf } from "./views";
 import { gettingStarted, glossary, shortcuts, whatIs } from "./helpui";
+import { GLOSSARY } from "./help";
+import { openHelpPanel } from "./helppanel";
+import { viewTitle } from "./viewtitle";
 
 export type Cmd = { id: string; label: string; icon: string; where: string; keys?: string; run: () => unknown; title?: string };
 
@@ -41,7 +44,6 @@ export const rerunChanged = withProject((p) => {
 });
 export const theory = () => theoryFor(viewOf(store.get().page).page);
 export const startTutorial = async () => {
-  if (store.get().dirty && !confirm("The tutorial opens the export gas example in place of the open project, whose changes are not saved. Continue?")) return;
   await tutorial(TOUR_FIRST);
 };
 export const copyDiagnostics = async () => {
@@ -58,6 +60,9 @@ const STATIC: Cmd[] = [
   C("new", "New project", "new", "File", () => backstage("new"), "Ctrl+N", "The guided set-up of a new project: name, driver, gas and design case"),
   C("open", "Open project…", "open", "File", () => fileOpen(), "Ctrl+O"),
   C("save", "Save", "save", "File", withProject(() => fileSave(false)), "Ctrl+S"),
+  C("undo", "Undo", "undo", "File", () => undo(), "Ctrl+Z", "Undo the last change of the project (each tab has its own history)"),
+  C("redo", "Redo", "redo", "File", () => redo(), "Ctrl+Y"),
+  C("newtab", "New tab", "new", "File", () => newDoc(), undefined, "Open an empty document tab (the File page starts or opens a project in it)"),
   C("saveas", "Save As…", "saveas", "File", withProject(() => fileSave(true)), "Ctrl+Shift+S"),
   C("import", "Import a datasheet or project", "import", "File", () => backstage("import")),
   C("export", "Export: reports, drawings, 3D models", "export", "File", () => backstage("export")),
@@ -99,8 +104,8 @@ const STATIC: Cmd[] = [
   C("ribbon", "Collapse or pin the ribbon", "axes", "View › Window", toggleRibbon, "Ctrl+F1"),
   C("tellme", "Tell me what you want to do", "search", "View › Window", () => setTellMe(true), "Ctrl+K"),
   // Help
-  C("gs", "Getting started", "help", "Help", gettingStarted),
-  C("glossary", "Glossary of compressor terms", "v-theory", "Help", glossary),
+  C("gs", "Getting started: a first project step by step", "help", "Help", gettingStarted),
+  C("glossary", "Glossary: terms and symbols", "v-theory", "Help", () => glossary()),
   C("shortcuts", "Keyboard shortcuts", "help", "Help", shortcuts),
   C("theory", "Theory handbook (this view)", "v-theory", "Help", theory, "F1"),
   C("tutorial", "Tutorial: the export gas example, step by step", "v-setup", "Help", startTutorial),
@@ -110,11 +115,6 @@ const STATIC: Cmd[] = [
   C("diag", "Copy diagnostics", "settings", "Help", copyDiagnostics),
 ];
 const VIEW_CMDS: Cmd[] = VIEWS.map((v) => C(`view:${v.id}`, viewTitle(v.id), v.icon, `View bar › ${GROUP_NAMES[v.group]}`, withProject(() => open(v.id))));
-function viewTitle(id: string) { return ({ project: "Design basis", import: "Datasheet import", gas: "Gas & operating cases", cases: "Case book", compressor: "Selection & maps", allcases: "All cases",
-  thermo: "Thermodynamics", datasheet: "Performance datasheet", materials: "Material assessment", impellers: "Impeller design", impfea: "Impeller FEA validation", cfd: "CFD-lite flow",
-  rotor: "Rotor, shaft & thrust", bearings: "Bearings & seals", shoptest: "Shop tests: balancing & overspeed", lateral: "Lateral & stability (Campbell)", torsional: "Torsional train",
-  dynamics: "Transients & anti-surge", aux: "Lube oil & piping", drawings: "Drawings", model3d: "3D model", verify: "Verification", reports: "Reports & projects",
-  mrt: "Mechanical running test", perftest: "Performance test (PTC 10)", optimize: "Optimisation", setup: "Setup", dashboard: "Project dashboard" } as Record<string, string>)[id] ?? id; }
 export { viewTitle };
 
 export const CMDS: Record<string, Cmd> = Object.fromEntries([...STATIC, ...VIEW_CMDS].map((c) => [c.id, c]));
@@ -131,5 +131,6 @@ export function allCommands(): Cmd[] {
       material_assessment: "materials", bearings: "bearings", seals: "bearings", lube: "aux", piping: "aux", rotor: "rotor", torsional: "torsional", dynamics: "dynamics", train: "torsional", shaft: "rotor", geometry: "drawings" };
     Object.keys(props).forEach((k) => extra.push(C(`input:${k}`, `Input: ${props[k].title ?? k.replace(/_/g, " ")}`, "v-basis", `Inputs › ${viewTitle(where[k] ?? "project")}`, () => open(where[k] ?? "project"))));
   }
-  return [...STATIC, ...VIEW_CMDS, ...extra];
+  const terms = GLOSSARY.map((t, i) => C(`term:${i}`, `${t.name}${t.sym ? ` (${t.sym})` : ""}`, "v-theory", "Help › Glossary", () => openHelpPanel("gl", t.name), undefined, t.def));
+  return [...STATIC, ...VIEW_CMDS, ...extra, ...terms];
 }

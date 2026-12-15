@@ -1,6 +1,8 @@
 """Browser smoke test of the 0.7 window: open the app (File › Home), load the example, run the analysis and open every
-view from the view bar; then the File page (Home, Export, Options), Tell Me and a help card. Fails on any page error,
-console error or empty page. Needs a built frontend and Playwright with Chromium.
+view from the view bar; then the File page (Home, Export, Options), Tell Me and a help card. 0.7.2: the "Restore unsaved
+projects" prompt (a recovery copy left by an earlier session), document tabs (new, switch, close with ask-to-save), the
+Setup step panel, the Help panel's glossary, and that opening every view leaves the project unchanged. Fails on any page
+error, console error or empty page. Needs a built frontend and Playwright with Chromium.
 
     python tests_ui/smoke.py [--dist PATH] [--port N] [--chromium PATH]
 
@@ -42,6 +44,12 @@ def main() -> int:
     exe = arg("--chromium")
     dist = Path(arg("--dist", str(ROOT / "frontend" / "dist"))).resolve()
     port = int(arg("--port", "8077"))
+    # a recovery copy left by a window that did not close cleanly (api/recovery.py): offered back at start-up
+    import json
+    from compsuite.core.paths import data_dir
+    rec = data_dir() / "recovery" / "smokeold"
+    rec.mkdir(parents=True, exist_ok=True)
+    (rec / "d1.json").write_text(json.dumps({"saved": time.time() - 600, "name": "Recovered K-9", "path": None, "project": {"name": "Recovered K-9"}}), encoding="utf-8")
     serve(port, dist)
     bad: list[str] = []
     errs: list[str] = []
@@ -58,8 +66,18 @@ def main() -> int:
         pg.on("pageerror", lambda e: errs.append(f"page error: {e}"))
         pg.on("console", lambda m: errs.append(f"console: {m.text}") if m.type == "error" and "WebGL" not in m.text else None)
         pg.goto(f"http://127.0.0.1:{port}/ui/")
-        # start-up: File › Home with the templates
+        tabs = lambda: pg.locator("[data-testid=doctabs] .plantab")
+        dirty = lambda: pg.locator("[data-testid=doctabs] .plantab.on .dot").count()
+        # start-up: the recovery prompt, then File › Home with the templates
+        pg.wait_for_selector("[data-testid=recovery]", timeout=60000)
+        check("Recovery prompt", "Restore 1 unsaved project" in pg.inner_text("[data-testid=recovery]") and "Recovered K-9" in pg.inner_text("[data-testid=recovery]"), "no prompt")
+        pg.click("[data-testid=recovery-restore]")
+        pg.wait_for_selector("[data-testid=doctabs] .plantab.on >> text=Recovered K-9", timeout=30000)
+        pg.wait_for_timeout(800)
+        check("Restore", dirty() == 1 and not rec.exists(), "not restored as unsaved, or the copy is still there")
+        pg.click("[data-testid=newtab]")
         pg.wait_for_selector("[data-testid=templates] .excard", timeout=60000)
+        check("New tab", tabs().count() == 2 and pg.locator("[data-testid=doctabs] .plantab.on.empty").count() == 1, "no empty tab")
         check("File › Home", pg.locator("[data-testid=updates]").count() == 1, "no updates card")
         pg.click("[data-testid=templates] >> text=Export gas compressor")
         pg.wait_for_selector("[data-testid=viewbar] button[data-view=dashboard]:not([disabled])", timeout=30000)
@@ -68,14 +86,26 @@ def main() -> int:
         time.sleep(2)
         pg.wait_for_selector("[data-testid=statusbar] >> text=checks pass", timeout=600000)
         check("Run all", pg.locator("[data-testid=viewbar] .sd.ok, [data-testid=viewbar] .sd.warn, [data-testid=viewbar] .sd.fail").count() > 5, "no status dots")
+        check("Example in the empty tab", tabs().count() == 2 and "Example export gas" in pg.title(), f"{tabs().count()} tabs, title {pg.title()!r}")
+        # Setup: eight steps with marks; a step shows the page that holds its inputs; Next moves on
+        pg.click("[data-testid=viewbar] button[data-view=setup]")
+        pg.wait_for_selector("[data-testid=setup-panel]")
+        marks = pg.eval_on_selector_all("[data-testid=setup-steps] li", "ls => ls.map(l => l.dataset.mark)")
+        pg.click("[data-testid=setup-steps] li[data-step=seals] button")
+        pg.wait_for_selector("[data-testid=setup-body] .island >> text=Seal inputs", timeout=20000)
+        seals = "Seals" in pg.inner_text("[data-testid=setup-body] h3")
+        pg.click("[data-testid=setup-next]")
+        pg.wait_for_timeout(800)
+        check("Setup panel", len(marks) == 8 and marks.count("ok") + marks.count("att") >= 6 and seals and "Materials" in pg.inner_text("[data-testid=setup-body] h3"), f"marks {marks}")
         views = pg.eval_on_selector_all("[data-testid=viewbar] button[data-view]", "bs => bs.map(b => [b.dataset.view, b.textContent.trim()])")
-        if len(views) != 28:
-            bad.append(f"view bar: {len(views)} views, 28 expected")
+        if len(views) != 29:
+            bad.append(f"view bar: {len(views)} views, 29 expected")
         for v, label in views:
             pg.click(f"[data-testid=viewbar] button[data-view={v}]")
             pg.wait_for_timeout(2500)
             txt = pg.inner_text("main")
             check(f"view {label}", len(txt.strip()) >= 80, "page is empty")
+        check("Views leave the project unchanged", dirty() == 0, "the unsaved mark is set")
         # File page: Home, Export, Options, back
         pg.click(".tabs .file")
         pg.wait_for_selector("[data-testid=backstage]")
@@ -97,7 +127,33 @@ def main() -> int:
         pg.click(".ribbon .grp[data-group=Run] .cap .help")
         pg.wait_for_selector("[data-testid=helpcard]")
         check("Help card", "Run all" in pg.inner_text("[data-testid=helpcard]"), "empty card")
-        pg.keyboard.press("Escape")
+        # the card links to the Help panel's glossary; search it
+        pg.click("[data-testid=hc-gl]")
+        pg.wait_for_selector("[data-testid=helppanel] [data-testid=glossary]")
+        n_all = pg.locator("[data-testid=glossary] dt").count()
+        pg.fill("[data-testid=helppanel] .glq input", "surge")
+        pg.wait_for_timeout(300)
+        n_surge = pg.locator("[data-testid=glossary] dt").count()
+        pg.click("[data-testid=helppanel] [data-hp=gs]")
+        check("Glossary and Getting started", n_all >= 55 and 2 <= n_surge < n_all and pg.locator("[data-testid=gs-steps] li").count() >= 6, f"{n_all} terms, {n_surge} for surge")
+        pg.click("[data-testid=helppanel] header .x")
+        # document tabs: switch to the restored project and back, change it, close it (asks to save), close the example
+        pg.click("[data-testid=doctabs] .plantab >> text=Recovered K-9")
+        pg.wait_for_timeout(800)
+        sw = "Recovered K-9" in pg.title() and pg.locator("[data-testid=statusbar] >> text=Not run yet").count() == 1
+        pg.click("[data-testid=doctabs] .plantab >> text=Example export gas")
+        pg.wait_for_timeout(800)
+        back = "Example export gas" in pg.title() and pg.locator("[data-testid=statusbar] >> text=checks pass").count() == 1
+        check("Switch tabs", sw and back, "results or title not swapped")
+        pg.locator("[data-testid=doctabs] .plantab", has_text="Recovered K-9").locator(".x").click()
+        pg.wait_for_selector("[data-testid=ask-close]")
+        pg.click("[data-testid=ask-close] >> text=Don't save")
+        pg.wait_for_timeout(500)
+        one = tabs().count() == 1 and "Example export gas" in pg.title()
+        pg.locator("[data-testid=doctabs] .plantab.on .x").click()
+        pg.wait_for_timeout(800)
+        check("Close tabs", one and tabs().count() == 1 and pg.locator("[data-testid=doctabs] .plantab.on.empty").count() == 1
+              and pg.locator("[data-testid=backstage]").count() == 1, "tabs not closed")
         b.close()
     for x in bad:
         print("::error::" + x)

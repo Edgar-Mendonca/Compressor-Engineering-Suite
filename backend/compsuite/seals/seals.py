@@ -199,7 +199,9 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
         lab.append({"stage": st["index"] + 1, "eye_diameter_mm": d_eye * 1e3, "eye_clearance_mm": c * 1e3,
                     "eye_leakage_kg_s": eye["mass_flow_kg_s"], "eye_leakage_pct": 100 * eye["mass_flow_kg_s"] / m,
                     "interstage_diameter_mm": d_shaft * 1e3, "interstage_clearance_mm": c_s * 1e3, "interstage_leakage_kg_s": inter["mass_flow_kg_s"],
-                    "wachel_q_n_m": q})
+                    "interstage_leakage_pct": 100 * inter["mass_flow_kg_s"] / m, "teeth": sd.labyrinth_teeth, "pitch_mm": sd.labyrinth_pitch_mm,
+                    "eye_p_up_bara": p_up / 1e5, "eye_p_down_bara": st["P_in_bara"], "interstage_p_up_bara": st["P_out_bara"],
+                    "interstage_p_down_bara": st["P_in_bara"], "gas_temperature_c": st["T_out_c"], "wachel_q_n_m": q})
 
     # Balance piston.
     d_bp = rotor_geom["balance_piston_diameter_m"]
@@ -239,7 +241,19 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
     rec.step("Total cross-coupled stiffness", r"Q_a = \sum q_i + q_{seal}", {"q_{seal}": (sd.seal_cross_coupling_n_m, "N/m")}, total_q / 1e6, "MN/m", "Q_a", ui="Total Qa")
     if "conditioning" in end:
         _end_steps(rec, end, sd, P1, P_d, T_d, rotor_geom["seal_diameter_m"], gas)
-    return {"labyrinths": lab, "balance_piston": {**bp, "diameter_mm": d_bp * 1e3, "clearance_mm": c_bp * 1e3,
-                                                  "leakage_pct": bp_pct},
+    tg = getattr(project, "targets", None)
+    limit = tg.leakage_limit_pct if tg else 5.0
+    att = tg.attention_fraction if tg else 0.9
+    ei = sum(x["eye_leakage_kg_s"] + x["interstage_leakage_kg_s"] for x in lab)
+    per = [x["eye_leakage_pct"] + x["interstage_leakage_pct"] for x in lab]       # each stage's leakage recirculates through that stage only
+    k = max(range(len(per)), key=per.__getitem__) if per else 0
+    ei_pct = per[k] if per else 0.0
+    leak = {"eye_interstage_kg_s": ei, "eye_interstage_pct": ei_pct, "total_pct": 100 * ei / m, "worst_stage": lab[k]["stage"] if lab else None,
+            "stage_pct": per, "eye_kg_s": sum(x["eye_leakage_kg_s"] for x in lab),
+            "interstage_kg_s": sum(x["interstage_leakage_kg_s"] for x in lab), "limit_pct": limit, "attention_fraction": att,
+            "mass_flow_kg_s": m, "status": "fail" if ei_pct > limit else "attention" if ei_pct >= att * limit else "pass"}
+    return {"labyrinths": lab, "leakage": leak, "balance_piston": {**bp, "diameter_mm": d_bp * 1e3, "clearance_mm": c_bp * 1e3,
+                                                  "leakage_pct": bp_pct, "teeth": sd.balance_piston_teeth, "p_up_bara": P_d / 1e5,
+                                                  "p_down_bara": P1 / 1e5, "gas_temperature_c": T_d - 273.15},
             "end_seals": end, "total_wachel_q_n_m": total_q, "internal_recirculation_kg_s": total_recirc + bp["mass_flow_kg_s"],
             "trace": rec}

@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { fmt, type Json } from "../api";
 import { MODULES } from "../modules";
-import { checksFor, counts, Kpis, Table, type Ctx, type Kpi } from "./common";
+import { checksFor, counts, type Ctx } from "./common";
+import { CheckBar, EmptyState, KitPage, KpiStrip, MarkGlyph, markOf, PageHeader, Panel, ResultTable, kfmt, type KItem, type Mark } from "../kit/kit";
 import { StageOverview, type StageInfo } from "../workflow";
 import { CASING_WORD, MACHINE_WORD } from "./drawings";
 
@@ -27,23 +28,11 @@ export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: bool
   const sm = ops.map((o) => o.surge_margin).filter((x) => x != null);
   const sp = ops.map((o) => o.speed_rpm).filter((x) => x != null);
   const s = r?.summary;
-  const items: Kpi[] = [
-    ["Inputs filled %", `${inputs}`, `${(project?.cases ?? []).length} operating cases`],
-    r ? (n.fail ? ["Checks failing", `${n.fail}`, `${n.attention} attention · ${n.pass} pass of ${n.total}`, "fail"]
-      : ["Checks needing attention", `${n.attention}`, `0 fail · ${n.pass} pass of ${n.total}`, n.attention ? "attention" : "pass"]) : ["Checks", "not run"],
-    ...(r ? ([
-      ["Highest shaft power kW", fmt(Math.max(...pw), 0), s ? `driver rating ${fmt(s.driver_rating_kw, 0)} kW` : undefined],
-      ["Smallest surge margin %", fmt(100 * Math.min(...sm), 1), `limit ${fmt(100 * (project?.criteria?.surge_margin_min ?? 0.1), 0)} %`,
-        Math.min(...sm) < (project?.criteria?.surge_margin_min ?? 0.1) ? "fail" : "pass"],
-      ["Speed range rpm", `${fmt(Math.min(...sp), 0)}–${fmt(Math.max(...sp), 0)}`, s && `rated ${fmt(s.speed_rpm, 0)} rpm`],
-      ["Configuration", s?.configuration ?? "–"],
-      ...(r.geometry ? [(r.geometry.machine_type ?? "between_bearing") === "between_bearing"
-        ? ["Casing bore × length mm", `${fmt(r.geometry.casing?.inner_diameter_mm, 0)} × ${fmt(r.geometry.casing?.length_mm, 0)}`,
-          `${CASING_WORD[r.geometry.casing?.type] ?? r.geometry.casing?.type} · total mass ${fmt(r.geometry.masses?.total_kg / 1000, 1)} t`]
-        : ["Machine type", MACHINE_WORD[r.geometry.machine_type] ?? String(r.geometry.machine_type),
-          `${r.geometry.pinions?.length ? `${r.geometry.pinions.length} pinion${r.geometry.pinions.length > 1 ? "s" : ""} · ` : ""}${String(r.geometry.casing?.type ?? "").replace(/^./, (x) => x.toUpperCase())} · total mass ${fmt(r.geometry.masses?.total_kg / 1000, 1)} t${r.geometry.analysis_note ? " · rotor analysis not valid for this type (see Drawings)" : ""}`]] : []),
-    ] as Kpi[]) : []),
-  ];
+  const geo: [string, string, string] | null = r?.geometry ? ((r.geometry.machine_type ?? "between_bearing") === "between_bearing"
+    ? ["Casing bore × length, mm", `${fmt(r.geometry.casing?.inner_diameter_mm, 0)} × ${fmt(r.geometry.casing?.length_mm, 0)}`,
+      `${CASING_WORD[r.geometry.casing?.type] ?? r.geometry.casing?.type} · total mass ${fmt(r.geometry.masses?.total_kg / 1000, 1)} t`]
+    : ["Machine type", MACHINE_WORD[r.geometry.machine_type] ?? String(r.geometry.machine_type),
+      `${r.geometry.pinions?.length ? `${r.geometry.pinions.length} pinion${r.geometry.pinions.length > 1 ? "s" : ""} · ` : ""}${String(r.geometry.casing?.type ?? "").replace(/^./, (x) => x.toUpperCase())} · total mass ${fmt(r.geometry.masses?.total_kg / 1000, 1)} t${r.geometry.analysis_note ? " · rotor analysis not valid for this type (see Drawings)" : ""}`]) : null;
   const attn = all.filter((i) => i.status === "fail" || i.status === "attention").sort((a, b) => (a.status === "fail" ? -1 : 1) - (b.status === "fail" ? -1 : 1));
   const next: [string, string | null][] = [];
   if (!r) next.push(["Check the design basis and the gas and cases, then press Run all.", "project"]);
@@ -55,32 +44,53 @@ export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: bool
     next.push(["Export the report and data package.", "reports"]);
   }
 
+  const sm0 = sm.length ? Math.min(...sm) : null;
+  const tgt = (project?.targets?.surge_margin_target_pct ?? 15) / 100;
+  const smLim = project?.criteria?.surge_margin_min ?? 0.1;
+  const opMark = (o: Json): Mark => (!o.feasible ? "fail" : o.surge_margin < smLim ? "fail" : o.surge_margin < tgt || o.notes?.length ? "att" : "ok");
   return (
-    <div className="dash">
-      <div className="phead"><h2>Project dashboard</h2></div>
-      <p className="lead">The state of the whole project on one page: the workflow stages, inputs, results per case, and what still needs work.</p>
-      {c.stages && <StageOverview stages={c.stages} open={open} project={project} />}
-      <Kpis items={items} />
-      <div className="grid">
-        <div className="card"><h3>Next steps</h3>
-          <ol className="attn">{next.map(([t, p]) => <li key={t}>{p ? <button onClick={() => open(p)}>{t}</button> : t}</li>)}</ol></div>
-        <div className="card"><h3>Needs attention {attn.length > 0 && <span className="pill attention">{attn.length}</span>}</h3>
-          {!r ? <p className="muted">Run the analysis to see the checks.</p> : !attn.length ? <p className="status pass">Every check passes.</p> :
-            <ul className="attn">{attn.slice(0, 12).map((i, k) => {
-              const p = pageForCheck(i.module);
-              return <li key={k}><span className={`status ${i.status}`}>{i.status === "fail" ? "Fail" : "Attention"}</span>{" "}
-                {p ? <button onClick={() => open(p)}>{tidy(i.check)}</button> : tidy(i.check)} <span className="muted small">{tidy(i.value)} (limit {tidy(i.criterion)})</span></li>;
-            })}{attn.length > 12 && <li><button onClick={() => open("verify")}>All {attn.length} items in Verification ›</button></li>}</ul>}
+    <KitPage id="dashboard">
+      <PageHeader crumb={["Home"]} title="Project dashboard" help="dashboard" runLabel="Run all" />
+      <CheckBar items={all} onShow={(i) => { const p = pageForCheck(i.module); if (p) { open(p); return true; } }} />
+      <div className="kscroll" data-testid="dash">
+        {c.stages && <div className="content-06 kdash-stages"><StageOverview stages={c.stages} open={open} project={project} /></div>}
+        <KpiStrip items={[
+          { label: "Inputs filled", value: inputs, unit: "%", nd: 0, sub: `${(project?.cases ?? []).length} operating cases` },
+          r ? { label: n.fail ? "Checks failing" : "Checks needing attention", value: String(n.fail || n.attention), state: n.fail ? "fail" : n.attention ? "att" : "ok",
+            sub: `${n.fail ? `${n.attention} attention · ` : "0 fail · "}${n.pass} pass of ${n.total}` } : { label: "Checks", value: "not run" },
+          ...(r ? [
+            { label: "Highest shaft power", value: pw.length ? Math.max(...pw) : null, unit: "kW", nd: 0, sub: s ? `driver rating ${fmt(s.driver_rating_kw, 0)} kW` : undefined },
+            { label: "Smallest surge margin", value: sm0 == null ? null : 100 * sm0, unit: "%", nd: 1, state: (sm0 == null ? undefined : sm0 < smLim ? "fail" : sm0 < tgt ? "att" : "ok") as KItem["state"],
+              sub: `limit ${fmt(100 * smLim, 0)} % · target ${fmt(100 * tgt, 0)} %` },
+            { label: "Speed range", value: sp.length ? `${kfmt(Math.min(...sp), 0)} – ${kfmt(Math.max(...sp), 0)}` : "–", unit: "rpm", sub: s && `rated ${fmt(s.speed_rpm, 0)} rpm` },
+            { label: "Configuration", value: String(s?.configuration ?? "–").split(",")[0], sub: String(s?.configuration ?? "").split(",").slice(1).join(",").trim() || undefined },
+            ...(geo ? [{ label: geo[0], value: geo[1], sub: geo[2] }] : []),
+          ] as KItem[] : []),
+        ]} />
+        <div className="krow">
+          <Panel title="Next steps" sub={`${next.length} item${next.length === 1 ? "" : "s"}`}>
+            <ul className="klist">{next.map(([t, p], k) => <li key={t}><span className="kmg rev">{k + 1}</span>{p ? <button className="klnk" onClick={() => open(p)}>{t}</button> : <span>{t}</span>}</li>)}</ul>
+          </Panel>
+          <Panel title="Needs attention" sub={r ? `${attn.length} item${attn.length === 1 ? "" : "s"}` : undefined}>
+            {!r ? <p className="muted" style={{ margin: 0, fontSize: 12 }}>Run the analysis to see the checks.</p> : !attn.length ? <p style={{ margin: 0, color: "var(--ok-fg)" }}>Every check passes.</p> :
+              <ul className="klist">{attn.slice(0, 12).map((i, k) => {
+                const p = pageForCheck(i.module);
+                return <li key={k}><MarkGlyph m={markOf(i.status)} /><span>{p ? <button className="klnk" onClick={() => open(p)}>{tidy(i.check)}</button> : tidy(i.check)}{" "}
+                  <small>{tidy(i.value)} (limit {tidy(i.criterion)})</small></span></li>;
+              })}{attn.length > 12 && <li><button className="klnk" onClick={() => open("verify")}>All {attn.length} items in Verification ›</button></li>}</ul>}
+          </Panel>
         </div>
+        {r ? <ResultTable testid="dash-cases" title="Operating cases" sub="Click a case to open it on the performance map" rows={ops} mark={opMark}
+          sel={(_, i) => i === c.caseIdx} onRow={(_, i) => { c.setCaseIdx(i); open("compressor"); }} cols={[
+            { key: "c", label: "Case", get: (o) => o.case, text: true },
+            { key: "n", label: "Speed", sym: "N", get: (o) => o.speed_rpm, unit: "rpm", nd: 0 }, { key: "q", label: "Flow", sym: "Q₁", get: (o) => o.q_am3_h, unit: "m³/h", nd: 0 },
+            { key: "p2", label: "Discharge", sym: "p₂", get: (o) => o.discharge_bara, unit: "bar(a)", nd: 2 }, { key: "t2", label: "Discharge", sym: "T₂", get: (o) => o.discharge_c, unit: "°C", nd: 1 },
+            { key: "h", label: "Head", sym: "Hp", get: (o) => o.head_kj_kg, unit: "kJ/kg", nd: 1 }, { key: "e", label: "Efficiency", sym: "ηp", get: (o) => (o.eta_p == null ? null : 100 * o.eta_p), unit: "%", nd: 1 },
+            { key: "pw", label: "Power", sym: "P", get: (o) => o.power_kw, unit: "kW", nd: 0 },
+            { key: "sm", label: "Surge margin", get: (o) => (o.surge_margin == null ? null : 100 * o.surge_margin), unit: "%", nd: 1, cls: (o) => (opMark(o) === "att" ? "x" : opMark(o) === "fail" ? "xf" : "") },
+            { key: "st", label: "Status", get: (o) => (o.feasible ? (o.notes?.length ? o.notes.join("; ") : "OK") : "Not reachable"), text: true, cls: () => "mut wrap" },
+          ]} /> : <EmptyState text="The dashboard fills once the analysis has run: checks, key numbers and every operating case." />}
       </div>
-      {r && <div className="card" style={{ marginTop: 14 }}><h3>Operating cases</h3>
-        <Table rows={ops} rowClass={(o) => (o.feasible ? "" : "fail")} cols={[
-          ["Case", (o) => <button className="chip" onClick={() => { c.setCaseIdx(ops.indexOf(o)); open("compressor"); }}>{o.case}</button>],
-          ["Speed rpm", (o) => o.speed_rpm, 0], ["Flow Am³/h", (o) => o.q_am3_h, 0], ["Discharge bara", (o) => o.discharge_bara, 2],
-          ["Discharge °C", (o) => o.discharge_c, 1], ["Head kJ/kg", (o) => o.head_kj_kg, 1], ["Polytropic efficiency %", (o) => 100 * o.eta_p, 1],
-          ["Power kW", (o) => o.power_kw, 0], ["Surge margin %", (o) => 100 * o.surge_margin, 1],
-          ["Status", (o) => (o.feasible ? (o.notes?.length ? o.notes.join("; ") : "OK") : "Not reachable")],
-        ]} /></div>}
-    </div>
+    </KitPage>
   );
 }

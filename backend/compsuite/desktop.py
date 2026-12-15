@@ -52,6 +52,12 @@ class Bridge:
         d[k] = v
         self._settings.write_text(json.dumps(d, indent=1))
 
+    def set_title(self, title):
+        """The window title follows the active document tab (0.7.2)."""
+        if self._window is not None:
+            self._window.set_title(str(title)[:200])
+        return True
+
     def _dialog(self, kind, name="", types=()):
         from pathlib import Path
         folder = self._get("last_folder") or str(Path.home() / "Documents")

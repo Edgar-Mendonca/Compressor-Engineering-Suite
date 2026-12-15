@@ -583,3 +583,4 @@ label.btn.disabled { opacity: .55; pointer-events: none; }
 .m3d-plist { max-height: 340px; overflow: auto; }
 .m3d-plist table.t td { vertical-align: middle; }
 tr.m3d-on > td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.m3d-explode input[type=range] { width: 120px; accent-color: var(--accent); margin: 0 4px; }

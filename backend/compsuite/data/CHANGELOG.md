@@ -3,6 +3,17 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.2 - 2026-12-15
+- **A fresh look inside**: new building blocks used by the pages – input fields with unit, source and valid range; folding panels; result tables with units, aligned numbers, pass/attention/fail marks, Copy and CSV; charts in the Datum Plot style with hover readout and export; a check bar on top of each page; empty and loading states. Home, Basis, Gas & duty, Performance map and Impellers are rebuilt with them; the other pages follow in 0.7.3
+- **Seals & clearances**: a new view – clearance table from the geometry model, leakage of every seal, rotordynamic coefficients, dry gas seals, and a to-scale section with clickable seals
+- **Project targets**: surge-margin target (15 %), eye + interstage leakage limit per stage (5 % of the mass flow) and attention from 90 % of a limit, with two new checks
+- **Several projects open**: document tabs with their own results, undo/redo, file and unsaved mark; close asks to save
+- **Recovery**: unsaved projects are copied in the background and offered back after a crash
+- **Setup step panel**: Gas & duty to Run, each step with its status, inputs in place and Next step
+- **Getting started** (eight steps on the example) and a **Glossary** of 63 terms, searchable from Tell Me
+- **3D viewer**: explode slider and part groups (rotor, stator, casing, seals, bearings, nozzles)
+- Fixed: opening Transients after a run marked the project unsaved
+
 ## 0.7.1 - 2026-12-15
 - **A detailed machine**: the geometry is now made of real parts – impellers as one solid with bore, shrink fit, eye-seal land and blades; spacer sleeves, balance piston, thrust collar with lock nut, gas seal sleeves, coupling hub; inlet, intermediate and discharge diaphragms with diffuser, crossover bend and return channel with return vanes; labyrinths with their teeth; barrel casing with heads and shear rings or horizontally split casing; flanged nozzles; tilting-pad journal bearings, double-acting thrust bearing and tandem dry gas seal cartridges
 - **Rotor–stator fit**: every radial and axial clearance between rotating and stationary parts is measured (eye, interstage, balance piston and end seals; impeller side gaps at both ends of the rotor float) and checked, with no overlap anywhere; the clearance table is on the drawings and in Verification

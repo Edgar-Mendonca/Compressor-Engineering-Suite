@@ -598,6 +598,14 @@ class CaseBook(BaseModel):
         return self
 
 
+class ProjectTargets(BaseModel):
+    """Project targets (0.7.2): the project's own design targets, stricter than the acceptance criteria. The check bar and the
+    checklist flag a value as attention once it reaches ``attention_fraction`` of its limit."""
+    surge_margin_target_pct: float = Field(15.0, ge=0, le=60, description="Surge-margin target at every operating case (% of flow); below it the case needs attention")
+    leakage_limit_pct: float = Field(5.0, gt=0, le=20, description="Eye + interstage seal leakage limit per stage, worst stage (% of mass flow); the stages' leakages recirculate separately, so they are not added")
+    attention_fraction: float = Field(0.9, gt=0, le=1, description="A value at this fraction of its limit or beyond is flagged for attention")
+
+
 class DatasheetLine(BaseModel):
     """A line the user adds to the datasheet (label, SI unit, group heading)."""
     key: str = ""
@@ -721,6 +729,7 @@ class Project(BaseModel):
     geometry: GeometryInputs = Field(default_factory=GeometryInputs, description="Machine geometry: stator, casing and nozzles")
     drawings: DrawingSettings = Field(default_factory=DrawingSettings, description="Drawing set: title block data, sheets, templates")
     datasheet: Datasheet = Field(default_factory=Datasheet, description="Performance datasheet: vendor columns and custom lines")
+    targets: ProjectTargets = Field(default_factory=ProjectTargets, description="Project targets: surge margin, seal leakage, attention threshold")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
 
     def design_case(self) -> OperatingCase:

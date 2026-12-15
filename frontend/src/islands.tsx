@@ -9,6 +9,8 @@ import { NewProject } from "./NewProject";
 import { STEPS, TutorialCard } from "./Tutorial";
 import * as P from "./pages/Pages";
 import { DashboardPage } from "./pages/Dashboard";
+import { MapPage } from "./pages/kmaps";
+import { SealsPage } from "./pages/kseals";
 import { DrawingsPage } from "./pages/drawings";
 import { pageTab } from "./pages/common";
 import { ANALYSIS_NOTE_STAGES, AnalysisBanner, PROVISIONAL_STAGES, ProvisionalBanner, StageFoot, stageOfPage, useStages } from "./workflow";
@@ -26,15 +28,15 @@ const nav = (id: string) => open(id);
 export const RENDER: Record<string, (c: P.Ctx) => JSX.Element> = {
   project: (c) => <P.ProjectPage {...c} />, import: (c) => <P.ImportPage {...c} open={nav} />,
   gas: (c) => <P.GasCasesPage {...c} />, cases: (c) => <P.CaseBookPage {...c} open={nav} />, thermo: (c) => <P.ThermoPage {...c} />,
-  compressor: (c) => <P.CompressorPage {...c} />, allcases: (c) => <P.AllCasesPage {...c} open={nav} />,
+  compressor: (c) => <MapPage {...c} />, allcases: (c) => <P.AllCasesPage {...c} open={nav} />,
   datasheet: (c) => <P.DatasheetPage {...c} open={nav} />, impellers: (c) => <P.ImpellerPage {...c} />, impfea: (c) => <ImpellerFEAPage {...c} />, cfd: (c) => <CfdPage {...c} />, rotor: (c) => <P.RotorPage {...c} />,
-  bearings: (c) => <P.BearingsSealsPage {...c} />, lateral: (c) => <P.LateralPage {...c} />, torsional: (c) => <P.TorsionalPage {...c} />, dynamics: (c) => <DynamicsPage {...c} />,
+  bearings: (c) => <P.BearingsSealsPage {...c} />, seals: (c) => <SealsPage {...c} />, lateral: (c) => <P.LateralPage {...c} />, torsional: (c) => <P.TorsionalPage {...c} />, dynamics: (c) => <DynamicsPage {...c} />,
   materials: (c) => <P.MaterialsPage {...c} />, aux: (c) => <P.AuxPage {...c} />, optimize: (c) => <P.OptimizePage {...c} />, drawings: (c) => <DrawingsPage {...c} />,
   shoptest: (c) => <ShopTestsPage {...c} />, mrt: (c) => <MechRunTestPage {...c} />, perftest: (c) => <PerfTestPage {...c} />, verify: (c) => <P.VerificationPage {...c} open={nav} />, reports: (c) => <P.ReportsPage {...c} />,
 };
 
 /** Theory page for each module page (the handbook opens on the module the user came from). */
-export const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"], ["import", "cases"], ["cases", "cases"], ["allcases", "cases"], ["datasheet", "cases"], ["drawings", "drawings"], ["model3d", "drawings"]]));
+export const THEORY_OF: Record<string, string> = Object.fromEntries(["thermo", "compressor", "materials", "impellers", "impfea", "cfd", "rotor", "bearings", "shoptest", "lateral", "torsional", "dynamics", "mrt", "perftest", "optimize"].map((k) => [k, k]).concat([["aux", "auxiliary"], ["seals", "bearings"], ["import", "cases"], ["cases", "cases"], ["allcases", "cases"], ["datasheet", "cases"], ["drawings", "drawings"], ["model3d", "drawings"]]));
 export const theoryFor = (page: string) => openTheory(THEORY_OF[page] ?? undefined);
 
 const useStore = (): State => useSyncExternalStore(store.subscribe, store.get);
