@@ -4,9 +4,11 @@ No CAD kernel is needed. Two kinds of part make up the model:
 
 - Solids of revolution: a closed (z, r) profile turned a full turn about an axis. They are written as exact B-rep solids
   (planes, cylinders and cones bounded by circles), so a CAD program reads them as true solids that can be measured and edited.
-- Faceted solids: closed polyhedra with planar faces (volutes, gearbox), written as B-rep solids with planar faces.
+- Faceted solids: closed polyhedra with planar faces (blades, return vanes, volutes, split flanges, gearbox), written as B-rep
+  solids with planar faces.
 
-Every part is one body in a STEP assembly, named and coloured, in millimetres. Axes: z along the shaft (from the coupling
+The bodies come from the machine parts (geometry/parts.py, 0.7.1): every part is one product of the STEP assembly, named as
+in the parts list, holding its bodies; in millimetres. Axes: z along the shaft (from the coupling
 end), y up, x horizontal; an integrally geared machine has z along the bull gear axis and the pinions at their (x, y).
 """
 
@@ -19,7 +21,8 @@ import numpy as np
 
 EPS = 1e-6
 COLOURS = {"SHAFT": (0.55, 0.57, 0.60), "IMPELLER": (0.80, 0.55, 0.20), "BEARING": (0.85, 0.75, 0.25), "CASING": (0.62, 0.70, 0.78),
-           "NOZZLE": (0.45, 0.55, 0.68), "VOLUTE": (0.55, 0.66, 0.76), "GEAR": (0.75, 0.42, 0.25), "GEARBOX": (0.70, 0.74, 0.70)}
+           "NOZZLE": (0.45, 0.55, 0.68), "VOLUTE": (0.55, 0.66, 0.76), "GEAR": (0.75, 0.42, 0.25), "GEARBOX": (0.70, 0.74, 0.70),
+           "DIAPHRAGM": (0.68, 0.72, 0.66), "SEAL": (0.80, 0.80, 0.84)}
 Z_AXIS = ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
 
 
@@ -62,29 +65,6 @@ def _frame(origin, axis):
     ref = np.array([1.0, 0, 0]) if abs(a[0]) < 0.9 else np.array([0, 1.0, 0])
     x = ref - a * (ref @ a)
     return tuple(map(float, origin)), tuple(map(float, a)), tuple(map(float, x / np.linalg.norm(x)))
-
-
-def _shaft(shapes: list) -> list:
-    rect = []
-    for s in shapes:
-        if s["layer"] in ("SHAFT", "SEAL") and s["closed"]:
-            zs, rs = [p[0] for p in s["pts"]], [p[1] for p in s["pts"]]
-            if min(rs) < EPS:
-                rect.append((min(zs), max(zs), max(rs)))
-    rect.sort()
-    if not rect:
-        return []
-    prof = [(rect[0][0], 0.0)]
-    for z0, z1, r in rect:
-        prof += [(z0, r), (z1, r)]
-    return prof + [(rect[-1][1], 0.0)]
-
-
-def _pipe(name, layer, base, top, axis_pt, axis, r_in, r_out):
-    """Nozzle pipe with a weld-neck flange, from `base` to `top` along the axis through axis_pt."""
-    tf, rf = max(0.12 * 2 * r_out, 15.0), 1.55 * r_out
-    prof = [(base, r_in), (top, r_in), (top, rf), (top - tf, rf), (top - tf, r_out), (base, r_out)]
-    return _rev(name, layer, prof, _frame(axis_pt, axis))
 
 
 def volute_tube(name, st: dict, centre, axis_z: float, n_th: int = 36, n_ph: int = 16) -> dict:
@@ -130,59 +110,140 @@ def _orient(part: dict) -> dict:
     return part
 
 
-def _outline_parts(shapes: list, frame, tag: str = "", axial_suction: bool = True) -> list:
-    parts, last = [], ""
-    for s in shapes:
-        lab = s["label"]
-        if not s["closed"] or s["layer"] in ("PASSAGE", "CENTRE", "SHAFT", "SEAL"):
+LAYER = {"rotating": "IMPELLER", "stationary": "DIAPHRAGM", "casing": "CASING", "bearing": "BEARING", "seal": "SEAL", "fastener": "SHAFT"}
+CAMBER_N = 8          # stations along a blade or return vane in 3D (planar triangles between them)
+
+
+def _rings(g) -> list:
+    """Simple polygons without holes covering g: a polygon with holes is cut through each hole (revolved profiles have none)."""
+    from shapely.geometry import box as sbox
+    out = []
+    for poly in getattr(g, "geoms", [g]):
+        if poly.is_empty or poly.geom_type != "Polygon":
             continue
-        if s["layer"] == "CASING" and lab.startswith("Volute"):
+        if not poly.interiors:
+            out.append(poly)
             continue
-        if s["layer"] == "NOZZLE" and not (axial_suction and lab.startswith("Suction")):
-            continue
-        if s["layer"] == "IMPELLER":
-            lab = f"{lab} hub" if lab else f"{last} shroud"
-            last = s["label"] or last
-        parts.append(_rev(f"{tag}{lab or s['layer'].title()}", s["layer"], s["pts"], frame))
-    return parts
+        zc = poly.interiors[0].centroid.x
+        b = poly.bounds
+        for half in (sbox(b[0] - 1, b[1] - 1, zc, b[3] + 1), sbox(zc, b[1] - 1, b[2] + 1, b[3] + 1)):
+            out += _rings(poly.intersection(half))
+    return out
+
+
+def _prism(name, layer, frame, sections) -> dict:
+    """Thin faceted solid through cross-sections [[p0, p1, p2, p3], ...] (3D points, the same winding in each); triangles only,
+    so every face is planar."""
+    v = [tuple(map(float, q)) for sec in sections for q in sec]
+    n, f = len(sections), []
+    for i in range(n - 1):
+        for k in range(4):
+            a, b, c, d = 4 * i + k, 4 * i + (k + 1) % 4, 4 * (i + 1) + (k + 1) % 4, 4 * (i + 1) + k
+            f += [[a, b, c], [a, c, d]]
+    f += [[0, 2, 1], [0, 3, 2], [4 * (n - 1), 4 * (n - 1) + 1, 4 * (n - 1) + 2], [4 * (n - 1), 4 * (n - 1) + 2, 4 * (n - 1) + 3]]
+    return _orient({"name": name, "layer": layer, "kind": "poly", "verts": v, "faces": f})
+
+
+def _xyz(frame, z, r, th):
+    o, a, x, y = _frame_np(frame)
+    return o + z * a + r * (math.cos(th) * x + math.sin(th) * y)
+
+
+def _blades(p, frame) -> list:
+    """Impeller blades: at each camber station the blade spans the passage (hub to shroud) at that radius, thickness t."""
+    from shapely.geometry import LineString
+    from compsuite.geometry.parts import blade_camber
+    f = p.features
+    pas, t, nb = f["passage"], f["blade_t"], f.get("blades") or 0
+    cam = blade_camber(f, CAMBER_N)
+    spans = []
+    for r, th in cam:
+        rr = min(max(r, pas.bounds[1] + 0.2), pas.bounds[3] - 0.2)
+        cut = pas.intersection(LineString([(pas.bounds[0] - 1, rr), (pas.bounds[2] + 1, rr)]))
+        if cut.is_empty:
+            return []
+        zb = cut.bounds
+        spans.append((rr, th, zb[0] + 0.05, zb[2] - 0.05))
+    out = []
+    for k in range(nb):
+        ph = 2 * math.pi * k / nb
+        secs = [[_xyz(frame, za, r, ph + th + sd * t / 2 / r) for za, sd in ((za, -1), (za, 1), (zb, 1), (zb, -1))] for r, th, za, zb in spans]
+        out.append(_prism(f"{p.name} blade {k + 1}", "IMPELLER", frame, secs))
+    return out
+
+
+def _vanes(p, frame) -> list:
+    from compsuite.geometry.parts import return_vanes
+    v = p.features.get("vanes")
+    if not v:
+        return []
+    cam = return_vanes(v["r_out"], v["r_in"], v["alpha_in"])[::max(1, 12 // CAMBER_N)]
+    za, zb = v["z_mid"] - v["width"] / 2 - 0.05, v["z_mid"] + v["width"] / 2 + 0.05    # into both channel walls
+    out = []
+    for k in range(v["count"]):
+        ph = 2 * math.pi * k / v["count"]
+        secs = [[_xyz(frame, z, r, ph + th + sd * v["t"] / 2 / r) for z, sd in ((za, -1), (za, 1), (zb, 1), (zb, -1))] for r, th in cam]
+        out.append(_prism(f"{p.name} return vane {k + 1}", "DIAPHRAGM", frame, secs))
+    return out
+
+
+def _bodies(p, frame, geo) -> list:
+    """Bodies of one part: its (z, r) polygon turned a full turn (impeller without the blade passage, plus blades), a nozzle
+    turned about its own radial axis, a volute as a growing tube, a split casing with its flanges."""
+    nz, layer = p.features.get("nozzle"), LAYER.get(p.kind, "CASING")
+    if p.features.get("passage") is not None:
+        g = p.poly.difference(p.features["passage"])
+    else:
+        g = p.poly
+    if "shaft" in p.id and p.kind == "rotating":
+        layer = "SHAFT"
+    if nz and not nz.get("axial"):
+        from shapely.geometry import box as sbox
+        o = np.asarray(frame[0]) + nz["z"] * np.asarray(frame[1])
+        fr = _frame(o, (0.0, float(nz["side"]), 0.0))
+        half = g.intersection(sbox(nz["z"], -1e6, 1e6, 1e6))
+        return [_rev(f"{p.name} ({k + 1})", "NOZZLE", [(r, z - nz["z"]) for z, r in q.exterior.coords], fr) for k, q in enumerate(_rings(half))]
+    if p.features.get("volute"):
+        st = next(s for s in geo["stages"] if s["stage"] == p.features["volute"]["stage"])
+        return [volute_tube(p.name, st, (frame[0][0], frame[0][1]), frame[0][2] + st["z_exit_mm"])]
+    out = [_rev(f"{p.name} ({k + 1})", layer, list(q.exterior.coords), frame) for k, q in enumerate(_rings(g))]
+    if p.features.get("passage") is not None:
+        out += _blades(p, frame)
+    out += _vanes(p, frame)
+    sb = p.features.get("split_bolts")
+    if sb:                                                    # horizontal split flanges, both sides
+        b = p.poly.bounds
+        t = 1.5 * sb["d_mm"]
+        for sx in (-1, 1):
+            x0, x1 = sorted((sx * (b[3] - 10), sx * (sb["y"] + 1.2 * sb["d_mm"])))
+            out.append(box(f"{p.name} split flange {'right' if sx > 0 else 'left'}", "CASING", (x0, -t, b[0]), (x1, t, b[2])))
+    return out
 
 
 def machine_parts(geo: dict) -> list[dict]:
-    """The parts of the machine, from res['geometry']."""
+    """The bodies of the machine from the parts of res['geometry']: each body names its part ('part', as in the parts list)
+    and its viewer group ('group': rotor, stator, casing, bearings_seals)."""
     mt = geo.get("machine_type", "between_bearing")
-    parts = []
+    bodies = []
+    frames = {None: Z_AXIS}
     if mt == "integrally_geared":
         gb = geo["gearbox"]
         R, b, dep = gb["bull_gear_mm"] / 2, gb["face_width_mm"], float(gb["depth_mm"])
         rs = max(0.12 * R, 60.0)
-        parts.append(_rev("Bull gear", "GEAR", [(-dep / 2 - 450, 0), (-dep / 2 - 450, rs), (-b / 2, rs), (-b / 2, R), (b / 2, R), (b / 2, rs),
-                                                (dep / 2 + 40, rs), (dep / 2 + 40, 0)]))
+        g0 = _rev("Bull gear", "GEAR", [(-dep / 2 - 450, 0), (-dep / 2 - 450, rs), (-b / 2, rs), (-b / 2, R), (b / 2, R), (b / 2, rs),
+                                        (dep / 2 + 40, rs), (dep / 2 + 40, 0)])
         w, h = gb["width_mm"], gb["height_mm"]
-        parts.append(box("Gearbox", "GEARBOX", (-w / 2, -h / 2, -dep / 2), (w / 2, h / 2, dep / 2)))
+        g1 = box("Gearbox", "GEARBOX", (-w / 2, -h / 2, -dep / 2), (w / 2, h / 2, dep / 2))
+        bodies += [{**g0, "part": "Bull gear", "group": "rotor"}, {**g1, "part": "Gearbox", "group": "casing"}]
         for p in geo["pinions"]:
-            k = p["pinion"]
-            fr = ((p["x_mm"], p["y_mm"], -p["gear_z_mm"]), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
-            parts.append(_rev(f"Pinion {k} shaft", "SHAFT", _shaft(p["outline"]), fr))
-            parts += _outline_parts(p["outline"], fr, f"P{k} ")
-            for st in (s for s in geo["stages"] if s.get("pinion") == k):
-                parts += _volute_and_discharge(st, geo, (p["x_mm"], p["y_mm"]), st["z_exit_mm"] - p["gear_z_mm"])
-    else:
-        parts.append(_rev("Shaft", "SHAFT", _shaft(geo["outline"])))
-        parts += _outline_parts(geo["outline"], Z_AXIS, axial_suction=mt == "overhung")
-        if mt == "overhung":
-            for st in geo["stages"]:
-                parts += _volute_and_discharge(st, geo, (0.0, 0.0), st["z_exit_mm"])
-        else:
-            for s in geo["outline"]:
-                if s["layer"] == "NOZZLE" and s["closed"]:
-                    zs, rs = [q[0] for q in s["pts"]], [q[1] for q in s["pts"]]
-                    ro = (max(zs) - min(zs)) / 2
-                    n = _match(geo, s["label"])
-                    ri = min(n["bore_mm"] / 2, 0.9 * ro) if n else 0.8 * ro
-                    parts.append(_pipe(s["label"], "NOZZLE", min(rs), max(rs), (0, 0, (max(zs) + min(zs)) / 2), (0, 1, 0), ri, ro))
-    # unique names, clean profiles
+            frames[p["pinion"]] = ((p["x_mm"], p["y_mm"], -p["gear_z_mm"]), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
+    for p in geo["parts"]:
+        if mt == "integrally_geared" and p.features.get("housing"):
+            continue                                          # the gearbox box stands for the pinion bores
+        for bd in _bodies(p, frames.get(p.pinion, Z_AXIS), geo):
+            bodies.append({**bd, "part": f"{p.item} {p.name}", "group": p.group})
     seen, out = {}, []
-    for p in parts:
+    for p in bodies:
         if p["kind"] == "rev":
             p["profile"] = _clean(p["profile"])
             if not p["profile"]:
@@ -195,23 +256,6 @@ def machine_parts(geo: dict) -> list[dict]:
     return out
 
 
-def _match(geo, label):
-    nps = label.split()[-1].rstrip('"') if label else ""
-    kind = label.split()[0] if label else ""
-    return next((n for n in geo["nozzles"] if n["service"].startswith(kind) and str(n["nps_in"]) == nps), None)
-
-
-def _volute_and_discharge(st, geo, centre, z_exit):
-    out = [volute_tube(f"Volute stage {st['stage']}", st, centre, z_exit)]
-    n = next((n for n in geo["nozzles"] if n["service"].startswith("Discharge") and n["service"].endswith(f"stage {st['stage']}")), None)
-    if n:
-        top = st["volute_outer_mm"] / 2
-        ro = n["bore_mm"] / 2 + max(8.0, 0.06 * n["bore_mm"])
-        out.append(_pipe(f"Discharge {n['nps_in']}\" stage {st['stage']}", "NOZZLE", top - (st["volute_section_mm"] / 2), top + 1.4 * n["bore_mm"],
-                         (centre[0], centre[1], z_exit), (0, 1, 0), n["bore_mm"] / 2, ro))
-    return out
-
-
 # ------------------------------------------------------------------------------------------------------------- mesh
 def _frame_np(frame):
     o, a, x = (np.asarray(v, float) for v in frame)
@@ -219,7 +263,8 @@ def _frame_np(frame):
 
 
 def mesh(parts: list[dict], n: int = 48) -> list[dict]:
-    """Triangles of every part for the viewer: flat position list (mm) and index list."""
+    """Triangles of every part for the viewer: flat position list (mm), index list and viewer group; the bodies of one part
+    (consecutive in the list) share one entry."""
     out = []
     for p in parts:
         if p["kind"] == "rev":
@@ -243,7 +288,13 @@ def mesh(parts: list[dict], n: int = 48) -> list[dict]:
         else:
             pos = np.asarray(p["verts"], float)
             idx = [t for f in p["faces"] for k in range(1, len(f) - 1) for t in (f[0], f[k], f[k + 1])]
-        out.append({"name": p["name"], "layer": p["layer"], "colour": p["colour"],
+        nm = p.get("part", p["name"])
+        if out and out[-1]["name"] == nm:                      # bodies of one part make one mesh
+            base = len(out[-1]["positions"]) // 3
+            out[-1]["positions"] += np.round(pos.ravel(), 1).tolist()
+            out[-1]["indices"] += [int(i) + base for i in idx]
+            continue
+        out.append({"name": nm, "layer": p["layer"], "group": p.get("group", "casing"), "colour": p["colour"],
                     "positions": np.round(pos.ravel(), 1).tolist(), "indices": [int(i) for i in idx]})
     return out
 
@@ -410,7 +461,8 @@ def _esc(s: str) -> str:
 
 
 def to_step(parts: list[dict], name: str = "CentriForge model", author: str = "", org: str = "") -> bytes:
-    """STEP AP214 (AUTOMOTIVE_DESIGN) assembly: one part per body, named and coloured, in millimetres."""
+    """STEP AP214 (AUTOMOTIVE_DESIGN) assembly: one product per part (named as in the parts list) holding its bodies as
+    solids, coloured, in millimetres."""
     w = _W()
     ctx_app = w.add("APPLICATION_CONTEXT('automotive design')")
     w.add(f"APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,{ctx_app})")
@@ -434,24 +486,30 @@ def to_step(parts: list[dict], name: str = "CentriForge model", author: str = ""
     asm_pd, asm_pds = product(name)
     asm_ax = w.ax2(o, (0, 0, 1), (1, 0, 0))
     item_axes, styled, per = [], [], []
-    for k, p in enumerate(parts):
-        pd, pds = product(p["name"])
-        solid = _rev_solid(w, p) if p["kind"] == "rev" else _poly_solid(w, p)
+    groups = {}
+    for p in parts:                                           # one product per part (as in the parts list), its bodies as solids
+        groups.setdefault(p.get("part", p["name"]), []).append(p)
+    for k, (pn, bs) in enumerate(groups.items()):
+        pd, pds = product(pn)
+        solids = []
+        for p in bs:
+            solid = _rev_solid(w, p) if p["kind"] == "rev" else _poly_solid(w, p)
+            solids.append(solid)
+            r, g, b = p["colour"]
+            col = w.add(f"COLOUR_RGB('',{w.f(r)},{w.f(g)},{w.f(b)})")
+            fac = w.add(f"FILL_AREA_STYLE_COLOUR('',{col})")
+            fill = w.add(f"FILL_AREA_STYLE('',({fac}))")
+            ssfa = w.add(f"SURFACE_STYLE_FILL_AREA({fill})")
+            sss = w.add(f"SURFACE_SIDE_STYLE('',({ssfa}))")
+            ssu = w.add(f"SURFACE_STYLE_USAGE(.BOTH.,{sss})")
+            psa = w.add(f"PRESENTATION_STYLE_ASSIGNMENT(({ssu}))")
+            styled.append(w.add(f"STYLED_ITEM('color',({psa}),{solid})"))
         ax = w.ax2(o, (0, 0, 1), (1, 0, 0))
-        rep = w.add(f"ADVANCED_BREP_SHAPE_REPRESENTATION('{_esc(p['name'])}',({ax},{solid}),{ctx})")
+        rep = w.add(f"ADVANCED_BREP_SHAPE_REPRESENTATION('{_esc(pn)}',({','.join([ax] + solids)}),{ctx})")
         w.add(f"SHAPE_DEFINITION_REPRESENTATION({pds},{rep})")
-        r, g, b = p["colour"]
-        col = w.add(f"COLOUR_RGB('',{w.f(r)},{w.f(g)},{w.f(b)})")
-        fac = w.add(f"FILL_AREA_STYLE_COLOUR('',{col})")
-        fill = w.add(f"FILL_AREA_STYLE('',({fac}))")
-        ssfa = w.add(f"SURFACE_STYLE_FILL_AREA({fill})")
-        sss = w.add(f"SURFACE_SIDE_STYLE('',({ssfa}))")
-        ssu = w.add(f"SURFACE_STYLE_USAGE(.BOTH.,{sss})")
-        psa = w.add(f"PRESENTATION_STYLE_ASSIGNMENT(({ssu}))")
-        styled.append(w.add(f"STYLED_ITEM('color',({psa}),{solid})"))
         a_ax = w.ax2(o, (0, 0, 1), (1, 0, 0))
         item_axes.append(a_ax)
-        per.append((pd, rep, ax, a_ax, k, p["name"]))
+        per.append((pd, rep, ax, a_ax, k, pn))
     asm_rep = w.add(f"SHAPE_REPRESENTATION('{_esc(name)}',({','.join([asm_ax] + item_axes)}),{ctx})")
     w.add(f"SHAPE_DEFINITION_REPRESENTATION({asm_pds},{asm_rep})")
     for pd, rep, ax, a_ax, k, nm in per:
@@ -470,7 +528,11 @@ def to_step(parts: list[dict], name: str = "CentriForge model", author: str = ""
 
 
 def model(project, res: dict) -> dict:
-    """Parts, mesh and summary of the 3D model of a project's results."""
-    parts = machine_parts(res["geometry"])
-    return {"parts": [{"name": p["name"], "layer": p["layer"], "kind": p["kind"], "volume_cm3": volume(p) / 1e3} for p in parts],
-            "mesh": mesh(parts), "machine_type": res["geometry"].get("machine_type", "between_bearing")}
+    """Parts (with their viewer group and volume), mesh and summary of the 3D model of a project's results."""
+    bodies = machine_parts(res["geometry"])
+    parts = {}
+    for b in bodies:
+        q = parts.setdefault(b["part"], {"name": b["part"], "layer": b["layer"], "group": b["group"], "kind": b["kind"], "bodies": 0, "volume_cm3": 0.0})
+        q["bodies"] += 1
+        q["volume_cm3"] += volume(b) / 1e3
+    return {"parts": list(parts.values()), "mesh": mesh(bodies), "machine_type": res["geometry"].get("machine_type", "between_bearing")}

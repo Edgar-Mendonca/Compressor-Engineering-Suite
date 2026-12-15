@@ -64,8 +64,8 @@ def test_integrally_geared_geometry(ig):
 @pytest.mark.parametrize("which", ["oh", "ig"])
 def test_drawings_for_each_type(which, request):
     p, r = request.getfixturevalue(which)
-    for kind in ("gad", "section", "rotor", "stator", "nozzles"):
-        doc, info = B.build(p, r, kind)
+    for kind, page in [(k, i) for k in ("gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles") for i in range(B.npages(p, r, k))]:
+        doc, info = B.build(p, r, kind, page)
         assert not ezdxf.read(io.StringIO(B.to_dxf(doc).decode())).audit().has_errors
         assert not info["warnings"]
         texts = [e.dxf.text for e in doc.modelspace().query("TEXT")]

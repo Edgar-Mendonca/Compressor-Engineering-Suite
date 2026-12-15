@@ -21,7 +21,8 @@ FONT = "OpenSans"
 # layer: (colour, linetype, lineweight 1/100 mm)
 LAYERS = {"FRAME": (7, "CONTINUOUS", 50), "TITLE": (7, "CONTINUOUS", 25), "VISIBLE": (7, "CONTINUOUS", 50),
           "THIN": (8, "CONTINUOUS", 18), "HIDDEN": (8, "HIDDEN2", 25), "CENTRE": (1, "CENTER2", 18), "HATCH": (8, "CONTINUOUS", 13),
-          "DIM": (3, "CONTINUOUS", 18), "TEXT": (7, "CONTINUOUS", 25), "MARK": (1, "CONTINUOUS", 35), "TABLE": (7, "CONTINUOUS", 25)}
+          "DIM": (3, "CONTINUOUS", 18), "TEXT": (7, "CONTINUOUS", 25), "MARK": (1, "CONTINUOUS", 35), "TABLE": (7, "CONTINUOUS", 25),
+          "LEADER": (7, "CONTINUOUS", 18), "PHANTOM": (8, "PHANTOM2", 18)}
 TB_W = 180.0                     # built-in title block width (ISO 7200)
 TB_H = 50.0
 FIELDS = ["COMPANY", "CLIENT", "PROJECT", "PROJECT_NO", "TAG", "TITLE", "DWG_NO", "REV", "SCALE", "SIZE", "SHEET", "DATE",
@@ -48,7 +49,7 @@ def sheet_wh(size: str, orientation: str) -> tuple[float, float]:
 
 
 def scale_text(s: float) -> str:
-    return "1:1" if s == 1 else f"1:{s:g}"
+    return "1:1" if s == 1 else f"{1 / s:g}:1" if s < 1 else f"1:{s:g}"
 
 
 def setup(doc) -> None:
@@ -94,12 +95,15 @@ class Pen:
     def circle(self, c, r, layer="VISIBLE"):
         self.msp.add_circle(self.P(*c), r / self.s, dxfattribs={"layer": layer})
 
-    def hatch(self, pts, angle=45.0, spacing=1.0, layer="HATCH"):
+    def hatch(self, pts, angle=45.0, spacing=1.0, layer="HATCH", holes=()):
         if len(pts) < 3:
             return
-        h = self.msp.add_hatch(color=8, dxfattribs={"layer": layer})
+        h = self.msp.add_hatch(color=8, dxfattribs={"layer": layer, "hatch_style": 0})     # normal style: holes stay empty
         h.set_pattern_fill("ANSI31", scale=spacing, angle=angle - 45)      # ANSI31 is drawn at 45° already
-        h.paths.add_polyline_path([self.P(*p) for p in pts], is_closed=True)
+        h.paths.add_polyline_path([self.P(*p) for p in pts], is_closed=True, flags=1)
+        for ring in holes:
+            if len(ring) >= 3:
+                h.paths.add_polyline_path([self.P(*p) for p in ring], is_closed=True, flags=16)
 
     def text(self, p, txt, h=2.5, align=TextEntityAlignment.MIDDLE_CENTER, layer="TEXT", paper=False, rot=0.0):
         q = p if paper else self.P(*p)
@@ -123,8 +127,10 @@ class View:
     y1: float
     draw: Callable[[Pen], None]
     pad: tuple = (14.0, 14.0, 14.0, 18.0)   # paper space kept free around the view for dimensions: left, right, bottom, top
+    scale: float | None = None              # own scale (detail views: 0.5 = 2:1); None = the sheet scale
 
     def size(self, s: float) -> tuple[float, float]:
+        s = self.scale or s
         return ((self.x1 - self.x0) / s + self.pad[0] + self.pad[1], (self.y1 - self.y0) / s + self.pad[2] + self.pad[3] + 6)
 
 
@@ -332,11 +338,12 @@ def place(msp, lay: Layout, region: tuple, s: float) -> None:
         for v, wv in zip(r, ws):
             vh = v.size(s)[1]
             yv = y - (hr - vh) / 2                         # centre the view in its row
-            ox = x + v.pad[0] - v.x0 / s
-            oy = yv - 6 - v.pad[3] - v.y1 / s
-            pen = Pen(msp, ox, oy, s)
+            sv = v.scale or s
+            ox = x + v.pad[0] - v.x0 / sv
+            oy = yv - 6 - v.pad[3] - v.y1 / sv
+            pen = Pen(msp, ox, oy, sv)
             v.draw(pen)
-            pen.text((x + wv / 2, yv - 2.5), f"{v.name}  ({scale_text(s)})", 3.5, paper=True)
+            pen.text((x + wv / 2, yv - 2.5), f"{v.name}  ({scale_text(sv)})", 3.5, paper=True)
             x += wv + gx
         y -= hr + gap
 

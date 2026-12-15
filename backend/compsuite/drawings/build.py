@@ -16,7 +16,7 @@ from compsuite.core.paths import data_dir
 from compsuite.drawings import templates
 from compsuite.drawings.sheet import (SCALES, TB_H, TB_W, Layout, best_region, builtin_title, fill_template, frame, mark, new_doc,
                                       place, scale_text, setup, sheet_wh)
-from compsuite.drawings.views import CODES, TITLES, M, builder
+from compsuite.drawings.views import CODES, PAGE_TITLES, TITLES, M, pages
 
 AUTO_SIZES = ["A3", "A2", "A1", "A0"]
 
@@ -29,29 +29,60 @@ def included(project) -> list[str]:
     return [s.kind for s in project.drawings.sheets if s.include]
 
 
-def fields(project, res, kind: str, size: str, s: float) -> dict:
+def npages(project, res, kind: str) -> int:
+    return len(pages(M(project, res), kind))
+
+
+def _number(base: str, page: int, own: bool) -> str:
+    """Page k of a multi-page drawing: RT-001, RT-002, ... (an own number gets /k)."""
+    if not page:
+        return base
+    if own:
+        return f"{base}/{page + 1}"
+    head, _, n = base.rpartition("-")
+    return f"{head}-{int(n) + page:03d}" if n.isdigit() else f"{base}/{page + 1}"
+
+
+def fields(project, res, kind: str, size: str, s: float, page: int = 0, counts: dict | None = None) -> dict:
     d, sh = project.drawings, _sheet_cfg(project, kind)
     kinds = included(project) or [kind]
+    counts = counts or {k: npages(project, res, k) for k in kinds}
+    before = sum(counts.get(k, 1) for k in kinds[:kinds.index(kind)]) if kind in kinds else 0
     revs = [r.model_dump() for r in sh.revisions] or [{"rev": "-", "date": "", "description": "", "by": ""}]
-    ms = res["geometry"]["masses"]
-    mass = {"gad": ms["total_kg"], "section": ms["total_kg"], "rotor": ms["rotor_kg"], "stator": ms["stator_kg"]}.get(kind)
+    g = res["geometry"]
+    ms = g["masses"]
+    imp = None
+    if kind == "impeller":
+        from compsuite.drawings.detail import impeller_groups
+        imp = impeller_groups(M(project, res))[page][0].features.get("mass_kg")
+    mass = {"gad": ms["total_kg"], "section": ms["total_kg"], "rotor": ms["rotor_kg"], "stator": ms["stator_kg"],
+            "assembly": ms["rotor_kg"] + ms["stator_kg"], "impeller": imp}.get(kind)
+    title = sh.title or ("Volutes" if kind == "stator" and project.geometry.machine_type != "between_bearing" else TITLES[kind])
+    if not sh.title and kind in PAGE_TITLES and page < len(PAGE_TITLES[kind]) and project.geometry.machine_type != "integrally_geared":
+        title = PAGE_TITLES[kind][page]
+    elif counts.get(kind, 1) > 1 and not sh.title:
+        title = f"{title} ({page + 1} of {counts[kind]})"
+    total = sum(counts.get(k, 1) for k in kinds)
     return {"COMPANY": d.company, "CLIENT": d.client, "PROJECT": project.name, "PROJECT_NO": d.project_no, "TAG": d.equipment_tag,
-            "TITLE": sh.title or ("Volutes" if kind == "stator" and project.geometry.machine_type != "between_bearing" else TITLES[kind]), "DWG_NO": sh.number or f"{d.number_prefix}-{CODES[kind]}", "REV": revs[-1]["rev"],
+            "TITLE": title, "DWG_NO": _number(sh.number or f"{d.number_prefix}-{CODES[kind]}", page, bool(sh.number)), "REV": revs[-1]["rev"],
             "SCALE": scale_text(s) if kind != "nozzles" else "-", "SIZE": size, "DATE": revs[-1]["date"] or time.strftime("%Y-%m-%d"),
-            "SHEET": f"{kinds.index(kind) + 1 if kind in kinds else 1} of {len(kinds)}", "DRAWN": d.drawn_by, "CHECKED": d.checked_by,
-            "APPROVED": d.approved_by, "STATUS": sh.status or ("Preliminary" if d.preliminary_mark else "For information"),
+            "SHEET": f"{before + page + 1 if kind in kinds else page + 1} of {total if kind in kinds else counts.get(kind, 1)}", "DRAWN": d.drawn_by,
+            "CHECKED": d.checked_by, "APPROVED": d.approved_by, "STATUS": sh.status or ("Preliminary" if d.preliminary_mark else "For information"),
             "MASS": f"{mass:,.0f} kg".replace(",", " ") if mass else "-", "UNITS": "mm",
             "PROJECTION": "First angle" if d.projection == "first" else "Third angle", "_revisions": revs}
 
 
-def build(project, res, kind: str):
-    """One drawing as an ezdxf document. Returns (doc, info)."""
+def build(project, res, kind: str, page: int = 0, counts: dict | None = None):
+    """One page of a drawing as an ezdxf document. Returns (doc, info)."""
     d, sh = project.drawings, _sheet_cfg(project, kind)
     if sh is None:
         raise KeyError(kind)
     m = M(project, res)
     first = d.projection == "first"
-    lay: Layout = builder(project, kind)(m, first)
+    fns = pages(m, kind)
+    if not 0 <= page < len(fns):
+        raise KeyError(f"{kind} page {page + 1}")
+    lay: Layout = fns[page](m, first, page)
     warn = []
     tid = sh.template or d.template or "builtin"
     tpl = templates.get(tid) if tid != "builtin" else None
@@ -87,7 +118,7 @@ def build(project, res, kind: str):
     if rg is None:                       # draw anyway at the smallest scale, so the user sees the problem
         rg, s = (inner[0] + 4, tb[3] + 4, inner[2] - 4, inner[3] - 4), sh.scale or SCALES[-1]
     msp = doc.modelspace()
-    f = fields(project, res, kind, size, s)
+    f = fields(project, res, kind, size, s, page, counts)
     missing = []
     if tpl:
         missing = fill_template(doc, f, meta.get("mapping", {}))
@@ -99,7 +130,7 @@ def build(project, res, kind: str):
         mark(msp, inner, "PRELIMINARY – NOT FOR CONSTRUCTION")
     doc.header["$EXTMIN"], doc.header["$EXTMAX"] = (0, 0, 0), (w, h, 0)
     origin = (meta["extents"][0], meta["extents"][1]) if tpl else (0.0, 0.0)
-    return doc, {"kind": kind, "title": f["TITLE"], "number": f["DWG_NO"], "rev": f["REV"], "size": size, "orientation": orient,
+    return doc, {"kind": kind, "page": page, "pages": len(fns), "title": f["TITLE"], "number": f["DWG_NO"], "rev": f["REV"], "size": size, "orientation": orient,
                  "scale": s if kind != "nozzles" else None, "scale_text": f["SCALE"], "width_mm": w, "height_mm": h, "origin": origin,
                  "template": tid if tpl else "builtin", "missing_tags": missing, "warnings": warn}
 
@@ -203,17 +234,24 @@ def to_dwg(doc, version: str = "R2018") -> bytes:
         return out.read_bytes()
 
 
+def all_pages(project, res, kinds: list[str] | None = None) -> list:
+    """Every page of the given drawings (default: the included ones) as (doc, info)."""
+    kinds = kinds or included(project) or [s.kind for s in project.drawings.sheets]
+    counts = {k: npages(project, res, k) for k in dict.fromkeys(included(project) + kinds)}
+    return [build(project, res, k, i, counts) for k in kinds for i in range(counts[k])]
+
+
 def export(project, res, fmt: str, kinds: list[str] | None = None) -> tuple[bytes, str, str, list]:
     """The drawing set (or the given drawings) as one file: DXF / DWG (one drawing, or a zip of several), or one multi-page PDF.
     Returns (data, media type, file name, info)."""
     kinds = kinds or included(project)
     if not kinds:
         raise ValueError("No drawings selected")
-    built = [build(project, res, k) for k in kinds]
+    built = all_pages(project, res, kinds)
     infos = [i for _, i in built]
     stem = f"{project.name.replace(' ', '_')}"
     if fmt == "pdf":
-        name = f"{stem}_drawings.pdf" if len(kinds) > 1 else f"{infos[0]['number']}_rev{infos[0]['rev']}.pdf"
+        name = f"{stem}_drawings.pdf" if len(infos) > 1 else f"{infos[0]['number']}_rev{infos[0]['rev']}.pdf"
         return to_pdf(built), "application/pdf", name, infos
     if fmt not in ("dxf", "dwg"):
         raise ValueError("Formats: dxf, dwg, pdf")

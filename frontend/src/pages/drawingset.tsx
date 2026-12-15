@@ -6,9 +6,9 @@ import { hash, stable } from "./fingerprint";
 import type { Ctx } from "./common";
 
 // ------------------------------------------------------------------ constants
-const KINDS = ["gad", "section", "rotor", "stator", "nozzles"] as const;
-const KIND_WORD: Record<string, string> = { gad: "General arrangement", section: "Cross-section", rotor: "Rotor", stator: "Stator (diaphragms and flow path)",
-  nozzles: "Nozzle schedule" };
+const KINDS = ["gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles"] as const;
+const KIND_WORD: Record<string, string> = { gad: "General arrangement", section: "Cross-section", rotor: "Rotor and shaft", stator: "Stator (diaphragms and flow path)",
+  assembly: "Rotor–stator assembly", impeller: "Impellers", nozzles: "Nozzle schedule" };
 /** 0.6.5: overhung and integrally geared machines have volutes in place of the diaphragms. */
 const kindWord = (k: string, project: Json) =>
   k === "stator" && (project?.geometry?.machine_type ?? "between_bearing") !== "between_bearing" ? "Volutes" : KIND_WORD[k];
@@ -210,7 +210,9 @@ function ExportBar({ project, kind, number, nSet }: { project: Json; kind: strin
 // ------------------------------------------------------------------ Drawings tab
 export function DrawingSet({ c }: { c: Ctx }) {
   const dr = drawingsOf(c.project);
-  const [kind, setKind] = useState(lastKind);
+  const [kind, setKindRaw] = useState(lastKind);
+  const [page, setPage] = useState(0);
+  const setKind = (k: string) => { setKindRaw(k); setPage(0); };
   const [templates] = useTemplates();
   const [sheets, setSheets] = useState<Json[] | null>(null);
   const [listErr, setListErr] = useState("");
@@ -236,15 +238,15 @@ export function DrawingSet({ c }: { c: Ctx }) {
     return () => { clearTimeout(t); ac.abort(); };
   }, [fp]);
 
-  const key = `${kind}|${fp}`;
+  const key = `${kind}|${page}|${fp}`;
   useEffect(() => {
     const hit = previews.get(key);
     if (hit) { setPv(hit); setLoading(false); setPvErr(""); return; }
     setLoading(true);
     const ac = new AbortController();
     const t = setTimeout(() => {
-      serial(ac.signal, () => api.drawingPreview(proj.current, kind, ac.signal)).then((r: Json) => {
-        const v = { ...r, kind };
+      serial(ac.signal, () => api.drawingPreview(proj.current, kind, ac.signal, page)).then((r: Json) => {
+        const v = { ...r, kind, page };
         remember(previews, key, v, 12); setPv(v); setPvErr(""); setLoading(false);
       }).catch((e) => { if (!ac.signal.aborted) { setPvErr((e as Error).message); setLoading(false); } });
     }, 450);
@@ -252,8 +254,9 @@ export function DrawingSet({ c }: { c: Ctx }) {
   }, [key]);
 
   const info = (k: string): Json | undefined => sheets?.find((s) => s.kind === k);
+  const pagesOf = (k: string): Json[] => sheets?.filter((s) => s.kind === k) ?? [];
   const sh: Json = dr.sheets.find((s: Json) => s.kind === kind);
-  const cur = info(kind);
+  const cur = pagesOf(kind)[page] ?? info(kind);
   const nSet = dr.sheets.filter((s: Json) => s.include).length;
   const tplName = (id: string) => templates.find((t) => t.id === id)?.name ?? (id === "builtin" ? "Built-in (ISO 7200)" : id);
   const usesTemplate = (sh.template || dr.template || "builtin") !== "builtin";
@@ -279,7 +282,7 @@ export function DrawingSet({ c }: { c: Ctx }) {
               <button className="dw-pick" onClick={() => setKind(s.kind)} aria-pressed={s.kind === kind}>
                 <span className="dw-no">{i?.number ?? (s.number || "…")}</span>
                 <span className="dw-ti">{i?.title ?? (s.title || kindWord(s.kind, c.project))}</span>
-                <span className="dw-meta">{i ? <>{i.size} {i.orientation}{i.scale ? ` · ${i.scale_text}` : " · no scale"} · Rev {i.rev}</> : "…"}{!s.include && " · not in the set"}</span>
+                <span className="dw-meta">{i ? <>{pagesOf(s.kind).length > 1 && `${pagesOf(s.kind).length} sheets · `}{i.size} {i.orientation}{i.scale ? ` · ${i.scale_text}` : " · no scale"} · Rev {i.rev}</> : "…"}{!s.include && " · not in the set"}</span>
                 {warn.length > 0 && <span className="dw-warn"><i aria-hidden="true">!</i>{warn.join(" · ")}</span>}
               </button>
             </li>;
@@ -295,7 +298,9 @@ export function DrawingSet({ c }: { c: Ctx }) {
             {cur && <span className="muted">{cur.size} {cur.orientation} · {Math.round(cur.width_mm)} × {Math.round(cur.height_mm)} mm · scale {cur.scale ? cur.scale_text : "none (table)"} · title block: {tplName(cur.template)}</span>}
           </div>
           {pvErr && <p className="status fail dw-note" role="alert">✕ The preview could not be drawn: {pvErr}</p>}
-          {pv && pv.kind === kind ? <div className={`dw-pv ${loading ? "busy" : ""}`}>
+          {pagesOf(kind).length > 1 && <div className="seg dw-pages" role="tablist" aria-label="Sheets of this drawing">
+            {pagesOf(kind).map((p, j) => <button key={j} role="tab" aria-selected={j === page} className={j === page ? "on" : ""} onClick={() => setPage(j)}>{p.number}</button>)}</div>}
+          {pv && pv.kind === kind && pv.page === page ? <div className={`dw-pv ${loading ? "busy" : ""}`}>
             <SheetView svg={pv.svg} label={`Preview of ${pv.info?.title ?? kindWord(kind, c.project)}`} />
             {loading && <div className="dw-loading" role="status"><span className="spin" />Loading…</div>}
           </div> : !pvErr && <div className="dw-stage dw-empty" role="status"><span className="spin" />Loading…</div>}

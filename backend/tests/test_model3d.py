@@ -1,4 +1,4 @@
-"""3D model and STEP export (0.6.7). Invented data only."""
+"""3D model and STEP export (0.6.7; bodies from the machine parts 0.7.1). Invented data only."""
 
 import math
 import struct
@@ -46,22 +46,29 @@ def test_parts_step_and_stl(runs, mt):
     p, r = runs[mt]
     parts = M.machine_parts(r["geometry"])
     names = [x["name"] for x in parts]
+    pnames = list(dict.fromkeys(x["part"] for x in parts))
     assert len(names) == len(set(names)) and all(M.volume(x) > 0 for x in parts)
+    assert {x["group"] for x in parts} <= {"rotor", "stator", "casing", "bearings_seals"}
+    modelled = {int(n.split()[0]) for n in pnames if n[0].isdigit()}           # every part (pinion bores: the gearbox box)
+    assert {it.item for it in r["geometry"]["parts"] if not (mt == "integrally_geared" and it.features.get("housing"))} <= modelled
     layers = {x["layer"] for x in parts}
-    assert {"SHAFT", "IMPELLER", "BEARING"} <= layers
-    if mt != "between_bearing":
+    assert {"SHAFT", "IMPELLER", "BEARING"} <= layers and any(" blade " in n for n in names)
+    if mt == "between_bearing":
+        assert any(" return vane " in n for n in names) and "DIAPHRAGM" in layers
+    else:
         assert "VOLUTE" in layers and sum(x["layer"] == "VOLUTE" for x in parts) == len(r["geometry"]["stages"])
     if mt == "integrally_geared":
-        assert {"GEAR", "GEARBOX"} <= layers and sum(n.endswith(" shaft") for n in names) == len(r["geometry"]["pinions"])
+        assert {"GEAR", "GEARBOX"} <= layers and sum(n.endswith(" shaft") for n in pnames) == len(r["geometry"]["pinions"])
     step = M.to_step(parts, "Test model", "tester", "ACME").decode("ascii")
     assert step.startswith("ISO-10303-21;") and "AUTOMOTIVE_DESIGN" in step and step.rstrip().endswith("END-ISO-10303-21;")
-    assert step.count("MANIFOLD_SOLID_BREP(") == len(parts) and step.count("NEXT_ASSEMBLY_USAGE_OCCURRENCE(") == len(parts)
+    assert step.count("MANIFOLD_SOLID_BREP(") == len(parts) and step.count("NEXT_ASSEMBLY_USAGE_OCCURRENCE(") == len(pnames)
     assert step.count("STYLED_ITEM(") == len(parts) and "SI_UNIT(.MILLI.,.METRE.)" in step
     stl = M.to_stl(parts, "t")
     n = struct.unpack("<I", stl[80:84])[0]
     assert len(stl) == 84 + 50 * n and n == sum(len(m["indices"]) // 3 for m in M.mesh(parts))
     md = M.model(p, r)
-    assert len(md["mesh"]) == len(parts) and md["machine_type"] == mt
+    assert len(md["mesh"]) == len(md["parts"]) == len(pnames) and md["machine_type"] == mt
+    assert all(m["group"] == q["group"] for m, q in zip(md["mesh"], md["parts"]))
 
 
 @pytest.mark.parametrize("mt", TYPES)

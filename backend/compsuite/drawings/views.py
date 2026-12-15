@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import math
 
+from shapely.geometry import box as sbox
+from shapely.ops import unary_union
+
+from compsuite.drawings import detail as D
 from compsuite.drawings.sheet import Layout, Pen, Table, View, clamp_round
 
 TITLES = {"gad": "General arrangement", "section": "Cross-section", "rotor": "Rotor", "stator": "Stator (diaphragms and flow path)",
-          "nozzles": "Nozzle schedule"}
-CODES = {"gad": "GA-001", "section": "XS-001", "rotor": "RT-001", "stator": "ST-001", "nozzles": "NZ-001"}
+          "assembly": "Rotor-stator assembly", "impeller": "Impeller", "nozzles": "Nozzle schedule"}
+PAGE_TITLES = {"rotor": ["Rotor assembly", "Shaft"]}
+CODES = {"gad": "GA-001", "section": "XS-001", "rotor": "RT-001", "stator": "ST-001", "assembly": "AS-001", "impeller": "IM-001",
+         "nozzles": "NZ-001"}
 
 
 def _f(x, n=0):
@@ -23,20 +29,6 @@ def _mat(x) -> str:
     if isinstance(x, dict):
         return str(x.get("key") or x.get("name") or "-")
     return str(getattr(x, "key", None) or getattr(x, "name", None) or x or "-")
-
-
-def _diaphragms(pen: Pen, m: "M", hatch: bool) -> None:
-    """Diaphragm envelope per stage (between the mid-planes of neighbouring impellers), upper and lower half."""
-    st = m.g["stages"]
-    zs = [s["z_center_mm"] for s in st]
-    order = sorted(range(len(st)), key=lambda i: zs[i])
-    zl, zr = zs[order[0]] - st[order[0]]["axial_length_mm"], zs[order[-1]] + st[order[-1]]["axial_length_mm"]
-    for k, i in enumerate(order):
-        s = st[i]
-        a = (zs[order[k - 1]] + zs[i]) / 2 if k else zl
-        b = (zs[order[k + 1]] + zs[i]) / 2 if k + 1 < len(order) else zr
-        for sg in ((1, -1) if hatch else (1,)):
-            pen.rect(a, sg * (s["eye_mm"] / 2 + 15), b, sg * s["stator_outer_mm"] / 2, "THIN")
 
 
 class M:
@@ -51,6 +43,7 @@ class M:
             g["stages"] = [s for s in g["stages"] if s.get("pinion") == pinion["pinion"]]
             g["rotor_model"] = pinion["rotor_model"]
             self.speed = pinion["speed_rpm"]
+        self.pin = pinion
         self.p, self.res, self.g = project, res, g
         self.c = g["casing"]
         self.ro, self.imps = g.get("rotor_model") or cas["rotor"], cas["impellers"]["impellers"]
@@ -128,7 +121,18 @@ def gad(m: M, first: bool) -> Layout:
             pen.poly([(n["z_mm"] - n["bore_mm"] / 2, y0), (n["z_mm"] - n["bore_mm"] / 2, y1)])
             pen.poly([(n["z_mm"] + n["bore_mm"] / 2, y0), (n["z_mm"] + n["bore_mm"] / 2, y1)])
             ft = 0.12 * n["fl"] + 20
-            pen.rect(n["z_mm"] - n["fl"] / 2, y1, n["z_mm"] + n["fl"] / 2, y1 + sd * ft)
+            npart = next((p for p in g.get("parts", []) if p.features.get("nozzle", {}).get("mark") == f"N{i + 1}"), None)
+            if npart:                                     # flanged branch from the parts: neck, weld neck, flange; bolt holes hidden
+                nf = npart.features["nozzle"]
+                bi = n["bore_mm"] / 2                     # outside view: the branch filled across its bore
+                D.draw_geom(pen, unary_union([npart.poly, sbox(n["z_mm"] - bi, nf["r_base"], n["z_mm"] + bi, nf["r_top"])]), sd)
+                for x in (-bi, bi):
+                    pen.line((n["z_mm"] + x, sd * nf["r_base"]), (n["z_mm"] + x, sd * nf["r_top"]), "HIDDEN")
+                for x in (-nf["bolt_circle_mm"] / 2, nf["bolt_circle_mm"] / 2):
+                    pen.line((n["z_mm"] + x, sd * (nf["r_top"] - nf["t_mm"])), (n["z_mm"] + x, sd * nf["r_top"]), "HIDDEN")
+                y1, ft = sd * nf["r_top"], 0.0
+            else:
+                pen.rect(n["z_mm"] - n["fl"] / 2, y1, n["z_mm"] + n["fl"] / 2, y1 + sd * ft)
             pen.line((n["z_mm"], y1 + sd * (ft + 30)), (n["z_mm"], y0), "CENTRE")
             yb = y1 + sd * (ft + 7 * pen.s)
             pen.circle((n["z_mm"], yb), 3.5 * pen.s, "THIN")
@@ -159,6 +163,14 @@ def gad(m: M, first: bool) -> Layout:
         _shaft_outline(pen, m, z_lo=m.z1)
         for zb in m.bz:
             pen.rect(zb - m.Lj / 2 - 60, -(0.75 * m.dj + 80), zb + m.Lj / 2 + 60, 0.75 * m.dj + 80)
+        cp = next((p for p in g.get("parts", []) if p.features.get("split_bolts")), None)
+        if cp:                                            # horizontal split flange and its bolts
+            sb = cp.features["split_bolts"]
+            for sx in (-1, 1):
+                pen.rect(m.z0, sx * m.OD / 2, m.z1, sx * sb["y"] + sx * 1.2 * sb["d_mm"], "VISIBLE")
+                for zb in sb["z"]:
+                    pen.circle((zb, sx * sb["y"]), sb["d_mm"] / 2)
+            pen.text((m.z0 + 0.5 * (m.z1 - m.z0), sb["y"] + 1.2 * sb["d_mm"] + 5 * pen.s), f"Split flange: {2 * sb['n_per_side']} x M{sb['d_mm']:.0f}", 2.2)
         for n in g["nozzles"]:
             if m.nozzle_side(n) > 0:
                 pen.circle((n["z_mm"], 0), n["fl"] / 2)
@@ -214,80 +226,6 @@ def gad(m: M, first: bool) -> Layout:
     return Layout(rows, [noz, data, notes], target=20)
 
 
-# ------------------------------------------------------------------------------------------------- cross-section
-PARTS = [("Casing", "casing"), ("End cover", "casing"), ("Diaphragm", "casing"), ("Impeller", "impeller"), ("Shaft", "shaft"),
-         ("Balance piston", "shaft"), ("Shaft end seal", "-"), ("Journal bearing", "-"), ("Thrust bearing", "-"), ("Labyrinth seals", "-"),
-         ("Coupling hub", "shaft")]
-
-
-def section(m: M, first: bool) -> Layout:
-    g = m.g
-    out = g["outline"]
-    nst = len(g["stages"])
-    top = m.OD / 2 + max((n["h"] for n in g["nozzles"] if m.nozzle_side(n) > 0), default=0)
-    bp = next((s for s in m.secs if s["label"] == "Balance piston"), None)
-    bot_extra = max((n["h"] for n in g["nozzles"] if m.nozzle_side(n) < 0), default=0)
-
-    def items():
-        st0 = g["stages"][0]
-        tc = next((s for s in m.secs if s["label"] == "Thrust collar"), m.secs[-1])
-        seal = next((s for s in m.secs if s["label"].startswith("Seal sleeve DE")), m.secs[2])
-        pts = [((m.z0 + m.z1) / 2, m.OD / 2 - m.c["shell_mm"] / 2), (m.z0 + m.c["end_cover_mm"] / 2, m.ID / 2 - 40),
-               (st0["z_center_mm"], st0["stator_outer_mm"] / 2 - 20), (st0["z_center_mm"], st0["D2_mm"] / 2 - 10),
-               ((m.bz[0] + m.bz[1]) / 2, m.ro["shaft_diameter_impellers_m"] * 500 * 0.6), ((bp["z0"] + bp["z1"]) / 2 if bp else None, bp["od"] / 2 if bp else 0),
-               ((seal["z0"] + seal["z1"]) / 2, seal["od"] / 2 + 5), (m.bz[0], m.dj / 2 + 0.2 * m.dj), ((tc["z0"] + tc["z1"]) / 2, m.dj),
-               (st0["z_center_mm"] - st0["axial_length_mm"] / 2 * st0["direction"], st0["eye_mm"] / 2 + 8), (-55, m.ro["coupling_diameter_m"] * 900)]
-        return [(i + 1, n, p) for i, ((n, _), p) in enumerate(zip(PARTS, pts)) if p[0] is not None]
-
-    def draw(pen: Pen):
-        pen.line((-180, 0), (m.z_end + 80, 0), "CENTRE")
-        for sgn in (1, -1):
-            for s in out:
-                if s["layer"] == "CENTRE":
-                    continue
-                if s["layer"] == "NOZZLE":
-                    noz = next((n for n in g["nozzles"] if abs(n["z_mm"] - (s["pts"][0][0] + s["pts"][2][0]) / 2) < 1), None)
-                    if (noz and m.nozzle_side(noz) != sgn) or (not noz and sgn < 0):
-                        continue
-                pts = [(z, sgn * r) for z, r in s["pts"]]
-                layer = {"PASSAGE": "VISIBLE", "SHAFT": "VISIBLE", "SEAL": "VISIBLE", "BEARING": "VISIBLE"}.get(s["layer"], "VISIBLE")
-                pen.poly(pts, layer, s["closed"])
-                if s["closed"] and s["layer"] in ("CASING", "IMPELLER", "SEAL", "BEARING"):
-                    ang = {"CASING": 45, "IMPELLER": 135, "SEAL": 135, "BEARING": 45}[s["layer"]]
-                    pen.hatch(pts, ang if sgn > 0 else 180 - ang, 1.6 if s["layer"] == "CASING" else 0.6)
-        _diaphragms(pen, m, True)
-        dc = m.ro["coupling_diameter_m"] * 1e3 * 1.8
-        pen.rect(-110, -dc / 2, 0, dc / 2, "THIN")
-        # balloons above the section
-        its = sorted(items(), key=lambda t: t[2][0])
-        y_b = top / pen.s + 16
-        xs = []
-        for _, _, p in its:
-            x = pen.P(*p)[0]
-            xs.append(max(x, xs[-1] + 9) if xs else x)
-        for (k, _, p), xb in zip(its, xs):
-            q = pen.P(*p)
-            yb = pen.oy + y_b
-            pen.msp.add_line((xb, yb - 3.5), q, dxfattribs={"layer": "THIN"})
-            pen.msp.add_circle(q, 0.6, dxfattribs={"layer": "VISIBLE"})
-            pen.msp.add_circle((xb, yb), 3.5, dxfattribs={"layer": "VISIBLE"})
-            pen.text((xb, yb), str(k), 2.8, paper=True)
-        pen.dim((m.z0, -m.OD / 2), (m.z1, -m.OD / 2), -bot_extra / pen.s - 8)
-        pen.dim((m.z1, -m.OD / 2), (m.z1, m.OD / 2), (m.z_end - m.z1) / pen.s + 10, vertical=True, prefix="%%c")
-        pen.dim((m.z1 - m.c["end_cover_mm"], -m.ID / 2), (m.z1 - m.c["end_cover_mm"], m.ID / 2), 6, vertical=True, prefix="%%c")
-        pen.dim((m.bz[0], -m.OD / 2), (m.bz[1], -m.OD / 2), -bot_extra / pen.s - 16)
-        st0 = g["stages"][0]
-        pen.dim((st0["z_center_mm"], 0), (st0["z_center_mm"], st0["D2_mm"] / 2), -6, vertical=True, prefix="%%c", factor=2)
-
-    v = View("Longitudinal section", -200, -m.OD / 2 - bot_extra, m.z_end + 120, top, draw, (12, 22, 26, 30))   # balloons in the top pad
-    mats = {"casing": m.p.casing_material, "impeller": m.imp_mat, "shaft": m.shaft_mat, "-": "-"}
-    qty = {"Impeller": nst, "Diaphragm": max(nst - 1, 1), "End cover": 2, "Shaft end seal": 2, "Journal bearing": 2,
-           "Labyrinth seals": 2 * nst, "Balance piston": 1 if bp else 0}
-    rows = [[k, n, qty.get(n, 1), mats[dict(PARTS)[n]]] for k, n, _ in sorted(items())]
-    parts = Table("Parts list", [("Item", 12), ("Description", 44), ("Qty", 12), ("Material", 52)], rows)
-    return Layout([[v]], [parts], target=5)
-
-
 # ---------------------------------------------------------------------------------------------------------- rotor
 def rotor(m: M, first: bool) -> Layout:
     runs = _shaft_runs(m)
@@ -338,39 +276,6 @@ def rotor(m: M, first: bool) -> Layout:
     return Layout([[v]], [t1, t2], target=5)
 
 
-# --------------------------------------------------------------------------------------------------------- stator
-def stator(m: M, first: bool) -> Layout:
-    g = m.g
-    st = g["stages"]
-    r_top = max(s["stator_outer_mm"] for s in st) / 2
-    zs = [s["z_center_mm"] for s in st]
-    zl, zr = min(zs) - st[0]["axial_length_mm"], max(zs) + st[-1]["axial_length_mm"]
-    rin = m.ro["shaft_diameter_impellers_m"] * 500
-
-    def draw(pen: Pen):
-        pen.line((zl - 40, 0), (zr + 40, 0), "CENTRE")
-        pen.line((zl, rin), (zr, rin), "THIN")
-        _diaphragms(pen, m, False)
-        for s in st:
-            pen.text((s["z_center_mm"], s["stator_outer_mm"] / 2 + 5 * pen.s), f"S{s['stage']}", 2.5)
-        for s in g["outline"]:
-            if s["layer"] in ("PASSAGE", "IMPELLER"):
-                pen.poly(s["pts"], "VISIBLE", s["closed"])
-        s0 = st[0]
-        pen.dim((s0["z_center_mm"], 0), (s0["z_center_mm"], s0["D2_mm"] / 2), -8, vertical=True, prefix="%%c", factor=2)
-        pen.dim((s0["z_center_mm"], 0), (s0["z_center_mm"], s0["D3_mm"] / 2), -16, vertical=True, prefix="%%c", factor=2)
-        sl = max(st, key=lambda s: s["stator_outer_mm"])
-        pen.dim((zr, 0), (zr, sl["stator_outer_mm"] / 2), 10, vertical=True, prefix="%%c", factor=2)
-
-    v = View("Flow path and diaphragms (upper half)", zl - 60, -20, zr + 60, r_top + 40, draw, (26, 22, 12, 16))
-    rows = [[s["stage"], s["section"], "to NDE" if s["direction"] > 0 else "to DE", _f(s["D2_mm"]), _f(s["b2_mm"], 1), _f(s["eye_mm"]),
-             _f(s["D3_mm"]), _f(s["b3_mm"], 1), s["exit"].replace("discharge ", ""), _f(s["return_inner_mm"]) if s["return_inner_mm"] else "-",
-             _f(s["stator_outer_mm"])] for s in st]
-    t = Table("Stages (mm)", [("Stage", 12), ("Sect.", 11), ("Flow", 15), ("D2", 13), ("b2", 12), ("Eye", 13), ("D3", 13), ("b3", 12),
-                              ("Exit", 24), ("Return Ø", 16), ("Stator OD", 18)], rows)
-    return Layout([[v]], [t], target=5)
-
-
 # ------------------------------------------------------------------------------------------------ nozzle schedule
 def nozzles(m: M, first: bool) -> Layout:
     g, c = m.g, m.c
@@ -385,13 +290,29 @@ def nozzles(m: M, first: bool) -> Layout:
     return Layout([], [t, notes], fixed_size="A3")
 
 
-BUILD = {"gad": gad, "section": section, "rotor": rotor, "stator": stator, "nozzles": nozzles}
+def _per_pinion(fn):
+    """Integrally geared: one page per pinion."""
+    return lambda m, first, page: fn(M(m.p, m.res, m.g["pinions"][page]), first)
 
 
-def builder(project, kind: str):
-    """Drawing function for the machine type of the project."""
-    mt = project.geometry.machine_type
-    if mt == "between_bearing" or kind == "nozzles":
-        return BUILD[kind]
+def pages(m: M, kind: str) -> list:
+    """The page functions (m, first, page) -> Layout of one drawing kind for the machine of m."""
+    mt = m.g.get("machine_type", "between_bearing")
+    one = lambda fn: [lambda m, first, page: fn(m, first)]                                  # noqa: E731
+    if kind == "impeller":
+        return [lambda m, first, page: D.impeller_sheet(m, first, page)] * len(D.impeller_groups(m))
+    if kind == "nozzles":
+        return one(nozzles)
+    if kind == "assembly":
+        return [_per_pinion(D.assembly)] * len(m.g["pinions"]) if mt == "integrally_geared" else one(D.assembly)
+    if mt == "between_bearing":
+        return {"gad": one(gad), "section": one(D.section), "rotor": one(D.rotor_assembly) + one(D.shaft_drawing),
+                "stator": one(D.stator_bb)}[kind]
     from compsuite.drawings import views_types as VT
-    return VT.BUILD[mt][kind]
+    if kind == "section":
+        return one(D.sections_by_rotor)
+    if kind == "rotor" and mt == "overhung":
+        return one(D.rotor_assembly) + one(D.shaft_drawing)
+    if kind == "rotor":
+        return one(VT.ig_rotor) + [lambda m, first, page: D.shaft_drawing(M(m.p, m.res, m.g["pinions"][page - 1]), first)] * len(m.g["pinions"])
+    return one(VT.BUILD[mt][kind])

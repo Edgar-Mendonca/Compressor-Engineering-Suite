@@ -3,6 +3,23 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.1 - 2026-12-15
+- **A detailed machine**: the geometry is now made of real parts – impellers as one solid with bore, shrink fit, eye-seal land and blades; spacer sleeves, balance piston, thrust collar with lock nut, gas seal sleeves, coupling hub; inlet, intermediate and discharge diaphragms with diffuser, crossover bend and return channel with return vanes; labyrinths with their teeth; barrel casing with heads and shear rings or horizontally split casing; flanged nozzles; tilting-pad journal bearings, double-acting thrust bearing and tandem dry gas seal cartridges
+- **Rotor–stator fit**: every radial and axial clearance between rotating and stationary parts is measured (eye, interstage, balance piston and end seals; impeller side gaps at both ends of the rotor float) and checked, with no overlap anywhere; the clearance table is on the drawings and in Verification
+- **Cross-section** reworked: every part in section with its own hatching (shafts, nuts and rings not hatched), parts list with materials, balloons whose leaders never cross, detail views of the eye seal, balance piston, gas seal and thrust bearing
+- **Rotor** on two sheets: the assembly with a fits table (interference and assembly temperature), balance planes and probe areas; the **shaft manufacturing drawing** with ISO 286 tolerances, datums, runout and cylindricity frames, surface texture and the API 617 runout limit
+- **Stator** reworked: diaphragm stack, radial view of the return vanes, labyrinth table
+- New **rotor–stator assembly** drawing with the clearance table, and **impeller** drawings (meridional section, front view with the blades, blade angles), one sheet per distinct impeller; drawings with several sheets have a sheet picker
+- **3D model**: every part revolved exactly, impeller blades and return vanes as solids, flanged nozzles, casing flanges or heads; STEP parts named as in the parts list
+- New dependency: Shapely (geometry operations)
+
+## 0.7.0 - 2026-12-15
+- **New window**, built the Datum way (SolidJS): a ribbon with a FILE page, a view bar on the left with every module and a status dot (pass, warning, fail, not run), a status bar with the checks passed, and the new logo
+- **File page** in place of the launcher: templates, recent projects with autosave recovery, roadmap, version and updates, Export and Options
+- **Tell Me** (Ctrl+K): find and run any command or view by typing; F9 runs everything, F1 opens the Theory handbook
+- **Help cards**: a ? beside every ribbon group and page says what it is for and how to use it
+- The module pages work as before inside the new window
+
 ## 0.6.7 - 2026-12-06
 - **3D model** of the machine for every type (between-bearing, overhung, integrally geared): shaft, impellers, bearings, casing, covers, nozzles, volutes, bull gear, pinions and gearbox, viewed in the app (3D model tab: orbit, section view, transparent casing, layers, part list)
 - **STEP export** (AP214 assembly, one named and coloured solid per part, mm): exact solids of revolution (planes, cylinders, cones) and faceted volutes; opens in SolidWorks, Inventor, Creo, NX, FreeCAD and others. **STL** export as well

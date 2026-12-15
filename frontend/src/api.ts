@@ -66,7 +66,7 @@ export const api = {
     req("POST", "/api/casebook/datasheet", { project, run, bundle, section, case: kase ?? undefined }),
   // drawing set (0.6.4); the drawings need the geometry only, so the quick run level is enough
   drawingSheets: (project: Json, signal?: AbortSignal) => req("POST", "/api/drawings/sheets", { project, level: "fast" }, signal),
-  drawingPreview: (project: Json, kind: string, signal?: AbortSignal) => req("POST", "/api/drawings/preview", { project, level: "fast", kind }, signal),
+  drawingPreview: (project: Json, kind: string, signal?: AbortSignal, page = 0) => req("POST", "/api/drawings/preview", { project, level: "fast", kind, page }, signal),
   drawingTemplates: () => req("GET", "/api/drawings/templates"),
   drawingTemplateAdd: (name: string, data_b64: string) => req("POST", "/api/drawings/templates", { name, data_b64 }),
   drawingTemplatePatch: (id: string, patch: { name?: string; mapping?: Record<string, string>; reserved?: number[] }) =>

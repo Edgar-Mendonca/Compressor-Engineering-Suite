@@ -1,7 +1,7 @@
 # Machine geometry, drawings and 3D model
 
 ## What this module does
-The design results (sizing, impellers, rotor, bearings and seals) are turned into one parametric description of the machine: the stator (diffusers, return channels, discharge collectors), the casing, the end covers and the nozzles. The 2D drawings (general arrangement, cross-section, rotor and stator), the 3D model and the FEA meshes all read this one description, so they always agree with the calculations.
+The design results (sizing, impellers, rotor, bearings and seals) are turned into one parametric description of the machine: the stator (diffusers, return channels, discharge collectors), the casing, the end covers and the nozzles. From it, the machine is split into its parts (next section). The 2D drawings, the 3D model and the FEA meshes all read these parts, so they always agree with the calculations.
 
 Lengths are in mm. $z$ runs along the shaft from the coupling end and $r$ is the radius. The cross-section is drawn as an upper half and mirrored.
 
@@ -127,16 +127,59 @@ Here $u$ is the pinion ratio and $b$ the face width. $K$ is compared with 3.5 N/
 
 **Torsional.** The train has one branch per pinion. The driver, the low-speed coupling and the bull gear form shaft line 1. Each pinion is its own shaft line, coupled to the bull gear through the mesh stiffness on the base circles. Everything is referred to the speed of pinion 1. Each line's 1X and 2X excitations enter the interference diagram and the separation checks.
 
+## Parts and rotor–stator fit
+Every part of the machine is one closed polygon in $(z, r)$, the upper half of its section: shaft, impellers, sleeves, balance piston, thrust collar and nut, coupling hub, labyrinths, diaphragms, seal housings, dry gas seals, bearings, bearing housings, casing, heads and nozzles. The flow path is a separate area. Polygon operations (Shapely) build the stator from it:
+
+$$\text{stator} = \text{annulus} - \text{flow path} - (\text{rotor} \oplus s) - \text{seals and bearings}$$
+
+Here $\oplus s$ grows the rotor outline by the side gap $s$. The stator is then cut into diaphragms at the impeller exits, and into the division wall and the seal housings at the section ends. The side gap between rotor and diaphragms is
+
+$$s = \max(0.010\,D_{2,max},\ 2.5\ \mathrm{mm})$$
+
+**Labyrinths** sit on the stationary side. Their teeth stand the seal module's radial clearance above the rotating land. When no value is computed, the rule is
+
+$$c_s = \frac{0.0025\,D_s + 0.1\ \mathrm{mm}}{2}$$
+
+**Fits.** Impellers, sleeves and the thrust collar are shrunk on the shaft. The interference on the diameter and the assembly temperature are
+
+$$\delta = k_i\,d_b, \qquad T_a = T_0 + \frac{\delta + k_a\,d_b}{\alpha\,d_b}$$
+
+with $k_i$ = 1.2 ‰, a slide-on clearance $k_a$ = 0.5 ‰ and $\alpha$ = 12·10⁻⁶ 1/K. The coupling hub sits on a 1:30 taper, pulled up hydraulically, or on a cylindrical seat with a key.
+
+**Clearance check.** Every clearance is measured, not assumed:
+- each radial clearance is the Shapely distance from a stationary part (labyrinth, separation seal, bearing) to its rotating land;
+- each axial gap is the free travel of an impeller toward the stator. It is found cold and at both ends of the rotor float (0.4 mm in the thrust bearing);
+- the overlap area of the rotating and stationary parts must be 0.
+
+A clearance passes when it lies within 0.01 mm of its design value and stays above its minimum at both float ends. The results form the clearance table of the rotor–stator assembly drawing and the check "Rotor-stator fit".
+
 ## Drawings
-The drawing set is made from the geometry above, so it always matches the calculations:
+The drawing set is made from the parts, so it always matches the calculations:
 
 | Drawing | Content |
 |---|---|
-| General arrangement | Elevation, plan and end view: overall dimensions, nozzles (mark, size, class, position from the casing drive-end face), shaft centre height, bearing housings, baseplate and anchor bolts, lifting points, centre of gravity, bundle withdrawal space (barrel casings), data and nozzle tables |
-| Cross-section | Longitudinal section, hatched by part (shafts are not hatched, as ISO 128 asks), item balloons and parts list with materials |
-| Rotor | Shaft steps with every length and diameter, impellers, thrust collar, journals, probe locations, balance planes, mass table and centre of gravity |
-| Stator | Flow path and diaphragms per stage, stage table (D2, b2, eye, D3, b3, exit, return channel, stator diameter) |
+| General arrangement | Elevation, plan and end view: overall dimensions, nozzles as flanged branches (mark, size, class, position from the casing drive-end face), split-flange bolts, shaft centre height, bearing housings, baseplate and anchor bolts, lifting points, centre of gravity, bundle withdrawal space (barrel casings), data and nozzle tables |
+| Cross-section | Both halves of the longitudinal section, each part hatched in its own way, item balloons and parts list. Detail views at 2:1 or 5:1 show the eye seal, the balance piston (or division wall seal), the gas seal and the thrust bearing |
+| Rotor, sheet 1 | Rotor assembly: axial positions of the impellers, balance planes, probe areas and keyphasor, fits table, masses and inertia |
+| Rotor, sheet 2 | Shaft for manufacture: diameters with ISO 286 grades and deviations, lengths from the coupling-end face, datums A and B at the journals, ISO 1101 runout and cylindricity frames, ISO 1302 surface texture, API 617 runout note |
+| Stator | Diaphragm stack with the impellers in phantom lines, view A-A of the return vanes, labyrinth table |
+| Rotor–stator assembly | Rotor in the diaphragm stack, axial positions from the thrust collar, clearance table (cold and at both float ends) |
+| Impeller | One sheet per distinct impeller: meridional section with the main dimensions, front view with the blades, blade-angle table, shrink fit and balance notes |
 | Nozzle schedule | Size, class, facing, orientation, bore, flow, velocity against the target, position, datasheet size |
+
+Hatching follows ISO 128-50. Each part keeps one angle and spacing in every view, and parts that touch differ. Shafts, nuts and rings are not hatched, and thin parts get a closer hatch. Balloons stand in two rows: casing and stator parts above the view, rotor, bearings and seals below. Each leader runs straight up or down from its part to a knee line just outside the view, then straight to its balloon. The anchors and the balloons are both in the order of $z$, so the leaders never cross.
+
+The blade camber in the front view follows the blade angle $\beta$ (from the tangent), taken as linear in $r$ from the inlet to the outlet angle:
+
+$$\frac{d\theta}{dr} = \frac{1}{r\,\tan\beta(r)}$$
+
+The return vanes use the same rule, from the inlet flow angle at the bend to 90° at the eye.
+
+The probe-area runout on the shaft drawing follows API 617. $A$ is the allowed vibration (µm, peak to peak) at the maximum continuous speed $N$ (rpm):
+
+$$A = 25.4\sqrt{\frac{12000}{N}}\ \ (\le 25.4), \qquad e_r = \max(0.25\,A,\ 6\ \mu\mathrm{m})$$
+
+A drawing can have several pages: the rotor has two (an integrally geared machine has one per pinion), and the impeller drawing one per distinct impeller. Pages are numbered on from the drawing number (RT-001, RT-002, …), and the sheet count runs over the whole set.
 
 ### Sheets and scale
 Sheets follow ISO 5457 (A0–A4, landscape or portrait, 20 mm filing margin). The views are drawn at an ISO 5455 scale $1:s$, and every dimension carries the factor $s$, so it shows the true size in mm:
@@ -156,23 +199,29 @@ The built-in title block follows ISO 7200, with a revision table above it. Your 
 Tags with other names are mapped once (for example DRAWING_NO → drawing number). The views keep clear of the title-block area.
 
 ### File formats
-- **DXF** (AutoCAD 2018 format), units mm. It has layers by line type (VISIBLE, THIN, HIDDEN, CENTRE, HATCH, DIM, TEXT, TABLE, FRAME, TITLE, MARK), real dimension entities and hatches.
-- **PDF**: vector, at true paper size, one page per drawing.
+- **DXF** (AutoCAD 2018 format), units mm. It has layers by line type (VISIBLE, THIN, HIDDEN, CENTRE, PHANTOM, HATCH, LEADER, DIM, TEXT, TABLE, FRAME, TITLE, MARK), real dimension entities and hatches with islands.
+- **PDF**: vector, at true paper size, one page per sheet.
 - **DWG**: converted from the same DXF by the free ODA File Converter, which you install once.
 
 Until the drawings are checked and approved, they carry the mark "Preliminary – not for construction".
 
 ## 3D model
-The 3D model is built from the same geometry as the drawings. It covers all three machine types. Two kinds of body make it up:
+The 3D model is built from the same parts as the drawings. It covers all three machine types. Two kinds of body make it up:
 
-- **Solids of revolution.** The shaft, impellers (hub and shroud), bearings, casing, covers and nozzles are each a closed $(z, r)$ profile turned a full turn about their axis. The STEP file stores them exactly. Each profile edge becomes one face: a plane when $\Delta z = 0$, a cylinder when $\Delta r = 0$, otherwise a cone with half-angle $\arctan(|\Delta r| / |\Delta z|)$. Circles bound each face. A sloped edge that would end in a point on the axis is moved 0.5 mm off the axis, so that no face ends in an apex. Profile points are rounded to 0.01 mm.
-- **Faceted solids.** The volutes and the gearbox are closed polyhedra with planar faces. A volute is a tube round the shaft. Its circular section grows with the angle $\theta$ from the tongue:
+- **Solids of revolution.** Each part's $(z, r)$ polygon is turned a full turn about its axis: the shaft, the impeller hub and cover (without the blade passage), the sleeves, labyrinths, diaphragms, bearings, seals, casing and heads. A polygon with a hole is cut through the hole into simple profiles. A nozzle is turned about its own radial axis. The STEP file stores these exactly. Each profile edge becomes one face: a plane when $\Delta z = 0$, a cylinder when $\Delta r = 0$, otherwise a cone with half-angle $\arctan(|\Delta r| / |\Delta z|)$. Circles bound each face. A sloped edge that would end in a point on the axis is moved 0.5 mm off the axis, so that no face ends in an apex. Profile points are rounded to 0.01 mm.
+- **Faceted solids.** These are closed polyhedra with planar (triangular) faces:
+  - impeller blades: each one spans the passage from hub to cover along its camber line, with the blade thickness;
+  - return vanes;
+  - the split flanges of a horizontally split casing;
+  - the volutes and the gearbox.
+
+  A volute is a tube round the shaft. Its circular section grows with the angle $\theta$ from the tongue:
 
 $$\rho(\theta) = \max\left(r_c\sqrt{\theta/360^\circ},\ 0.12\,r_c\right), \qquad R(\theta) = r_3 + \rho(\theta)$$
 
   The body radius is $\rho + t$, with $t$ the volute wall. The largest section is at the top, where the discharge nozzle leaves.
 
-The STEP file is ISO 10303-21, AP214 (automotive design schema), in millimetres. It is an assembly with one named, coloured part per body, and every CAD program opens it as solids that can be measured and edited. The axes are:
+The STEP file is ISO 10303-21, AP214 (automotive design schema), in millimetres. It is an assembly with one product per part, named as in the parts list (item and name). Each product holds that part's bodies, coloured. Every CAD program opens them as solids that can be measured and edited. The viewer groups the parts into rotor, stator, casing, and bearings and seals. The axes are:
 
 - $z$ along the shaft, from the coupling end. For an integrally geared machine, $z$ is the bull gear axis, and each pinion sits at its own $(x, y)$.
 - $y$ points up.
@@ -180,5 +229,4 @@ The STEP file is ISO 10303-21, AP214 (automotive design schema), in millimetres.
 
 The tests read every body back in OpenCASCADE, check that it is a valid solid, and compare its volume with Pappus's theorem, $V = 2\pi \bar r A$ (for the faceted solids, with the divergence theorem). STL gives the same model as triangles, for viewers and 3D printing.
 
-The model shows the layout, not detailed design. Impeller blades, bolting, the split flanges, supports and the baseplate are not modelled.
-
+The model shows the layout, not the detailed design. Bolting, supports and the baseplate are not modelled.

@@ -107,9 +107,9 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.0</span><b>The Datum way</b><span>New window: ribbon, view bar with status dots, File page, Tell Me, help cards.</span></div>
-            <div><span class="rmv">0.7.1</span><b>A detailed machine</b><span>Real parts: impellers with blades, diaphragms with return vanes, seals, bearings, casing; rotor–stator fit; new drawings and 3D.</span></div>
-            <div><span class="rmv">0.7.2</span><b>Setup steps</b><span>The step panel, several open projects, recovery, Getting Started and Glossary.</span></div></div></section>
+          <div class="rmtile"><div class="next"><span class="rmv">0.7.2</span><b>Setup steps</b><span>The step panel, several open projects, recovery, Getting Started and Glossary.</span></div>
+            <div><span class="rmv">0.7.3</span><b>One report style</b><span>Print preview for every view: title block, check summary, formulas with numbers.</span></div>
+            <div><span class="rmv">0.7.4</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div></div></section>
       </div>
       <UpdateCard />
     </div>

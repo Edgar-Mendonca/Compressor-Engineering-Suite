@@ -634,6 +634,7 @@ class GeometryInputs(BaseModel):
         "between_bearing", description="Between-bearing (in-line / back-to-back), overhung (single stage) or integrally geared")
     pinions: Optional[int] = Field(None, ge=1, le=4, description="Integrally geared: pinions; blank = two impellers per pinion")
     bull_gear_rpm: Optional[float] = Field(None, gt=0, description="Integrally geared: bull gear (driver) speed; blank = motor synchronous speed")
+    coupling_fit: Literal["taper", "key"] = Field("taper", description="Coupling hub on the shaft end: 1:30 taper with hydraulic fit, or cylindrical with a key")
 
 
 SheetSize = Literal["auto", "A0", "A1", "A2", "A3", "A4"]
@@ -648,7 +649,7 @@ class DrawingRevision(BaseModel):
 
 class DrawingSheet(BaseModel):
     """One drawing of the set. Blank fields are filled automatically."""
-    kind: Literal["gad", "section", "rotor", "stator", "nozzles"]
+    kind: Literal["gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles"]
     include: bool = True
     number: str = ""                      # blank = <prefix>-<kind code>
     title: str = ""                       # blank = default title
@@ -660,8 +661,11 @@ class DrawingSheet(BaseModel):
     revisions: list[DrawingRevision] = Field(default_factory=lambda: [DrawingRevision()])
 
 
+DRAWING_KINDS = ("gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles")
+
+
 def _default_sheets() -> list:
-    return [DrawingSheet(kind=k) for k in ("gad", "section", "rotor", "stator", "nozzles")]
+    return [DrawingSheet(kind=k) for k in DRAWING_KINDS]
 
 
 class DrawingSettings(BaseModel):
@@ -679,6 +683,15 @@ class DrawingSettings(BaseModel):
     template: str = "builtin"             # default template id for every sheet
     dwg_version: Literal["R2000", "R2004", "R2007", "R2010", "R2013", "R2018"] = "R2018"
     sheets: list[DrawingSheet] = Field(default_factory=_default_sheets)
+
+    @model_validator(mode="after")
+    def _all_kinds(self):
+        """Projects saved before 0.7.1 gain the new drawings (rotor-stator assembly, impellers) in the set order."""
+        have = {s.kind for s in self.sheets}
+        if have and not set(DRAWING_KINDS) <= have:
+            new = {k: DrawingSheet(kind=k) for k in DRAWING_KINDS if k not in have}
+            self.sheets = sorted(self.sheets + list(new.values()), key=lambda s: DRAWING_KINDS.index(s.kind))
+        return self
 
 
 class Project(BaseModel):

@@ -55,14 +55,16 @@ def _mirror(pts: list, zc: float, d: int) -> list:
 
 def machine_geometry(project, res: dict) -> dict:
     """Geometry of the selected machine type (between-bearing, overhung or integrally geared)."""
+    from compsuite.geometry import parts
     base = _between_bearing(project, res)
     mt = project.geometry.machine_type
     if mt == "between_bearing":
-        return {**base, "machine_type": mt}
+        return parts.attach(project, res, {**base, "machine_type": mt})
     from compsuite.geometry import geared
     out = geared.overhung(project, res, base) if mt == "overhung" else geared.integrally_geared(project, res, base)
+    out["checks"] = list(out["checks"])
     out["checks"].insert(0, {"item": "Analysis", "status": "attention", "text": out["analysis_note"]})
-    return out
+    return parts.attach(project, res, out)
 
 
 def _between_bearing(project, res: dict) -> dict:

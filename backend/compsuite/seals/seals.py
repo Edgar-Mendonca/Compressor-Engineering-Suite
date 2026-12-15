@@ -198,7 +198,7 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
         _stage_steps(rec, len(lab), st, imp, d_eye, c, p_up, eye, inter, d_shaft, q, m, omega, sd, mw, gas)
         lab.append({"stage": st["index"] + 1, "eye_diameter_mm": d_eye * 1e3, "eye_clearance_mm": c * 1e3,
                     "eye_leakage_kg_s": eye["mass_flow_kg_s"], "eye_leakage_pct": 100 * eye["mass_flow_kg_s"] / m,
-                    "interstage_diameter_mm": d_shaft * 1e3, "interstage_leakage_kg_s": inter["mass_flow_kg_s"],
+                    "interstage_diameter_mm": d_shaft * 1e3, "interstage_clearance_mm": c_s * 1e3, "interstage_leakage_kg_s": inter["mass_flow_kg_s"],
                     "wachel_q_n_m": q})
 
     # Balance piston.
@@ -227,7 +227,7 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
             rec.warn("Seal gas superheat margin along the expansion path below requirement: heater / conditioning required")
         if cond["condensation_risk_after_expansion"]:
             rec.warn("Seal gas crosses the dew curve during expansion across the seal faces (JT cooling)")
-        end.update({"seal_pressure_bara": seal_p / 1e5, "primary_leakage_nm3_h_per_seal": leak,
+        end.update({"seal_pressure_bara": seal_p / 1e5, "process_labyrinth_clearance_mm": c_ps * 1e3, "primary_leakage_nm3_h_per_seal": leak,
                     "primary_vent_total_nm3_h": 2 * leak, "process_labyrinth_flow_kg_s_per_seal": lab_flow,
                     "seal_gas_supply_kg_s_total": supply, "seal_gas_supply_nm3_h_total": supply / rho_n * 3600,
                     "conditioning": cond})

@@ -393,6 +393,7 @@ class DrawingReq(BaseModel):
     level: Literal["full", "fast"] = "full"
     kinds: Optional[list[str]] = None
     kind: Optional[str] = None
+    page: int = 0
 
 
 class TemplateReq(BaseModel):
@@ -417,9 +418,9 @@ def _dr():
 
 @app.post("/api/drawings/sheets")
 def drawing_sheets(req: DrawingReq):
-    """Size, scale, number and warnings of every drawing of the set (no rendering)."""
+    """Size, scale, number and warnings of every page of every drawing of the set (no rendering)."""
     res = _run_cached(req.project, req.level)
-    return [_dr().build(req.project, res, s.kind)[1] for s in req.project.drawings.sheets]
+    return [i for _, i in _dr().all_pages(req.project, res, [s.kind for s in req.project.drawings.sheets])]
 
 
 @app.post("/api/drawings/preview")
@@ -427,7 +428,10 @@ def drawing_preview(req: DrawingReq):
     if not req.kind:
         raise HTTPException(422, "kind is required")
     res = _run_cached(req.project, req.level)
-    doc, info = _dr().build(req.project, res, req.kind)
+    try:
+        doc, info = _dr().build(req.project, res, req.kind, req.page)
+    except KeyError as e:
+        raise HTTPException(404, f"No drawing {e}") from e
     return {"svg": _dr().to_svg(doc, info), "info": info}
 
 

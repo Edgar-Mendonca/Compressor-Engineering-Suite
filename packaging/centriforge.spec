@@ -18,6 +18,9 @@ datas += collect_data_files("docx")
 hidden += collect_submodules("ezdxf", filter=lambda n: not any(k in n.lower() for k in ("qt", "viewer", "browser", "pymupdf")))
 datas += collect_data_files("ezdxf")
 binaries = collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("pypdfium2")
+# Machine parts (0.7.1): shapely 2 (GEOS); its compiled modules are imported lazily, GEOS libraries ship in the wheel
+hidden += collect_submodules("shapely")
+binaries += collect_dynamic_libs("shapely")
 try:
     import CoolProp  # noqa: F401  optional property engine
     hidden += collect_submodules("CoolProp")

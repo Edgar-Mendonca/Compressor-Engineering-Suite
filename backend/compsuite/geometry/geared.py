@@ -267,6 +267,7 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
         rm = _rotor_model(parts, masses, bearings, dj, Lj, d_hub, dj)
         rm["journal_ld"] = PINION_LD
         p["rotor_model"] = rm
+        p["_imps"] = z_imps
         p["gear_z_mm"] = (zz[4] + b_face / 2e3) * 1e3
         wall = _wall(P, g.diffuser_ratio * max(p["D2_mm"]) / 2, S, g.weld_efficiency, g.corrosion_allowance_mm)
         p_shapes = []

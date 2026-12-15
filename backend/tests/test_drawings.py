@@ -1,4 +1,5 @@
-"""2D drawings (0.6.4): sheets, title block, templates, DXF / PDF / DWG. Invented data only."""
+"""2D drawings (0.6.4; parts-based kinds and multi-page drawings 0.7.1): sheets, title block, templates, DXF / PDF / DWG.
+Invented data only."""
 
 import base64
 import io
@@ -19,7 +20,7 @@ from compsuite.drawings import templates as T
 sys.path.insert(0, str(Path(__file__).parent))
 from fixtures.sample_datasheet import pdf  # noqa: E402
 
-KINDS = ["gad", "section", "rotor", "stator", "nozzles"]
+KINDS = ["gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles"]
 
 
 @pytest.fixture(scope="module")
@@ -106,7 +107,8 @@ def test_own_template(pr, tmp_path, monkeypatch):
     at = {a.dxf.tag: a.dxf.text for a in ins.attribs}
     assert at["DRAWING_NO"] == "CF-NZ-001" and at["CUSTOMER"] == "ACME" and info["missing_tags"] == ["FOO"]
     assert any(e.dxf.text == p.name for e in doc.blocks.get("TB").query("TEXT"))
-    assert any(t.startswith("Sheet 5 of 5") for t in _texts(doc))
+    n = sum(B.npages(p, r, k) for k in KINDS)
+    assert n > len(KINDS) and any(t.startswith(f"Sheet {n} of {n}") for t in _texts(doc))
     assert T.update(meta["id"], {"mapping": {**meta["mapping"], "FOO": "TAG"}})["unknown"] == []
     T.remove(meta["id"])
     assert [t["id"] for t in T.listing()] == ["builtin"]
@@ -136,15 +138,21 @@ def test_back_to_back_set_and_api(monkeypatch, tmp_path):
     c = TestClient(app)
     body = {"project": p.model_dump(mode="json"), "level": "fast"}
     sheets = c.post("/api/drawings/sheets", json=body).json()
-    assert [s["kind"] for s in sheets] == KINDS and all(not s["warnings"] for s in sheets)
+    assert list(dict.fromkeys(s["kind"] for s in sheets)) == KINDS and all(not s["warnings"] for s in sheets)
+    assert [s["number"] for s in sheets if s["kind"] == "rotor"] == ["CF-RT-001", "CF-RT-002"]
+    pv2 = c.post("/api/drawings/preview", json={**body, "kind": "impeller", "page": 1}).json()
+    assert pv2["info"]["number"] == "CF-IM-002" and pv2["info"]["pages"] == sum(s["kind"] == "impeller" for s in sheets)
+    assert c.post("/api/drawings/preview", json={**body, "kind": "impeller", "page": 99}).status_code == 404
     pv = c.post("/api/drawings/preview", json={**body, "kind": "section"}).json()
     assert "<svg" in pv["svg"][:200] and pv["info"]["kind"] == "section"
     rp = c.post("/api/drawings/export/pdf", json=body)
     assert rp.status_code == 200 and rp.content[:5] == b"%PDF-" and rp.content.count(b"/Type /Page\n") + rp.content.count(b"/Type /Page ") >= 1
     rz = c.post("/api/drawings/export/dxf", json=body)
     assert sorted(zipfile.ZipFile(io.BytesIO(rz.content)).namelist())[0].endswith(".dxf")
-    r1 = c.post("/api/drawings/export/dxf", json={**body, "kinds": ["rotor"]})
-    assert r1.headers["content-disposition"].endswith('CF-RT-001_revA.dxf"')
+    r1 = c.post("/api/drawings/export/dxf", json={**body, "kinds": ["nozzles"]})
+    assert r1.headers["content-disposition"].endswith('CF-NZ-001_revA.dxf"')
+    r2 = c.post("/api/drawings/export/dxf", json={**body, "kinds": ["rotor"]})
+    assert sorted(zipfile.ZipFile(io.BytesIO(r2.content)).namelist()) == ["CF-RT-001_revA.dxf", "CF-RT-002_revA.dxf"]
     assert c.get("/api/drawings/templates").json()[0]["id"] == "builtin"
     up = c.post("/api/drawings/templates", json={"name": "T", "data_b64": base64.b64encode(_template_bytes()).decode()}).json()
     assert up["size"] == "A3"
