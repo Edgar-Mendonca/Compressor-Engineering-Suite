@@ -79,16 +79,19 @@ def html_to_pdf(url: str, browser: str, timeout: float = TIMEOUT_S) -> bytes:
                 "--hide-scrollbars", "--mute-audio", "--disable-component-update", "--disable-background-networking", "--disable-sync", "--no-pdf-header-footer", "--print-to-pdf-no-header",
                 "--run-all-compositor-stages-before-draw", "--virtual-time-budget=15000",
                 f"--user-data-dir={Path(d) / 'profile'}", f"--print-to-pdf={out}", url]
-        if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0:
-            args.insert(1, "--no-sandbox")       # Chromium refuses to start as root with its sandbox (containers, CI)
+        if sys.platform.startswith("linux"):
+            # Chromium's sandbox fails as root and under AppArmor user-namespace limits (containers, Ubuntu 24 CI);
+            # the page printed is our own local printout, never a web page
+            args.insert(1, "--no-sandbox")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, creationflags=flags, check=False)
+            run = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout, creationflags=flags, check=False)
         except subprocess.TimeoutExpired as exc:
             raise HTTPException(504, "The PDF printer did not finish in time") from exc
         data = out.read_bytes() if out.exists() else b""
     if not data.startswith(b"%PDF"):
-        raise HTTPException(500, "The browser did not write a PDF")
+        tail = run.stderr.decode("utf-8", "replace").strip().splitlines()[-3:] if run.stderr else []
+        raise HTTPException(500, "The browser did not write a PDF" + (": " + " | ".join(tail) if tail else ""))
     return data
 
 
