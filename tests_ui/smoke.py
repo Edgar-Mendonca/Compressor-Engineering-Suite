@@ -1,7 +1,8 @@
 """Browser smoke test of the 0.7 window: open the app (File › Home), load the example, run the analysis and open every
 view from the view bar; then the File page (Home, Export, Options), Tell Me and a help card. 0.7.2: the "Restore unsaved
 projects" prompt (a recovery copy left by an earlier session), document tabs (new, switch, close with ask-to-save), the
-Setup step panel, the Help panel's glossary, and that opening every view leaves the project unchanged. Fails on any page
+Setup step panel, the Help panel's glossary, and that opening every view leaves the project unchanged. 0.7.3: File › Print, the
+print preview of two views, a section switched off and Save as PDF (a PDF file through the server's headless browser). Fails on any page
 error, console error or empty page. Needs a built frontend and Playwright with Chromium.
 
     python tests_ui/smoke.py [--dist PATH] [--port N] [--chromium PATH]
@@ -106,6 +107,35 @@ def main() -> int:
             txt = pg.inner_text("main")
             check(f"view {label}", len(txt.strip()) >= 80, "page is empty")
         check("Views leave the project unchanged", dirty() == 0, "the unsaved mark is set")
+        # File › Print (0.7.3): the print preview of two views, a section switched off, Save as PDF
+        def preview(view: str) -> tuple[int, str]:
+            pg.click(f"[data-testid=viewbar] button[data-view={view}]")
+            pg.wait_for_timeout(1500)
+            pg.keyboard.press("Control+p")
+            pg.wait_for_selector("[data-testid=print-opts]")
+            pg.wait_for_function("() => / pages? · /.test(document.querySelector('[data-testid=print-pages]')?.textContent ?? '')", timeout=120000)
+            fr = pg.frame_locator("[data-testid=print-preview]")
+            return fr.locator(".ppage").count(), fr.locator(".ppage").first.inner_text()
+        n_imp, first = preview("impellers")
+        fr = pg.frame_locator("[data-testid=print-preview]")
+        steps = fr.locator(".pstep").count()
+        check("Print preview: Impellers", n_imp >= 2 and "Impeller design" in first and "SUMMARY OF CHECKS" in first.upper() and steps > 10
+              and fr.locator(".ptb").count() == n_imp and f"1 of {n_imp}" in first, f"{n_imp} sheets, {steps} steps")
+        pg.click("[data-testid=pr-calc]")
+        pg.wait_for_function(f"() => {{ const t = document.querySelector('[data-testid=print-pages]')?.textContent ?? ''; return / pages? · /.test(t) && parseInt(t) < {n_imp}; }}", timeout=60000)
+        n_off = fr.locator(".ppage").count()
+        check("Print: a section off", n_off < n_imp and fr.locator(".pstep").count() == 0, f"{n_off} sheets with the calculations off, {n_imp} with")
+        pg.click("[data-testid=pr-calc]")
+        with pg.expect_download(timeout=180000) as dl:
+            pg.click("[data-testid=print-pdf]")
+        pdf = Path(dl.value.path()).read_bytes()
+        import pypdfium2
+        n_pdf = len(pypdfium2.PdfDocument(pdf)) if pdf.startswith(b"%PDF") else 0
+        check("Print: Save as PDF", len(pdf) > 20000 and n_pdf == n_imp and dl.value.suggested_filename.endswith(".pdf"), f"{len(pdf)} bytes, {n_pdf} pages, {n_imp} sheets")
+        pg.click(".bs .back")
+        n_lat, first = preview("lateral")
+        check("Print preview: Lateral", n_lat >= 2 and "Lateral" in first and "Calculation sheet" in first, f"{n_lat} sheets")
+        pg.click(".bs .back")
         # File page: Home, Export, Options, back
         pg.click(".tabs .file")
         pg.wait_for_selector("[data-testid=backstage]")

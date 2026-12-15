@@ -8,7 +8,7 @@ import { bridge, onToast, openProject, saveProject } from "./files";
 const bookRunKey = (b: Json) => (b?.bundle_analysis ? { ...b, active_case: undefined, source: undefined,
   bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) } : undefined);
 /** Project inputs that change results (report labels such as test tags and document data excluded). */
-export const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, drawings: undefined, case_book: bookRunKey(p.case_book), datasheet: undefined } : p);
+export const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, drawings: undefined, report: undefined, case_book: bookRunKey(p.case_book), datasheet: undefined } : p);
 
 export type ToastItem = { id: number; text: string; path?: string; error?: boolean };
 /** A recovery copy offered back at start-up (backend api/recovery.py). */

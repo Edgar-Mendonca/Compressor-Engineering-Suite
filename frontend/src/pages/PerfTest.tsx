@@ -1,17 +1,21 @@
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Checks, Kpis, ModulePage, Spinner, splitUnit, Table, Toc, Trace, type Kpi, type PageTab } from "./common";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Trace } from "./common";
 import { Register, Val } from "../components/Calc";
 import { fmt, type Json } from "../api";
 import { LiveChart, type Series } from "../components/LiveChart";
 import { safeName, saveFrom, toast } from "../files";
-import { kpiStatus, StatusWord, SubTabs, svgToPng, TagsPanel, TestPageStyle, tidy, useTags } from "../components/testTags";
+import { svgToPng, TestPageStyle, tidy, useTags } from "../components/testTags";
+import { CheckBar, EmptyState, Field, Fold, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout, kfmt,
+  colsOf, usePageTab, type KItem } from "../kit/kit";
+import { BlurText, EditGrid, ErrLine, KChart, KTagsPanel, KvTable, StatusMark, Steps, tracesOf } from "./kc3";
 import { Arrow, Block, layout, TagCard, TrainScene, type TrainSpec } from "../components/TrainScene";
 
 // Shop performance test to ASME PTC 10-2022, backend testing/ptc10.py: Type 1 / Type 2 test design with
 // every test-gas combination screened, an animated 2.5D closed loop (gas flow, seal-gas system, surge),
 // the test log (simulated example or measured), data reduction, conversion, uncertainty, curves, acceptance and the PDF.
+// 0.7.3: built with the page kit (test design and log on one tab, results, the animated loop, curves).
 
-type Ctx = { project: Json; results: Json; casing: number; setProject: (p: Json) => void };
+type Ctx = { project: Json; results: Json; casing: number; setProject: (p: Json) => void; running?: boolean; stale?: boolean; run?: (p: Json) => Promise<void> };
 const LINE = ["#0b5cad", "#2e9e6b", "#d1782a", "#7b3fb5", "#c0392b"];
 // [field, tag key, unit]
 const COLS: [string, string, string][] = [["point", "", "Point"], ["n_rpm", "N1", "rpm"], ["p1_bara", "p1", "bara"], ["t1_c", "t1", "°C"], ["p2_bara", "p2", "bara"], ["t2_c", "t2", "°C"],
@@ -226,11 +230,11 @@ function LoopAnim({ s, d, T, spec, still, svgRef }: { s: Json; d: Json; T: TFn; 
         </div>
         {stage}
         <div className="mrt-controls">
-          <button className="btn primary" onClick={() => { if (t.current >= dur) t.current = 0; setPlaying(!playing); }}>{playing ? "Pause" : now > 0 && now < dur ? "Resume" : "Play test"}</button>
-          <button className="btn" onClick={() => { t.current = 0; setPlaying(false); setFrame((k) => k + 1); }}>Reset</button>
-          <button className={`btn ${inst ? "on" : ""}`} onClick={() => setInst(!inst)}>{inst ? "Hide tags on the drawing" : "Show tags on the drawing"}</button>
-          <div className="seg">{MULS.map((m) => <button key={m} className={mul === m ? "on" : ""} onClick={() => setMul(m)}>{m}×</button>)}</div>
-          <div className="seg">{lines.map((l: Json, j: number) => <button key={j} className={li === j ? "on" : ""} onClick={() => { t.current = seq.find((e) => e.li === j && e.kind === "throttle")?.t0 ?? 0; setFrame((k) => k + 1); }}>
+          <button className="kbtn pri" onClick={() => { if (t.current >= dur) t.current = 0; setPlaying(!playing); }}>{playing ? "PAUSE" : now > 0 && now < dur ? "RESUME" : "PLAY TEST"}</button>
+          <button className="kbtn" onClick={() => { t.current = 0; setPlaying(false); setFrame((k) => k + 1); }}>RESET</button>
+          <button className={`kbtn ${inst ? "pri" : ""}`} onClick={() => setInst(!inst)}>{inst ? "HIDE TAGS" : "SHOW TAGS ON THE DRAWING"}</button>
+          <div className="kseg">{MULS.map((m) => <button key={m} className={mul === m ? "on" : ""} onClick={() => setMul(m)}>{m}×</button>)}</div>
+          <div className="kseg">{lines.map((l: Json, j: number) => <button key={j} className={li === j ? "on" : ""} onClick={() => { t.current = seq.find((e) => e.li === j && e.kind === "throttle")?.t0 ?? 0; setFrame((k) => k + 1); }}>
             {fmt(l.speed_frac * 100, 0)} %</button>)}</div>
           <input type="range" className="mrt-scrub" min={0} max={dur} step={0.1} value={now} onChange={(e) => { t.current = Number(e.target.value); setFrame((k) => k + 1); }} aria-label="Test time" />
         </div>
@@ -284,6 +288,9 @@ function LoopAnim({ s, d, T, spec, still, svgRef }: { s: Json; d: Json; T: TFn; 
 }
 
 // ---------------------------------------------------------------- page
+const KST = (s?: string): KItem["state"] => (s === "pass" ? "ok" : s === "fail" ? "fail" : s === "attention" || s === "review" ? "att" : undefined);
+const und = (v: Json) => (v === null || v === "" ? undefined : v);
+
 export function PerfTestPage(c: Ctx) {
   const key = c.project?.name ?? "project";
   const mem = MEM[key] ?? (MEM[key] = { opt: { test_type: 2, method: "sandberg_colby", speed_adjust_pct: 0, test_suction_temperature_c: 35, max_test_temperature_c: 200,
@@ -303,6 +310,9 @@ export function PerfTestPage(c: Ctx) {
   const fileRef = useRef<HTMLInputElement>(null);
   const capRef = useRef<SVGSVGElement | null>(null);
   const { T } = useTags(c.project);
+  const tabs = [{ id: "results", label: "Results" }, { id: "inputs", label: "Test design & log" }, { id: "loop", label: "Test loop" }, { id: "curves", label: "Curves" },
+    { id: "how", label: "How it is calculated" }];
+  const [tab, setTab] = usePageTab("perftest", tabs);
   const db = c.project?.design_basis ?? {}, gr = Number(c.project?.train?.gear_ratio ?? 1);
   const turbine = /turbine/.test(db.driver_type ?? "");
   const spec: TrainSpec = useMemo(() => ({ vfd: !turbine, geared: gr > 1.0001 || db.driver_type === "fixed_speed_motor_gearbox", casings: 1, turbine,
@@ -351,11 +361,11 @@ export function PerfTestPage(c: Ctx) {
       const pr = key === "test" ? ln.predicted_test : ln.predicted, rs = ln.results.filter((r: Json) => r[key]).map((r: Json) => r[key]).sort((a: Json, b: Json) => a.qv_m3_h - b.qv_m3_h);
       const f = (p: Json) => (q === "eta_p" ? p.eta_p * 100 : q === "shaft_power_kw" ? (p.shaft_power_kw ?? p.power_kw) : p[q]);
       const out: Series[] = pr.every((p: Json) => f(p) !== undefined) ? [{ x: pr.map((p: Json) => p.qv_m3_h), y: pr.map(f), color: LINE[i % 5], dash: true, width: 1.2 }] : [];
-      if (rs.length) out.push({ x: rs.map((p: Json) => p.qv_m3_h), y: rs.map(f), color: LINE[i % 5], dots: true, name: `${fmt(ln.speed_frac * 100, 0)} %` });
+      if (rs.length) out.push({ x: rs.map((p: Json) => p.qv_m3_h), y: rs.map(f), color: LINE[i % 5], dots: true, name: `${fmt(ln.speed_frac * 100, 0)} % speed` });
       return out;
     });
     const sl = basis === "test" ? [] : (s.surge_line ?? []);
-    const surge = (k: string): Series[] => sl.length > 1 ? [{ x: sl.map((x: Json) => x.qv_m3_h), y: sl.map((x: Json) => x[k]), color: "#c0392b", width: 1.6, name: "surge line" }] : [];
+    const surge = (k: string): Series[] => sl.length > 1 ? [{ x: sl.map((x: Json) => x.qv_m3_h), y: sl.map((x: Json) => x[k]), color: "#c0392b", width: 1.6, name: "Surge line" }] : [];
     return { head: [...pick(basis, "head_kj_kg"), ...surge("head_kj_kg")], eta: pick(basis, "eta_p"), power: pick(basis, "shaft_power_kw"),
       p2: [...pick(basis, basis === "test" ? "P02_bara" : "P2_bara"), ...surge("P2_bara")] };
   }, [s, basis]);
@@ -365,39 +375,45 @@ export function PerfTestPage(c: Ctx) {
   // ------------------------------------------------------------ checks and KPIs
   const accUnit = (q: Json) => q.unit ?? (/^Head/.test(q.check) ? "kJ/kg" : /power/i.test(q.check) ? "kW" : /^Surge/.test(q.check) ? "m³/h" : /efficiency/i.test(q.check) ? "%" : "");
   const simUnit = (chk: string) => tidy(chk).replace(/ C$/, " °C");
-  const checks: Json[] = d ? (d.sections ?? []).flatMap((x: Json) => {
+  const checks: Json[] = d ? (d.sections ?? []).flatMap((x: Json, xi: number) => {
     const S = (d.sections.length > 1 ? `Section ${x.spec.section}: ` : "");
     const res: Json[] = (x.lines ?? []).flatMap((l: Json) => l.results).filter((r: Json) => r.test);
     return [
       ...(x.acceptance?.checks ?? []).map((q: Json) => ({ check: S + tidy(q.check.split(" (")[0]), criterion: tidy(q.check.match(/\((.*)\)/)?.[1] ?? ""),
-        value: `${fmt(q.test, 1)} ${accUnit(q)} (guarantee ${fmt(q.guarantee, 1)}, ${pct(q.deviation_pct)})`, status: q.status, reference: "API 617 8.3.5 / PTC 10" })),
-      ...((x.selected?.checks ?? []) as Json[]).map((q: Json) => ({ check: S + simUnit(q.check), criterion: tidy(q.limit), value: typeof q.value === "number" ? fmt(q.value, 3) : String(q.value),
-        status: q.pass ? "pass" : "fail", reference: d.test_type === 2 ? "PTC 10 Table 3-2 / test stand" : "PTC 10 Table 3-1" })),
+        value: `${kfmt(q.test, 1)} ${accUnit(q)} (guarantee ${kfmt(q.guarantee, 1)}, ${pct(q.deviation_pct)})`, status: q.status, reference: "API 617 8.3.5 / PTC 10", si: xi, go: "results" })),
+      ...((x.selected?.checks ?? []) as Json[]).map((q: Json) => ({ check: S + simUnit(q.check), criterion: tidy(q.limit), value: typeof q.value === "number" ? kfmt(q.value, 3) : String(q.value),
+        status: q.pass ? "pass" : "fail", reference: d.test_type === 2 ? "PTC 10 Table 3-2 / test stand" : "PTC 10 Table 3-1", si: xi, go: "results" })),
       ...(res.length ? [{ check: S + "Point stability", criterion: "every reading within the PTC 10 fluctuation limits", value: `${res.filter((r) => r.stable).length} of ${res.length} points stable`,
-        status: res.every((r) => r.stable) ? "pass" : "fail", reference: "PTC 10 Table 3-3" },
+        status: res.every((r) => r.stable) ? "pass" : "fail", reference: "PTC 10 Table 3-3", si: xi, go: "results" },
         { check: S + "Similarity per point", criterion: "volume ratio, Mach and Reynolds within the limits at every point", value: `${res.filter((r) => Object.values(r.similarity_ok ?? {}).every(Boolean)).length} of ${res.length} points`,
-          status: res.every((r) => Object.values(r.similarity_ok ?? {}).every(Boolean)) ? "pass" : "fail", reference: "PTC 10 Table 3-2" }] : []),
+          status: res.every((r) => Object.values(r.similarity_ok ?? {}).every(Boolean)) ? "pass" : "fail", reference: "PTC 10 Table 3-2", si: xi, go: "results" }] : []),
       ...(x.coastdown ? [{ check: S + "Coast-down (rundown tank)", criterion: "measured coast-down covered by the rundown tank time",
-        value: x.coastdown.measured_s != null ? `${fmt(x.coastdown.measured_s, 0)} s measured, ${fmt(x.coastdown.predicted_s, 0)} s predicted` : `${fmt(x.coastdown.predicted_s, 0)} s predicted`,
-        status: x.coastdown.status, reference: "API 614" }] : []),
+        value: x.coastdown.measured_s != null ? `${kfmt(x.coastdown.measured_s, 0)} s measured, ${kfmt(x.coastdown.predicted_s, 0)} s predicted` : `${kfmt(x.coastdown.predicted_s, 0)} s predicted`,
+        status: x.coastdown.status, reference: "API 614", si: xi, go: "inputs", sub: "coast" }] : []),
     ];
   }) : [];
-  const kpis: Kpi[] = d ? [
-    ["Overall result", `${checks.filter((q) => q.status === "pass").length} of ${checks.length} pass`, "API 617 acceptance and PTC 10 limits", kpiStatus(d.status)],
-    ["Test type", `Type ${d.test_type}`, d.test_type === 1 ? "specified gas" : "substitute test gas"],
-    ["Test gas", sel ? (d.test_type === 2 ? sel.gas : "specified gas") : "–"],
-    ["Test speed", sel ? `${fmt(sel.N_rpm, 0)} rpm` : "–", s ? `specified ${fmt(s.spec.N, 0)} rpm` : undefined],
-    ["Test suction", sel ? `${fmt(sel.P1_bara, 2)} bara · ${fmt(sel.T1_c, 1)} °C` : "–"],
-    ...((s?.acceptance?.checks ?? []) as Json[]).map((q) => [q.check.split(" (")[0], `${fmt(q.test, 1)} ${accUnit(q)}`,
-      `guarantee ${fmt(q.guarantee, 1)} ${accUnit(q)} · ${pct(q.deviation_pct)} · ${tidy(q.check.match(/\((.*)\)/)?.[1] ?? "")}`, kpiStatus(q.status)] as Kpi),
-    ["Data", s?.simulated ? "simulated example" : "measured log", s?.simulated ? "replace with the shop readings (Inputs / test log)" : undefined],
-  ] : [];
 
-  // ------------------------------------------------------------ tabs
-  const wait = busy ? <Spinner text={d ? "Recalculating the test…" : "Calculating the test: test-gas screening, data reduction and uncertainty (about 10 s)…"} /> : null;
-  const frame = (f: () => ReactNode) => () => <>{err && <div className="error">{err}</div>}{wait}
-    {d && s ? f() : !busy && !err && <p className="muted">No test calculated yet. <button className="btn" onClick={() => load()}>Calculate</button></p>}</>;
-  const lines: Json[] = s?.lines ?? [];
+  const header = <PageHeader crumb={["Test"]} title="Performance test (ASME PTC 10)" help="perftest" tabs={tabs} tab={tab} onTab={setTab}
+    onRun={() => (c.results && !c.stale ? load() : c.run?.(c.project))}
+    tools={<>{d?.sections?.length > 1 && <Seg value={String(si)} label="Section" onChange={(v) => setSi(Number(v))} items={d.sections.map((x: Json, i: number) => [String(i), `Section ${x.spec.section}`] as [string, string])} />}
+      <button className="kbtn" disabled={busy || !d} onClick={report} data-testid="pt-pdf">DOWNLOAD PDF REPORT</button></>} />;
+  const bar = <CheckBar items={checks} empty={busy ? "Calculating the test: test-gas screening, data reduction and uncertainty (about 10 s)…" : undefined}
+    onShow={(i) => { if (i.go) { setSi(i.si ?? 0); setTab(i.go); if (i.sub) setSub(i.sub); return true; } }} />;
+  if (!d || !s) return <KitPage id="perftest">{header}{bar}<div className="kscroll"><ErrLine text={err} />
+    {busy || c.running ? <Skeleton caption="Calculating the test: test-gas screening, data reduction and uncertainty (about 10 s)…" />
+      : <EmptyState text="This page designs the ASME PTC 10 shop performance test from the project (Type 1 on the specified gas or Type 2 on a substitute gas), animates the closed test loop, reduces the test log and checks it against the API 617 acceptance."
+        actions={c.results ? <button className="kbtn pri" onClick={() => load()}>▶ CALCULATE THE TEST</button> : undefined} />}</div></KitPage>;
+
+  const kpis: KItem[] = [
+    { label: "Overall result", value: `${checks.filter((q) => q.status === "pass").length} of ${checks.length} pass`, state: KST(d.status),
+      sub: s.simulated ? "simulated example log: replace it" : "measured log" },
+    { label: "Test gas", value: sel ? (d.test_type === 2 ? sel.gas : "specified gas") : "–", sub: `Type ${d.test_type} · ${d.test_type === 1 ? "specified gas" : "substitute gas"}` },
+    { label: "Test speed", value: sel ? sel.N_rpm : "–", unit: "rpm", nd: 0, sub: sel ? `suction ${kfmt(sel.P1_bara, 2)} bar(a), ${kfmt(sel.T1_c, 1)} °C` : `specified ${kfmt(s.spec.N, 0)} rpm` },
+    ...((s.acceptance?.checks ?? []) as Json[]).map((q) => ({ label: q.check.split(" (")[0].replace(/ at guarantee flow$/, "").replace(/ not above predicted$/, ""), value: q.test, unit: accUnit(q), nd: 1, state: KST(q.status),
+      sub: `guarantee ${kfmt(q.guarantee, 1)} · ${pct(q.deviation_pct)}` } as KItem)),
+  ];
+  const busyLine = busy ? <div className="kc3busy"><i className="kspin" />Recalculating the test…</div> : null;
+  const lines: Json[] = s.lines ?? [];
   const rated = lines.length ? lines.reduce((a, b) => (Math.abs(b.speed_frac - 1) < Math.abs(a.speed_frac - 1) ? b : a)) : null;
   const ln = lines.find((l) => l.speed_frac.toFixed(3) === lineSel) ?? rated;
   const lnOk: Json[] = (ln?.results ?? []).filter((r: Json) => r.test);
@@ -406,180 +422,185 @@ export function PerfTestPage(c: Ctx) {
     ["p2 conv bara", (r) => r.converted.P2_bara, 2], ["t2 conv °C", (r) => r.converted.T2_c, 1], ["Power kW", (r) => r.converted.shaft_power_kw, 0],
     ["Uncertainty q %", (r) => r.uncertainty_pct.qv_m3_h, 2], ["Uncertainty Hp %", (r) => r.uncertainty_pct.head_kj_kg, 2], ["Uncertainty η %", (r) => r.uncertainty_pct.eta_p, 2],
     ["Uncertainty power %", (r) => r.uncertainty_pct.shaft_power_kw, 2]];
-  const simCols: [string, (r: Json) => unknown, number?][] = [["Point", (r) => `${r.point}${r.surge ? " · surge" : ""}`], ["φ ratio", (r) => r.similarity.phi, 3], ["ψ ratio", (r) => r.similarity.psi, 3],
-    ["rv ratio", (r) => r.similarity.rv, 4], ["ΔMm", (r) => r.similarity.mach, 4], ["Rem ratio", (r) => r.similarity.re, 3],
-    ["Similarity", (r) => <StatusWord s={Object.values(r.similarity_ok ?? {}).every(Boolean) ? "pass" : "fail"} />],
-    ["Heat loss kW", (r) => (r.test.heat_loss_estimated ? `${fmt(r.test.heat_loss_kw, 2)} est.` : r.test.heat_loss_kw), 2], ["Re correction factor", (r) => r.converted.re_factor, 4],
-    ["Stability", (r) => <span title={r.stability?.map((x: Json) => `${x.item} ${fmt(x.value, 2)} / ${x.limit} %`).join("\n")}><StatusWord s={r.stable ? "pass" : "fail"} /></span>]];
+  // the step-by-step calculation (clickable values) exists for the line nearest 100 % speed only
+  const resK = colsOf(resCols).map((q, i) => (i === 0 ? { ...q, text: true } : ln === rated ? q : { ...q, calc: undefined }));
 
-  const results = () => <>
-    <Kpis items={kpis} />
-    <Toc items={[["pt-acc", "Acceptance"], ["pt-cond", "Test conditions"], ["pt-lines", "Results per speed line"], ["pt-dev", "Deviation from prediction"]]} />
-    {s.acceptance?.checks?.length > 0 && <div className="card" id="pt-acc"><h3>API 617 acceptance · {fmt((s.acceptance.line ?? 1) * 100, 0)} % line ({s.acceptance.basis})</h3>
-      <Table rows={s.acceptance.checks} rowClass={(q) => (q.status === "fail" ? "fail" : "")} cols={[["Check", (q) => q.check.split(" (")[0]], ["Criterion", (q) => tidy(q.check.match(/\((.*)\)/)?.[1] ?? "")],
-        ["Guarantee", (q) => q.guarantee], ["Test", (q) => q.test], ["Unit", (q) => accUnit(q)], ["Deviation %", (q) => q.deviation_pct, 2], ["Result", (q) => <StatusWord s={q.status} />]]} />
-      <p className="muted small">Test values are the converted test points interpolated at the guarantee flow {g ? `${fmt(g, 0)} m³/h` : ""}. Click a test value to see the calculation.</p></div>}
-    <div className="grid" id="pt-cond" style={{ marginTop: 14 }}>
-      <div className="card"><h3>Specified vs test conditions{d.sections.length > 1 ? ` · section ${s.spec.section}` : ""}</h3>
-        {sel ? <table className="t small"><thead><tr><th>Item</th><th className="n">Specified</th><th className="n">Test</th></tr></thead><tbody>
-          {([["Gas", "process gas", d.test_type === 2 ? sel.gas : "process gas"], ["Molecular weight kg/kmol", fmt(s.spec.mw, 2), fmt(sel.mw, 2)], ["Inlet flow m³/h", fmt(s.spec.qv * 3600, 0), fmt(sel.qv_m3_h, 0)],
-            ["p1 / p2 bara", `${fmt(s.spec.P1 / 1e5, 2)} / ${fmt(s.spec.P2 / 1e5, 2)}`, `${fmt(sel.P1_bara, 2)} / ${fmt(sel.P2_bara, 2)}`],
-            ["t1 / t2 °C", `${fmt(s.spec.T1 - 273.15, 1)} / ${fmt(s.spec.T2 - 273.15, 1)}`, `${fmt(sel.T1_c, 1)} / ${fmt(sel.T2_c, 1)}`],
-            ["Head kJ/kg", fmt(s.spec.head / 1e3, 2), fmt(sel.head_kj_kg, 2)], ["Power kW", fmt(s.spec.power_kw, 0), fmt(sel.power_kw, 0)], ["Speed rpm", fmt(s.spec.N, 0), fmt(sel.N_rpm, 0)],
-            ["Machine Mach", fmt(s.spec.mach, 4), fmt(sel.mach, 4)], ["Machine Reynolds", Number(s.spec.reynolds).toExponential(2), Number(sel.reynolds).toExponential(2)],
-            ["Flow coefficient", fmt(s.spec.phi, 4), fmt(sel.phi, 4)], ["Volume ratio", fmt(s.spec.rv, 4), fmt(sel.rv, 4)]] as string[][]).map(([a, b, x], k) =>
-            <tr key={a}><td>{a}</td><td className="n">{b}</td><td className="n"><Val label={a} row={k}>{x}</Val></td></tr>)}</tbody></table> : <p className="muted">No feasible combination.</p>}</div>
-      {s.gas_properties && <div className="card"><h3>Gas properties at the inlet</h3><table className="t small"><thead><tr><th>Property</th><th className="n">Specified</th><th className="n">Test</th></tr></thead>
-        <tbody>{([["P / T", (g_: Json) => `${fmt(g_.P_bara, 2)} bara / ${fmt(g_.T_c, 1)} °C`], ["Molecular weight kg/kmol", (g_: Json) => fmt(g_.mw, 2)], ["Compressibility Z", (g_: Json) => fmt(g_.z, 4)],
-          ["Isentropic exponent k", (g_: Json) => fmt(g_.k, 4)], ["cp kJ/(kg K)", (g_: Json) => fmt(g_.cp / 1e3, 4)], ["Density kg/m³", (g_: Json) => fmt(g_.rho, 3)],
-          ["Speed of sound m/s", (g_: Json) => fmt(g_.sound, 1)], ["Viscosity µPa s", (g_: Json) => fmt(g_.mu * 1e6, 3)]] as [string, (g_: Json) => string][]).map(([l, fn]) =>
-          <tr key={l}><td>{l}</td><td className="n">{fn(s.gas_properties.specified)}</td><td className="n">{fn(s.gas_properties.test)}</td></tr>)}</tbody></table></div>}
+  // ------------------------------------------------------------ tab: results
+  const condRows: [string, string, string][] = sel ? [["Gas", "process gas", d.test_type === 2 ? sel.gas : "process gas"], ["Molecular weight kg/kmol", kfmt(s.spec.mw, 2), kfmt(sel.mw, 2)],
+    ["Inlet flow m³/h", kfmt(s.spec.qv * 3600, 0), kfmt(sel.qv_m3_h, 0)], ["p1 / p2 bara", `${kfmt(s.spec.P1 / 1e5, 2)} / ${kfmt(s.spec.P2 / 1e5, 2)}`, `${kfmt(sel.P1_bara, 2)} / ${kfmt(sel.P2_bara, 2)}`],
+    ["t1 / t2 °C", `${kfmt(s.spec.T1 - 273.15, 1)} / ${kfmt(s.spec.T2 - 273.15, 1)}`, `${kfmt(sel.T1_c, 1)} / ${kfmt(sel.T2_c, 1)}`],
+    ["Head kJ/kg", kfmt(s.spec.head / 1e3, 2), kfmt(sel.head_kj_kg, 2)], ["Power kW", kfmt(s.spec.power_kw, 0), kfmt(sel.power_kw, 0)], ["Speed rpm", kfmt(s.spec.N, 0), kfmt(sel.N_rpm, 0)],
+    ["Machine Mach", kfmt(s.spec.mach, 4), kfmt(sel.mach, 4)], ["Machine Reynolds", Number(s.spec.reynolds).toExponential(2), Number(sel.reynolds).toExponential(2)],
+    ["Flow coefficient", kfmt(s.spec.phi, 4), kfmt(sel.phi, 4)], ["Volume ratio", kfmt(s.spec.rv, 4), kfmt(sel.rv, 4)]] : [];
+  const results = () => <div className="kscroll">
+    <ErrLine text={err} />{busyLine}
+    <KpiStrip items={kpis} />
+    {s.acceptance?.checks?.length > 0 && <ResultTable testid="pt-acceptance" title="API 617 acceptance" sub={`${kfmt((s.acceptance.line ?? 1) * 100, 0)} % line (${s.acceptance.basis})`}
+      rows={s.acceptance.checks} mark={(q) => markOf(q.status)} cols={[{ key: "c", label: "Check", get: (q) => q.check.split(" (")[0], text: true },
+        { key: "cr", label: "Criterion", get: (q) => tidy(q.check.match(/\((.*)\)/)?.[1] ?? ""), text: true, cls: () => "wrap" },
+        { key: "g", label: "Guarantee", get: (q) => q.guarantee, nd: 1, calc: "Guarantee" }, { key: "t", label: "Test", get: (q) => q.test, nd: 1, calc: "Test" },
+        { key: "u", label: "Unit", get: (q) => accUnit(q), text: true, cls: () => "mut" }, { key: "d", label: "Deviation", get: (q) => q.deviation_pct, unit: "%", nd: 2, calc: "Deviation %" }]}
+      foot={<span>Test values are the converted test points interpolated at the guarantee flow{g ? ` ${kfmt(g, 0)} m³/h` : ""}. Click a test value to see the calculation.</span>} />}
+    <div className="krow">
+      {sel ? <ResultTable title="Specified vs test conditions" sub={d.sections.length > 1 ? `Section ${s.spec.section}` : undefined} rows={condRows} cols={[
+        { key: "a", label: "Item", get: (q) => q[0], text: true }, { key: "b", label: "Specified", get: (q) => q[1], text: false },
+        { key: "c", label: "Test", get: (q, k) => <Val label={q[0]} row={k}>{q[2]}</Val>, text: false, csv: (q) => q[2] }]} />
+        : <Panel title="Specified vs test conditions"><p className="kc3note">No feasible combination.</p></Panel>}
+      {s.gas_properties && <ResultTable title="Gas properties at the inlet" rows={([["P / T", (g_: Json) => `${kfmt(g_.P_bara, 2)} bar(a) / ${kfmt(g_.T_c, 1)} °C`], ["Molecular weight kg/kmol", (g_: Json) => kfmt(g_.mw, 2)],
+        ["Compressibility Z", (g_: Json) => kfmt(g_.z, 4)], ["Isentropic exponent k", (g_: Json) => kfmt(g_.k, 4)], ["cp kJ/(kg K)", (g_: Json) => kfmt(g_.cp / 1e3, 4)], ["Density kg/m³", (g_: Json) => kfmt(g_.rho, 3)],
+        ["Speed of sound m/s", (g_: Json) => kfmt(g_.sound, 1)], ["Viscosity µPa s", (g_: Json) => kfmt(g_.mu * 1e6, 3)]] as [string, (g_: Json) => string][])}
+        cols={[{ key: "l", label: "Property", get: (q) => q[0], text: true }, { key: "s", label: "Specified", get: (q) => q[1](s.gas_properties.specified), text: false },
+          { key: "t", label: "Test", get: (q) => q[1](s.gas_properties.test), text: false }]} />}
     </div>
-    {sel?.checks && <div className="card" style={{ marginTop: 14 }}><h3>Permissible deviations · PTC 10 {d.test_type === 2 ? "Table 3-2.1-2 + stand limits" : "Table 3-1"}</h3>
-      <Table rows={sel.checks} rowClass={(q) => (q.pass ? "" : "fail")} cols={[["Item", (q) => simUnit(q.check)], ["Limit", (q) => tidy(q.limit)], ["Value", (q) => q.value, 3],
-        ["Result", (q) => <StatusWord s={q.pass ? "pass" : "fail"} />]]} /></div>}
-    {lines.length > 0 && <div className="card" id="pt-lines" style={{ marginTop: 14 }}><h3>Results, uncertainty and similarity per point</h3>
-      <SubTabs items={lines.map((l) => [l.speed_frac.toFixed(3), `${fmt(l.speed_frac * 100, 0)} % speed`])} value={ln.speed_frac.toFixed(3)} onChange={setLineSel} />
-      <p className="small muted">Test {fmt(ln.N_test_rpm, 0)} rpm (specified {fmt(ln.N_sp_rpm, 0)} rpm).{ln !== rated && " The step-by-step calculation is shown for the line nearest 100 % speed."}</p>
-      {ln === rated ? <Table rows={lnOk} cols={resCols} /> : <PlainTable rows={lnOk} cols={resCols} />}
-      {ln.results.some((r: Json) => r.error) && <p className="error small">{ln.results.filter((r: Json) => r.error).map((r: Json) => `${r.point}: ${r.error}`).join("; ")}</p>}
-      <h4 style={{ marginTop: 14 }}>Similarity and stability (each point against its equivalent specified point)</h4>
-      <PlainTable rows={lnOk} cols={simCols} />
-      <p className="muted small">rv: test volume ratio over the converted (specified-gas) volume ratio; Mach and Reynolds against the specified machine at the equivalent speed.
-        ψ: polytropic work coefficient Hp / U². Stability: fluctuation of each reading against the PTC 10 limits (hover).</p></div>}
-    {s.deviation?.length > 0 && <div className="card" id="pt-dev" style={{ marginTop: 14 }}><h3>Deviation from prediction at each line's guarantee-equivalent flow</h3>
-      <div className="scroll"><table className="t small"><thead><tr><th>Line</th><th className="n">Flow<span className="u">m³/h</span></th><th className="n">Head test / predicted<span className="u">kJ/kg</span></th>
-        <th className="n">Head Δ<span className="u">%</span></th><th className="n">ηp test / predicted<span className="u">%</span></th><th className="n">ηp Δ<span className="u">points</span></th>
-        <th className="n">Power test / predicted<span className="u">kW</span></th><th className="n">Power Δ<span className="u">%</span></th><th className="n">p2 Δ<span className="u">%</span></th></tr></thead>
-        <tbody>{s.deviation.map((x: Json) => <tr key={x.speed_frac}><td>{fmt(x.speed_frac * 100, 0)} %</td><td className="n">{fmt(x.qv_m3_h, 0)}</td>
-          <td className="n">{fmt(x.head_kj_kg.test, 1)} / {fmt(x.head_kj_kg.predicted, 1)}</td><td className="n">{pct(x.head_kj_kg.deviation_pct)}</td>
-          <td className="n">{fmt(x.eta_p.test, 2)} / {fmt(x.eta_p.predicted, 2)}</td><td className="n">{fmt(x.eta_p.test - x.eta_p.predicted, 2)}</td>
-          <td className="n">{fmt(x.shaft_power_kw.test, 0)} / {fmt(x.shaft_power_kw.predicted, 0)}</td><td className="n">{pct(x.shaft_power_kw.deviation_pct)}</td>
-          <td className="n">{pct(x.P2_bara.deviation_pct)}</td></tr>)}</tbody></table></div></div>}
-  </>;
-
-  const SUBS: [string, string][] = [["design", "Test design"], ["log", "Test log"], ["coast", "Coast-down"], ["tags", "Instrument tags & report data"]];
-  const inputs = () => <>
-    <SubTabs items={SUBS} value={sub} onChange={setSub} />
-    {sub === "design" && <>
-      <div className="grid">
-        <div className="card"><h3>Test basis</h3>
-          <div className="seg" style={{ marginBottom: 10 }}>{[1, 2].map((t) => <button key={t} className={opt.test_type === t ? "on" : ""} onClick={() => upd({ test_type: t })}>
-            Type {t} · {t === 1 ? "specified gas" : "substitute test gas"}</button>)}</div>
-          <table className="t small"><tbody>
-            <tr><td>Head / efficiency method</td><td><select className="inp" aria-label="Head / efficiency method" value={opt.method} onChange={(e) => upd({ method: e.target.value })}>
-              {METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td></tr>
-            {([["test_suction_temperature_c", "Test suction temperature °C"], ["max_test_temperature_c", "Stand max discharge temperature °C"], ["test_driver_kw", "Test driver power kW (blank = contract)"],
-              ["max_test_pressure_bara", "Loop max pressure bara (blank = max discharge)"], ["critical_margin_pct", "Critical-speed margin %"], ["speed_adjust_pct", "Speed adjustment % (API 617 8.3.5.5)"]] as [string, string][]).map(([k, l]) =>
-              <tr key={k}><td>{l}</td><td><input className="inp" aria-label={l} type="number" defaultValue={opt[k] ?? ""} onBlur={(e) => upd({ [k]: e.target.value === "" ? undefined : Number(e.target.value) })} /></td></tr>)}
-            <tr><td>Suction pressures to screen bara</td><td><input className="inp" aria-label="Suction pressures to screen bara" defaultValue={(opt.test_suction_pressures_bara ?? [1.2, 3, 5, 8, 12]).join(", ")}
-              onBlur={(e) => upd({ test_suction_pressures_bara: e.target.value.split(/[ ,;]+/).map(Number).filter((x) => x > 0) })} /></td></tr>
-            <tr><td>Reynolds-number correction</td><td><label><input type="checkbox" checked={opt.reynolds_correction !== false} onChange={(e) => upd({ reynolds_correction: e.target.checked })} /> apply PTC 10 RA / RB correction</label></td></tr>
-            {([["balance_leak_pct", "Balance-piston leakage % of flow (vendor)"], ["seal_leak_kg_s", "Dry gas seal primary vent leakage kg/s"], ["casing_od_m", "Casing OD m (heat loss, blank = estimate)"],
-              ["casing_length_m", "Casing length m (blank = estimate)"], ["ambient_c", "Ambient temperature °C"]] as [string, string][]).map(([k, l]) =>
-              <tr key={k}><td>{l}</td><td><input className="inp" aria-label={l} type="number" step="any" defaultValue={opt[k] ?? ""} onBlur={(e) => upd({ [k]: e.target.value === "" ? undefined : Number(e.target.value) })} /></td></tr>)}
-          </tbody></table>
-          {sel && d.test_type === 2 && <p className="small">Test speed <input className="inp" aria-label="Test speed rpm" style={{ width: 110 }} type="number" defaultValue={Math.round(sel.N_rpm)} key={sel.N_rpm}
-            onBlur={(e) => { const N = Number(e.target.value); if (Math.abs(N - sel.N_rpm) > 1) upd({ selection: { ...(opt.selection ?? {}), [secKey]: { gas: sel.gas, P1_bara: sel.P1_bara, N_rpm: N } } }); }} /> rpm
-            <span className="muted"> · set your own speed; the volume ratio then follows and is re-checked</span></p>}</div>
-        <div className="card"><h3>Scope and test basis</h3><p className="small">{d.scope}</p>
-          <table className="t small"><tbody><tr><td>Gas property method</td><td>{d.property_method}</td></tr><tr><td>Head / efficiency method</td><td>{METHODS.find(([k]) => k === d.method)?.[1]}</td></tr>
-            <tr><td>Reynolds correction</td><td>{d.reynolds_correction ? "applied (PTC 10 RA / RB)" : "not applied"}</td></tr></tbody></table>
-          {d.test_type === 1 && <><h3 style={{ marginTop: 14 }}>Type 1 test conditions</h3><table className="t small"><tbody>
-            {([["P1_bara", "Test suction pressure bara"], ["T1_c", "Test suction temperature °C"], ["N_rpm", "Test speed rpm"], ["mw", "Test gas molecular weight kg/kmol"]] as [string, string][]).map(([k, l]) =>
-              <tr key={k}><td>{l}</td><td><input className="inp" aria-label={l} type="number" defaultValue={opt.type1?.[k] ?? ""} placeholder="specified" onBlur={(e) =>
-                upd({ type1: { ...(opt.type1 ?? {}), [k]: e.target.value === "" ? undefined : Number(e.target.value) } })} /></td></tr>)}</tbody></table></>}</div>
-      </div>
-      {d.test_type === 2 && <div className="card" style={{ marginTop: 14 }}><h3>All test-gas combinations · click a row to use it</h3>
-        <div className="scroll" style={{ maxHeight: 520 }}><table className="t small"><thead><tr><th>Gas</th><th className="n">p1<span className="u">bara</span></th><th className="n">Speed<span className="u">rpm</span></th>
-          <th className="n">p2<span className="u">bara</span></th><th className="n">t2<span className="u">°C</span></th><th className="n">Power<span className="u">kW</span></th><th className="n">ΔMach</th><th className="n">Re ratio</th><th>Result</th></tr></thead>
-          <tbody>{s.combinations.map((q: Json, i: number) => <tr key={i} className={sel && q.gas === sel.gas && q.P1_bara === sel.P1_bara ? "sel" : ""} style={{ cursor: q.N_rpm ? "pointer" : undefined }}
-            onClick={() => q.N_rpm && choose(q)}><td>{q.gas}</td><td className="n">{fmt(q.P1_bara, 1)}</td><td className="n">{fmt(q.N_rpm, 0)}</td><td className="n">{fmt(q.P2_bara, 2)}</td>
-            <td className="n">{fmt(q.T2_c, 0)}</td><td className="n">{fmt(q.power_kw, 0)}</td><td className="n">{q.mach !== undefined ? fmt(q.mach - s.spec.mach, 3) : "–"}</td>
-            <td className="n">{q.reynolds ? fmt(q.reynolds / s.spec.reynolds, 3) : "–"}</td><td>{q.qualified ? <StatusWord s="pass" /> : <span className="small muted">{q.reason}</span>}</td></tr>)}</tbody></table></div>
-        <p className="muted small">Each gas is matched to the specified volume ratio and flow coefficient; the speed follows from equal head coefficient. Rejected: Mach / Reynolds outside
-          PTC 10 limits, discharge temperature, pressure or power beyond the stand, speed range near a critical, or two-phase at suction.</p></div>}
+    {sel?.checks && <ResultTable title="Permissible deviations" sub={`PTC 10 ${d.test_type === 2 ? "Table 3-2.1-2 + stand limits" : "Table 3-1"}`} rows={sel.checks} mark={(q) => (q.pass ? "ok" : "fail")}
+      cols={[{ key: "i", label: "Item", get: (q) => simUnit(q.check), text: true }, { key: "l", label: "Limit", get: (q) => tidy(q.limit), text: true }, { key: "v", label: "Value", get: (q) => q.value, nd: 3 }]} />}
+    {lines.length > 0 && ln && <>
+      <ResultTable testid="pt-points" title="Results and uncertainty per point" sub={`Test ${kfmt(ln.N_test_rpm, 0)} rpm (specified ${kfmt(ln.N_sp_rpm, 0)} rpm)${ln !== rated ? " · the step-by-step calculation is shown for the line nearest 100 % speed" : ""}`}
+        rows={lnOk} cols={resK} tools={<Seg value={ln.speed_frac.toFixed(3)} label="Speed line" onChange={setLineSel} items={lines.map((l) => [l.speed_frac.toFixed(3), `${fmt(l.speed_frac * 100, 0)} %`] as [string, string])} />}
+        foot={ln.results.some((r: Json) => r.error) ? <span className="x">{ln.results.filter((r: Json) => r.error).map((r: Json) => `${r.point}: ${r.error}`).join("; ")}</span> : undefined} />
+      <ResultTable title="Similarity and stability" sub="Each point against its equivalent specified point" rows={lnOk}
+        mark={(r) => (r.stable && Object.values(r.similarity_ok ?? {}).every(Boolean) ? "ok" : "fail")} cols={[
+          { key: "p", label: "Point", get: (r) => `${r.point}${r.surge ? " · surge" : ""}`, text: true }, { key: "phi", label: "φ ratio", get: (r) => r.similarity.phi, nd: 3 },
+          { key: "psi", label: "ψ ratio", get: (r) => r.similarity.psi, nd: 3 }, { key: "rv", label: "rv ratio", get: (r) => r.similarity.rv, nd: 4 }, { key: "m", label: "ΔMm", get: (r) => r.similarity.mach, nd: 4 },
+          { key: "re", label: "Rem ratio", get: (r) => r.similarity.re, nd: 3 },
+          { key: "sim", label: "Similarity", get: (r) => <StatusMark s={Object.values(r.similarity_ok ?? {}).every(Boolean) ? "pass" : "fail"} />, text: true, csv: (r) => (Object.values(r.similarity_ok ?? {}).every(Boolean) ? "pass" : "fail") },
+          { key: "hl", label: "Heat loss", get: (r) => (r.test.heat_loss_estimated ? `${kfmt(r.test.heat_loss_kw, 2)} est.` : r.test.heat_loss_kw), unit: "kW", nd: 2 },
+          { key: "rf", label: "Re correction factor", get: (r) => r.converted.re_factor, nd: 4 },
+          { key: "st", label: "Stability", text: true, csv: (r) => (r.stable ? "pass" : "fail"),
+            get: (r) => <span title={r.stability?.map((x: Json) => `${x.item} ${fmt(x.value, 2)} / ${x.limit} %`).join("\n")}><StatusMark s={r.stable ? "pass" : "fail"} /></span> }]}
+        foot={<span>rv: test volume ratio over the converted (specified-gas) volume ratio; Mach and Reynolds against the specified machine at the equivalent speed. ψ: polytropic work coefficient Hp / U².
+          Stability: fluctuation of each reading against the PTC 10 limits (hover).</span>} />
     </>}
-    {sub === "log" && <div className="card"><h3>Test log{d.sections.length > 1 ? ` · section ${s.spec.section}` : ""}</h3>
-      {s.simulated ? <p className="small"><StatusWord s="review" /> Simulated example readings (predicted curve on the test gas with a small machine deviation and instrument scatter).{" "}
-        <button className="btn" onClick={editable}>Edit as measured log</button></p> : <p className="small"><StatusWord s="pass" /> Measured log in use.{" "}
-        <button className="btn" onClick={() => load()}>Recalculate</button> <button className="btn" onClick={() => { const l = { ...logs }; delete l[secKey]; setLogs(l); load(opt, l); }}>Back to example</button></p>}
-      <p><button className="btn" onClick={exportCSV}>Export CSV</button> <button className="btn" onClick={() => fileRef.current?.click()}>Import CSV</button>
-        <input ref={fileRef} type="file" accept=".csv,.txt" hidden onChange={(e) => e.target.files?.[0] && importCSV(e.target.files[0])} />
-        <span className="muted small"> CSV columns: speed_frac, {COLS.map(([k]) => k).join(", ")}, surge · fluctuation = max − min over the reading period</span></p>
-      {lines.map((l: Json) => { const fr = l.speed_frac.toFixed(3); const rows = s.simulated ? l.readings : (logs[secKey]?.[fr] ?? l.readings); return <div key={fr} style={{ marginBottom: 12 }}>
-        <b>{fmt(l.speed_frac * 100, 0)} % speed · test {fmt(l.N_test_rpm, 0)} rpm (specified {fmt(l.N_sp_rpm, 0)} rpm)</b>
-        <div className="scroll"><table className="t small"><thead><tr>{COLS.map(([k, tk, u]) => <th key={k} className="n" title={k}>{tk ? T(tk) : ""}<br /><span className="muted">{u}</span></th>)}<th>Surge</th></tr></thead>
-          <tbody>{rows.map((r: Json, i: number) => <tr key={i}>{COLS.map(([k]) => <td key={k} className="n">{s.simulated ? (k === "point" ? r[k] : r[k] == null ? "–" : fmt(r[k], k.startsWith("p") ? 4 : 2)) :
-            <input className="inp" aria-label={k} style={{ width: 82 }} defaultValue={r[k]} onBlur={(e) => setCell(fr, i, k, e.target.value)} />}</td>)}<td>{r.surge ? "yes" : ""}</td></tr>)}</tbody></table></div></div>; })}
-    </div>}
-    {sub === "coast" && s.coastdown && <div className="card"><h3>Coast-down (rundown tank check) <StatusWord s={s.coastdown.status} /></h3>
-      <LiveChart xl="Time (s)" yl="Speed (rpm)" h={180} legend={false} series={[{ x: s.coastdown.trace.map((p: number[]) => p[0]), y: s.coastdown.trace.map((p: number[]) => p[1]), color: "#0b5cad", fill: true }]} />
-      <p className="small">Predicted {fmt(s.coastdown.predicted_s, 0)} s (train inertia {fmt(s.coastdown.inertia_kgm2, 2)} kg·m² at the compressor). Measured{" "}
-        <input className="inp" aria-label="Measured coast-down s" style={{ width: 80 }} type="number" defaultValue={opt.coastdown_measured_s ?? ""} onBlur={(e) => upd({ coastdown_measured_s: e.target.value === "" ? undefined : Number(e.target.value) })} /> s ·
-        rundown tank time <input className="inp" aria-label="Rundown tank time s" style={{ width: 80 }} type="number" defaultValue={opt.rundown_tank_s ?? ""} onBlur={(e) => upd({ rundown_tank_s: e.target.value === "" ? undefined : Number(e.target.value) })} /> s</p></div>}
-    {sub === "tags" && <TagsPanel project={c.project} setProject={c.setProject} groups={["process", "seal gas", "speed", "lube oil"]} />}
-  </>;
+    {s.deviation?.length > 0 && <ResultTable title="Deviation from prediction" sub="At each line's guarantee-equivalent flow" rows={s.deviation} cols={[
+      { key: "l", label: "Line", get: (x) => `${fmt(x.speed_frac * 100, 0)} %`, text: true }, { key: "q", label: "Flow", get: (x) => x.qv_m3_h, unit: "m³/h", nd: 0 },
+      { key: "ht", label: "Head test", get: (x) => x.head_kj_kg.test, unit: "kJ/kg", nd: 1 }, { key: "hp", label: "Head predicted", get: (x) => x.head_kj_kg.predicted, unit: "kJ/kg", nd: 1 },
+      { key: "hd", label: "Head Δ", get: (x) => x.head_kj_kg.deviation_pct, unit: "%", nd: 2 }, { key: "et", label: "ηp test", get: (x) => x.eta_p.test, unit: "%", nd: 2 },
+      { key: "ep", label: "ηp predicted", get: (x) => x.eta_p.predicted, unit: "%", nd: 2 }, { key: "ed", label: "ηp Δ", get: (x) => x.eta_p.test - x.eta_p.predicted, unit: "points", nd: 2 },
+      { key: "wt", label: "Power test", get: (x) => x.shaft_power_kw.test, unit: "kW", nd: 0 }, { key: "wp", label: "Power predicted", get: (x) => x.shaft_power_kw.predicted, unit: "kW", nd: 0 },
+      { key: "wd", label: "Power Δ", get: (x) => x.shaft_power_kw.deviation_pct, unit: "%", nd: 2 }, { key: "pd", label: "p2 Δ", get: (x) => x.P2_bara.deviation_pct, unit: "%", nd: 2 }]} />}
+  </div>;
 
-  const loopTab = () => <>
-    {lines.length ? <div className="card"><h3>Closed test loop · 2.5D, gas coloured by temperature</h3><LoopAnim key={`${secKey}-${sel?.gas}-${sel?.N_rpm}`} s={s} d={d} T={T} spec={spec} /></div>
-      : <p className="muted">No test points to animate.</p>}
-    <div className="grid" style={{ marginTop: 14 }}>
-      <div className="card"><h3>Procedure</h3><ol className="small">{d.procedure.map((x: string, i: number) => <li key={i}>{tidy(x)}</li>)}</ol></div>
-      <div className="card"><h3>Instruments</h3><table className="t small"><thead><tr><th>Instrument</th><th>Parameter</th><th>Accuracy</th><th>Quantity</th></tr></thead>
-        <tbody>{d.instruments.map((r: string[]) => <tr key={r[0]}>{r.map((x, k) => <td key={k}>{tidy(x)}</td>)}</tr>)}</tbody></table>
-        <h3 style={{ marginTop: 14 }}>Stability limits per point</h3><table className="t small"><tbody>{d.stability.map((r: string[]) => <tr key={r[0]}><td>{r[0]}</td><td>{tidy(r[1])}</td></tr>)}</tbody></table></div>
+  // ------------------------------------------------------------ tab: test design & log
+  const num = (k: string, label: string, unit: string, nd: number, hint?: string, nullable = true, placeholder?: string) =>
+    <Field key={k} label={label} value={opt[k] ?? null} unit={unit} nd={nd} nullable={nullable} placeholder={placeholder} hint={hint} onChange={(v) => upd({ [k]: und(v) })} />;
+  const t1 = (k: string, label: string, unit: string, nd: number) => <Field key={k} label={label} value={opt.type1?.[k] ?? null} unit={unit} nd={nd} nullable placeholder="specified"
+    onChange={(v) => upd({ type1: { ...(opt.type1 ?? {}), [k]: und(v) } })} />;
+  const inputs = () => <SplitLayout page="perftest" left={
+    <InputsPanel page="perftest">
+      <Fold id="basis" title="Test basis" help="c3-pt-basis" meta={<span>Type {d.test_type}</span>}>
+        <Field label="Test type" value={String(opt.test_type)} options={[["1", "Type 1 · specified gas"], ["2", "Type 2 · substitute test gas"]]} onChange={(v) => upd({ test_type: Number(v) })} />
+        <Field label="Head / efficiency method" value={opt.method} options={METHODS} onChange={(v) => upd({ method: v })} />
+        <Field label="Reynolds-number correction" value={opt.reynolds_correction !== false} kind="bool" hint="PTC 10 RA / RB correction" onChange={(v) => upd({ reynolds_correction: !!v })} />
+        {num("speed_adjust_pct", "Speed adjustment", "%", 1, "API 617 8.3.5.5", false)}
+        {sel && d.test_type === 2 && <Field label="Test speed" value={sel.N_rpm} unit="rpm" nd={0} hint="Set your own speed; the volume ratio then follows and is re-checked"
+          onChange={(v) => { const N = Number(v); if (v != null && Math.abs(N - sel.N_rpm) > 1) upd({ selection: { ...(opt.selection ?? {}), [secKey]: { gas: sel.gas, P1_bara: sel.P1_bara, N_rpm: N } } }); }} />}
+      </Fold>
+      <Fold id="stand" title="Test stand" help="c3-pt-basis">
+        {num("test_suction_temperature_c", "Test suction temperature", "°C", 1, undefined, false)}
+        {num("max_test_temperature_c", "Stand max discharge temperature", "°C", 0, undefined, false)}
+        {num("test_driver_kw", "Test driver power", "kW", 0, "Blank: the contract driver", true, "contract")}
+        {num("max_test_pressure_bara", "Loop max pressure", "bar(a)", 1, "Blank: the maximum discharge pressure", true, "max discharge")}
+        {num("critical_margin_pct", "Critical-speed margin", "%", 0, undefined, false)}
+        <BlurText label="Suction pressures to screen" value={(opt.test_suction_pressures_bara ?? [1.2, 3, 5, 8, 12]).join(", ")} hint="bar(a), separated by commas"
+          onCommit={(v) => { const a = v.split(/[ ,;]+/).map(Number).filter((x) => x > 0); if (a.join() !== (opt.test_suction_pressures_bara ?? [1.2, 3, 5, 8, 12]).join()) upd({ test_suction_pressures_bara: a }); }} />
+      </Fold>
+      <Fold id="losses" title="Leakage and heat loss" help="c3-pt-basis" open={false}>
+        {num("balance_leak_pct", "Balance-piston leakage", "%", 2, "Of the flow (vendor)", false)}
+        {num("seal_leak_kg_s", "Dry gas seal primary vent leakage", "kg/s", 4)}
+        {num("casing_od_m", "Casing OD", "m", 2, "Heat loss; blank = estimate", true, "estimate")}
+        {num("casing_length_m", "Casing length", "m", 2, "Blank = estimate", true, "estimate")}
+        {num("ambient_c", "Ambient temperature", "°C", 1)}
+      </Fold>
+      {d.test_type === 1 && <Fold id="type1" title="Type 1 test conditions" help="c3-pt-basis">
+        {t1("P1_bara", "Test suction pressure", "bar(a)", 2)}{t1("T1_c", "Test suction temperature", "°C", 1)}{t1("N_rpm", "Test speed", "rpm", 0)}{t1("mw", "Test gas molecular weight", "kg/kmol", 2)}
+      </Fold>}
+      {s.coastdown && <Fold id="coast" title="Coast-down" help="c3-pt-coast" meta={<StatusMark s={s.coastdown.status} />}>
+        <Field label="Predicted coast-down" value={s.coastdown.predicted_s} unit="s" nd={0} calc hint={`Train inertia ${kfmt(s.coastdown.inertia_kgm2, 2)} kg·m² at the compressor`} />
+        {num("coastdown_measured_s", "Measured coast-down", "s", 0, undefined, true, "not measured")}
+        {num("rundown_tank_s", "Rundown tank time", "s", 0, undefined, true, "not given")}
+      </Fold>}
+    </InputsPanel>} right={<>
+    <div className="kc3tools"><Seg value={sub} label="Section" onChange={setSub} items={[["design", d.test_type === 2 ? "Test-gas combinations" : "Test design"], ["log", "Test log"], ["coast", "Coast-down"], ["tags", "Instrument tags & report data"]]} />
+      <span style={{ flex: 1 }} />{busyLine}</div>
+    <ErrLine text={err} />
+    {sub === "design" && <>
+      <KvTable title="Scope and test basis" rows={[["Scope", d.scope], ["Gas property method", d.property_method], ["Head / efficiency method", METHODS.find(([k]) => k === d.method)?.[1] ?? d.method],
+        ["Reynolds correction", d.reynolds_correction ? "applied (PTC 10 RA / RB)" : "not applied"]]} />
+      {d.test_type === 2 && <ResultTable testid="pt-combos" title="All test-gas combinations" sub="Click a row to use it" rows={s.combinations} max={520} csvName="ptc10_combinations"
+        sel={(q) => !!sel && q.gas === sel.gas && q.P1_bara === sel.P1_bara} onRow={(q) => q.N_rpm && choose(q)} mark={(q) => (q.qualified ? "ok" : undefined)} dim={(q) => !q.qualified}
+        cols={[{ key: "g", label: "Gas", get: (q) => q.gas, text: true }, { key: "p1", label: "p1", get: (q) => q.P1_bara, unit: "bar(a)", nd: 1 }, { key: "n", label: "Speed", get: (q) => q.N_rpm ?? "–", unit: "rpm", nd: 0 },
+          { key: "p2", label: "p2", get: (q) => q.P2_bara ?? "–", unit: "bar(a)", nd: 2 }, { key: "t2", label: "t2", get: (q) => q.T2_c ?? "–", unit: "°C", nd: 0 }, { key: "w", label: "Power", get: (q) => q.power_kw ?? "–", unit: "kW", nd: 0 },
+          { key: "m", label: "ΔMach", get: (q) => (q.mach !== undefined ? q.mach - s.spec.mach : "–"), nd: 3 }, { key: "re", label: "Re ratio", get: (q) => (q.reynolds ? q.reynolds / s.spec.reynolds : "–"), nd: 3 },
+          { key: "r", label: "Result", get: (q) => (q.qualified ? "qualified" : q.reason), text: true, cls: (q) => (q.qualified ? "" : "mut wrap") }]}
+        foot={<span>Each gas is matched to the specified volume ratio and flow coefficient; the speed follows from equal head coefficient. Rejected: Mach / Reynolds outside PTC 10 limits,
+          discharge temperature, pressure or power beyond the stand, speed range near a critical, or two-phase at suction.</span>} />}
+    </>}
+    {sub === "log" && <>
+      <Panel title={`Test log${d.sections.length > 1 ? ` · section ${s.spec.section}` : ""}`} sub={s.simulated ? <StatusMark s="review" word="simulated example" /> : <StatusMark s="pass" word="measured log in use" />}
+        tools={<>{s.simulated ? <button className="kbtn pri" onClick={editable}>EDIT AS MEASURED LOG</button>
+          : <><button className="kbtn pri" onClick={() => load()}>RECALCULATE</button><button className="kbtn" onClick={() => { const l = { ...logs }; delete l[secKey]; setLogs(l); load(opt, l); }}>BACK TO EXAMPLE</button></>}
+          <button className="kbtn" onClick={exportCSV}>EXPORT CSV</button><button className="kbtn" onClick={() => fileRef.current?.click()}>IMPORT CSV</button>
+          <input ref={fileRef} type="file" accept=".csv,.txt" hidden onChange={(e) => e.target.files?.[0] && importCSV(e.target.files[0])} /></>}>
+        <p className="kc3note">{s.simulated ? "Simulated example readings (predicted curve on the test gas with a small machine deviation and instrument scatter). Edit as measured log copies them into an editable log." : "Edit a reading and leave the cell; Recalculate reduces the log again."}
+          {" "}CSV columns: speed_frac, {COLS.map(([k]) => k).join(", ")}, surge · fluctuation = max − min over the reading period. Values as recorded (not converted).</p>
+      </Panel>
+      {lines.map((l: Json) => { const fr = l.speed_frac.toFixed(3); const rows = s.simulated ? l.readings : (logs[secKey]?.[fr] ?? l.readings);
+        const cols = COLS.map(([k, tk, u]) => ({ key: k, label: k === "point" ? "Point" : tk ? T(tk) : "", unit: k === "point" ? "" : u, text: k === "point", w: k === "point" ? 60 : 70,
+          ...(s.simulated ? { ro: (r: Json) => (k === "point" ? r[k] : r[k] == null ? "–" : kfmt(r[k], k.startsWith("p") ? 4 : 2)) } : {}) }));
+        return <EditGrid key={fr} testid={`pt-log-${fr}`} title={`${fmt(l.speed_frac * 100, 0)} % speed`} sub={`test ${kfmt(l.N_test_rpm, 0)} rpm (specified ${kfmt(l.N_sp_rpm, 0)} rpm)`} rows={rows} onBlur
+          onCell={(i, k, v) => setCell(fr, i, k, v)} cols={[...cols, { key: "surge", label: "Surge", text: true, ro: (r: Json) => (r.surge ? "yes" : "") }]} />; })}
+    </>}
+    {sub === "coast" && (s.coastdown ? <>
+      <Panel title="Coast-down" sub={<>Rundown tank check · <StatusMark s={s.coastdown.status} /></>}>
+        <LiveChart xl="Time (s)" yl="Speed (rpm)" h={200} legend={false} series={[{ x: s.coastdown.trace.map((p: number[]) => p[0]), y: s.coastdown.trace.map((p: number[]) => p[1]), color: "#0b5cad", fill: true }]} />
+      </Panel>
+      <KvTable title="Coast-down" rows={[["Predicted", s.coastdown.predicted_s, "s", 0], ["Train inertia at the compressor", s.coastdown.inertia_kgm2, "kg·m²", 2],
+        ["Measured", s.coastdown.measured_s ?? "not entered", "s", 0], ["Rundown tank time", opt.rundown_tank_s ?? "not entered", "s", 0]]}
+        foot={<span>Enter the measured coast-down and the rundown tank time in the inputs (Coast-down).</span>} />
+    </> : <EmptyState title="No coast-down" text="This test has no coast-down prediction." actions={<span />} />)}
+    {sub === "tags" && <KTagsPanel project={c.project} setProject={c.setProject} groups={["process", "seal gas", "speed", "lube oil"]} />}
+  </>} />;
+
+  // ------------------------------------------------------------ tab: test loop
+  const loopTab = () => <div className="kscroll tpage ptpage kc3anim">
+    {lines.length ? <Panel title="Closed test loop" sub="2.5D, gas coloured by temperature"><LoopAnim key={`${secKey}-${sel?.gas}-${sel?.N_rpm}`} s={s} d={d} T={T} spec={spec} /></Panel>
+      : <EmptyState title="No test points" text="No test points to animate." actions={<span />} />}
+    <div className="krow">
+      <Panel title="Procedure"><Steps items={d.procedure.map((x: string) => tidy(x))} /></Panel>
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <ResultTable title="Instruments" rows={d.instruments} cols={[{ key: "i", label: "Instrument", get: (r) => tidy(r[0]), text: true }, { key: "p", label: "Parameter", get: (r) => tidy(r[1]), text: true },
+          { key: "a", label: "Accuracy", get: (r) => tidy(r[2]), text: true }, { key: "q", label: "Quantity", get: (r) => tidy(r[3]), text: true }]} />
+        <ResultTable title="Stability limits per point" rows={d.stability} cols={[{ key: "i", label: "Reading", get: (r) => r[0], text: true }, { key: "l", label: "Limit", get: (r) => tidy(r[1]), text: true }]} />
+      </div>
     </div>
-  </>;
+  </div>;
 
-  const curvesTab = () => curves && <>
-    <SubTabs items={[["converted", "Converted to specified"], ...(d.speed_adjust_pct ? [["adjusted", `Adjusted speed ${fmt(d.speed_adjust_pct, 1)} %`] as [string, string]] : []), ["test", "As tested (test gas)"]]}
-      value={basis} onChange={setBasis} />
-    <div className="grid">
-      <div className="card"><LiveChart fit title="Polytropic head" xl="Inlet volume flow (m³/h)" yl="Head (kJ/kg)" h={260} series={curves.head} legend={false}
-        markers={g && basis !== "test" ? [{ x: g, y: s.spec.head / 1e3, color: "#c0392b", label: "guarantee" }] : []} /></div>
-      <div className="card"><LiveChart fit title="Polytropic efficiency" xl="Inlet volume flow (m³/h)" yl="ηp (%)" h={260} series={curves.eta} legend={false}
-        markers={g && basis !== "test" ? [{ x: g, y: s.spec.eta * 100, color: "#c0392b", label: "guarantee" }] : []} /></div>
-      <div className="card"><LiveChart fit title="Shaft power" xl="Inlet volume flow (m³/h)" yl="Shaft power (kW)" h={260} series={curves.power} legend={false}
-        hlines={g && basis !== "test" ? [{ y: s.spec.power_kw * 1.04, color: "#c0392b", label: "104 % guarantee power" }] : []}
-        markers={g && basis !== "test" ? [{ x: g, y: s.spec.power_kw, color: "#c0392b", label: "guarantee" }] : []} /></div>
-      <div className="card"><LiveChart fit title="Discharge pressure" xl="Inlet volume flow (m³/h)" yl="p2 (bara)" h={260} series={curves.p2} legend={false}
-        markers={g && basis !== "test" ? [{ x: g, y: s.spec.P2 / 1e5, color: "#c0392b", label: "guarantee" }] : []} /></div>
+  // ------------------------------------------------------------ tab: curves
+  const gm = (y: number) => ({ x: [g], y: [y], name: "Guarantee", mode: "markers", marker: { color: "#C0392B", size: 9, symbol: "diamond" } });
+  const curvesTab = () => curves && <div className="kscroll">
+    <div className="kc3tools"><Seg value={basis} label="Basis" onChange={setBasis} items={[["converted", "Converted to specified"], ...(d.speed_adjust_pct ? [["adjusted", `Adjusted speed ${fmt(d.speed_adjust_pct, 1)} %`] as [string, string]] : []), ["test", "As tested (test gas)"]]} />
+      <span className="kc3note">Dashed: predicted{basis === "test" ? " on the test gas" : " on the specified gas"}. Dots: test points{basis === "test" ? " on the test gas" : " converted by similarity"}.</span></div>
+    <div className="kc3row2">
+      <KChart testid="pt-head" title="Polytropic head" data={[...tracesOf(curves.head), ...(g && basis !== "test" ? [gm(s.spec.head / 1e3)] : [])]} height={300}
+        layout={{ xaxis: { title: "Inlet volume flow Q [m³/h]" }, yaxis: { title: "Polytropic head Hp [kJ/kg]" } }} />
+      <KChart title="Polytropic efficiency" data={[...tracesOf(curves.eta), ...(g && basis !== "test" ? [gm(s.spec.eta * 100)] : [])]} height={300}
+        layout={{ xaxis: { title: "Inlet volume flow Q [m³/h]" }, yaxis: { title: "Polytropic efficiency ηp [%]" } }} />
+      <KChart title="Shaft power" data={[...tracesOf(curves.power), ...(g && basis !== "test" ? [gm(s.spec.power_kw),
+        { x: [Math.min(...lines.flatMap((l: Json) => l.predicted.map((p: Json) => p.qv_m3_h))), Math.max(...lines.flatMap((l: Json) => l.predicted.map((p: Json) => p.qv_m3_h)))],
+          y: [s.spec.power_kw * 1.04, s.spec.power_kw * 1.04], name: "104 % guarantee power", mode: "lines", line: { color: "#C0392B", dash: "dot" } }] : [])]} height={300}
+        layout={{ xaxis: { title: "Inlet volume flow Q [m³/h]" }, yaxis: { title: "Shaft power P [kW]" } }} />
+      <KChart title="Discharge pressure" data={[...tracesOf(curves.p2), ...(g && basis !== "test" ? [gm(s.spec.P2 / 1e5)] : [])]} height={300}
+        layout={{ xaxis: { title: "Inlet volume flow Q [m³/h]" }, yaxis: { title: "Discharge pressure p2 [bar(a)]" } }} />
     </div>
-    <div className="lc-legend">{lines.map((l: Json, i: number) => <span key={i}><i style={{ background: LINE[i % 5] }} />{fmt(l.speed_frac * 100, 0)} % speed</span>)}
-      {basis !== "test" && (s.surge_line ?? []).length > 1 && <span><i style={{ background: "#c0392b" }} />surge line</span>}
-      <span>Dashed: predicted{basis === "test" ? " on the test gas" : " on the specified gas"}. Dots: test points{basis === "test" ? " on the test gas" : " converted by similarity"}.</span></div>
-  </>;
+  </div>;
 
-  const tabs: PageTab[] = [
-    { id: "results", label: "Results", body: frame(results) },
-    { id: "inputs", label: "Inputs / test log", body: frame(inputs) },
-    { id: "checks", label: "Checks", badge: checks.length || "", body: frame(() => <Checks items={checks} />) },
-    { id: "calc", label: "How it is calculated", body: frame(() => <Trace trace={s.trace ?? d.trace} />) },
-    { id: "loop", label: "Test loop", body: frame(loopTab) },
-    { id: "curves", label: "Curves", body: frame(curvesTab) },
-  ];
   return (
-    <div className="tpage ptpage">
+    <KitPage id="perftest">
       <TestPageStyle />
-      <ModulePage title="Performance test (ASME PTC 10)" checks={checks} tabs={tabs}
-        lead="Shop thermodynamic performance test to ASME PTC 10-2022: a Type 1 test on the specified gas or a Type 2 test on a substitute gas, every test-gas combination screened
-          against the similarity limits, the closed test loop, then the test log reduced, converted to the specified conditions and checked against the API 617 acceptance
-          (head 0 % negative, power ≤ 104 %, surge not above prediction)."
-        extra={<>{d?.sections?.length > 1 && <div className="seg">{d.sections.map((x: Json, i: number) => <button key={i} className={si === i ? "on" : ""} onClick={() => setSi(i)}>Section {x.spec.section}</button>)}</div>}
-          <button className="btn primary" disabled={busy || !d} onClick={report}>Download PDF report</button></>} />
-      {d && s?.lines && <div className="capture" aria-hidden="true"><LoopAnim key={`cap-${secKey}-${sel?.gas}-${sel?.N_rpm}`} s={s} d={d} T={T} spec={spec} still svgRef={(e) => { capRef.current = e; }} /></div>}
-      {(s?.trace ?? d?.trace) && <Register traces={[s?.trace ?? d.trace]} />}
-    </div>
+      {(s.trace ?? d.trace) && <Register traces={[s.trace ?? d.trace]} />}
+      {header}{bar}
+      {tab === "inputs" ? inputs() : tab === "loop" ? loopTab() : tab === "curves" ? curvesTab() : tab === "how" ? <div className="kscroll content-06"><Trace trace={s.trace ?? d.trace} /></div> : results()}
+      {s.lines && <div className="capture" aria-hidden="true"><LoopAnim key={`cap-${secKey}-${sel?.gas}-${sel?.N_rpm}`} s={s} d={d} T={T} spec={spec} still svgRef={(e) => { capRef.current = e; }} /></div>}
+    </KitPage>
   );
-}
-
-/** Same look as the common Table, without clickable cells (for rows that have no calculation steps of their own). */
-function PlainTable({ cols, rows }: { cols: [string, (r: Json) => unknown, number?][]; rows: Json[] }) {
-  const numeric = cols.map(([, f]) => rows.some((r) => typeof f(r) === "number"));
-  return <div className="scroll"><table className="t">
-    <thead><tr>{cols.map(([h], j) => { const [n, u] = splitUnit(h); return <th key={h} className={numeric[j] ? "n" : ""}>{n}{u && <span className="u">{u}</span>}</th>; })}</tr></thead>
-    <tbody>{rows.map((r, i) => <tr key={i}>{cols.map(([h, f, nd]) => { const v = f(r);
-      return <td key={h} className={typeof v === "number" ? "n" : ""}>{typeof v === "number" ? fmt(v, nd ?? 1).replace(/^-(0[.,]?0*)$/, "$1") : (v as string) ?? "–"}</td>; })}</tr>)}</tbody>
-  </table></div>;
 }

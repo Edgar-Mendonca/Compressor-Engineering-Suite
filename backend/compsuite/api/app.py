@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from compsuite import APP_NAME, __version__
 from compsuite.api.appinfo import router as appinfo_router
 from compsuite.api.casebook import router as casebook_router
+from compsuite.api.printing import router as printing_router
 from compsuite.api.recovery import router as recovery_router
 from compsuite.core.model import Project
 from compsuite.core.paths import database_path, resource_root
@@ -47,6 +48,7 @@ async def _unexpected(request, exc: Exception):
 app.include_router(appinfo_router)
 app.include_router(casebook_router)
 app.include_router(recovery_router)
+app.include_router(printing_router)
 store = Store(database_path())
 
 # Heavy engineering and reporting modules load on first use (or in the

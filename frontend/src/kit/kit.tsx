@@ -11,6 +11,7 @@ import { pageTab, splitUnit } from "../pages/common";
 import { helpCard } from "../shell/helpui";
 import { isStale, ls, run, setProject, store, type State } from "../store";
 import { registerHelp } from "./khelp";
+import "./khelp_c3";
 import { digitsIn, kfmt, kparse, systemOf, toSI, toShown, unitIn, type System } from "./units";
 import "./kit.css";
 
@@ -437,3 +438,4 @@ export function Skeleton({ caption, rows = 6 }: { caption: ReactNode; rows?: num
     </div>
   );
 }
+import "./khelp_c1";

@@ -294,3 +294,10 @@
 .kfld > .u .kx:hover { color: var(--err-fg); }
 .kaddrow { display: flex; gap: 6px; align-items: center; padding: 6px 0 2px; }
 .kaddrow select { flex: 1; height: 24px; border: 1px solid var(--line3); background: var(--bg2); color: var(--text); font: 12px var(--sans); min-width: 0; }
+/* 0.7.3 (c2): the React island between .content and the kit page fills the page area too, so a short page keeps the stage footer at the
+   bottom and the inputs / results columns scroll inside the window */
+.pgscroll:has(.kpg) > .pgrow > .content > .island:has(> .kpg) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pgscroll:has(.kpg) > .pgrow > .content > .island > .wf-banner { margin: 6px 16px 0; flex: none; }
+.pgscroll:has(.kpg) > .pgrow > .content > .island > .wf-foot { flex: none; }
+/* 0.7.3 (c2): long result columns on the c2 pages scroll as a whole instead of squeezing tables and panels */
+.kpg:is([data-kit=materials], [data-kit=impfea], [data-kit=rotor], [data-kit=bearings], [data-kit=lateral], [data-kit=torsional], [data-kit=dynamics], [data-kit=aux]) :is(.kres, .kscroll) > * { flex-shrink: 0; }

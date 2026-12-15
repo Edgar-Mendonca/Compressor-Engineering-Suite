@@ -20,7 +20,7 @@ const RIBBON: Record<string, Topic> = {
   "g-rotorexp": { t: "Rotor CAD", what: "The rotor as a solid for CAD (STEP, needs CadQuery on the server) or a mesh (STL)." },
   "g-dwgexp": { t: "Export drawings", what: "The drawing set (general arrangement, cross-section, rotor, stator, nozzle schedule) as DXF, DWG or PDF.", how: ["DWG needs the free ODA File Converter (set its path in File › Options)."] },
   "g-3dexp": { t: "Export 3D model", what: "The 3D model as STEP (an assembly of named solids for any CAD program) or STL (a mesh)." },
-  "g-reports": { t: "Reports", what: "The calculation report and the results as files. They are made from the current inputs and results.", how: ["File › Export lists every export in one place; File › Print opens the reports page."] },
+  "g-reports": { t: "Reports", what: "The calculation report and the results as files. They are made from the current inputs and results.", how: ["File › Export lists every export in one place; File › Print (Ctrl+P) prints this view or the whole project, or saves it as PDF."] },
   "g-tests": { t: "Tests", what: "The shop tests of the machine: balancing and overspeed, the API 617 mechanical running test and the ASME PTC 10 performance test, and the optimisation studies." },
   "g-theme": { t: "Look", what: "Theme (Auto follows Windows, Light, Dark), text size and the zoom of the page area.", how: ["The zoom is also on the status bar.", "Ctrl+F1 collapses the ribbon to its tab names."] },
   "g-window": { t: "Window", what: "Parts of the window: the ribbon, the Tell Me box and the dashboard." },

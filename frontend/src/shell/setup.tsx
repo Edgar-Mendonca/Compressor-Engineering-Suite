@@ -8,6 +8,7 @@ import { checksFor, counts } from "../pages/common";
 import { open, run } from "../store";
 import { helpCard } from "./helpui";
 import { ReactPage } from "./ReactPage";
+import { TitleBlockFields } from "./print";
 import { D, S, machineWord } from "./state";
 import { Help, Icon } from "./ui";
 
@@ -125,6 +126,7 @@ export const SetupPanel = () => {
               <b><i>{k() + 1} · </i>{s.label}</b>
               <small>{states()[k()].mark === "miss" || (states()[k()].note && states()[k()].mark !== "ok") ? states()[k()].note : states()[k()].sum}</small>
             </button></li>)}</For></ol>
+        <details class="stbk" data-testid="setup-titleblock"><summary>Project · title block of the printouts</summary><TitleBlockFields /></details>
         <p class="sfoot">Every step can be skipped and reopened at any time.</p>
       </div>
       <div class="sbd" data-testid="setup-body">

@@ -702,6 +702,20 @@ class DrawingSettings(BaseModel):
         return self
 
 
+class ReportInfo(BaseModel):
+    """Title block of the printouts (File › Print, 0.7.3). Blank fields fall back to the drawing title block
+    (company, client, drawn / checked / approved by) and the print date."""
+    document_no: str = Field("", description="Document (calculation) number")
+    doc_revision: str = Field("A", description="Revision of the printout")
+    title: str = Field("", description="Title; blank = the printed views")
+    client: str = ""
+    company: str = ""
+    prepared_by: str = ""
+    checked_by: str = ""
+    approved_by: str = ""
+    date: str = Field("", description="Issue date; blank = the day it is printed")
+
+
 class Project(BaseModel):
     name: str = "Example export gas compressor"
     description: str = "Single-casing centrifugal compressor, preliminary study"
@@ -731,6 +745,7 @@ class Project(BaseModel):
     datasheet: Datasheet = Field(default_factory=Datasheet, description="Performance datasheet: vendor columns and custom lines")
     targets: ProjectTargets = Field(default_factory=ProjectTargets, description="Project targets: surge margin, seal leakage, attention threshold")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
+    report: ReportInfo = Field(default_factory=ReportInfo, description="Title block of the printouts: document number, revision, client, sign-off names")
 
     def design_case(self) -> OperatingCase:
         for c in self.cases:

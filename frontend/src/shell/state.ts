@@ -3,7 +3,7 @@ import { createMemo, createRoot, createSignal } from "solid-js";
 import type { Json } from "../api";
 import { MODULES } from "../modules";
 import { checksFor, counts } from "../pages/common";
-import { geometryDot } from "../pages/drawings";
+import { geometryDot } from "../pages/geodot";
 import { onRunAll, runAllHeld } from "../pages/allcases";
 import { stagesOf, stageOfPage, type StageInfo } from "../workflow";
 import { caseNames, isStale, store, type State } from "../store";

@@ -1,12 +1,17 @@
+// 0.7.3: CFD-lite (view CFD-lite, under Mechanical) on the page kit. Everything of the 0.6 page is kept: the impeller picked, the
+// inlet conditions used, the meridional field (seven quantities, animated particles), the blade-to-blade plan, the blade loading,
+// vaneless diffuser / rotating stall / volute, the return-vane cascade, the checks, the PDF report and the CFD case export.
 import { useEffect, useRef, useState } from "react";
 import { fmt, type Json } from "../api";
 import { Register } from "../components/Calc";
-import { Checks, Kpis, ModulePage, Spinner, Table, Trace, type Kpi } from "./common";
+import { Trace } from "./common";
 import { safeName, saveFrom } from "../files";
 import { LiveChart } from "../components/LiveChart";
 import { ramp } from "../components/feaFields";
 import { svgToPng } from "../components/testTags";
 import type { Ctx } from "./Pages";
+import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, PageHeader, Panel, Skeleton, SplitLayout, usePageTab } from "../kit/kit";
+import { KActs, KNote } from "./kc1";
 
 // CFD-lite (backend aero/cfdlite.py): meridional streamline-curvature field, blade-to-blade loading and plan view,
 // vaneless diffuser / stall / volute, return-vane cascade, checks, report and CFD export. Particles move along the
@@ -103,9 +108,6 @@ const view = (x: Json, r: Json) => {
   const limit = x.check.startsWith("Diffuser inlet angle") ? `must exceed the stall angle ${fmt(r.stator.stall.alpha_crit_deg, 1)} °` : v.limit;
   return { label: v.label, limit, value: v.show(x.value, r), status: (x.status === "pass" ? "pass" : "attention") as "pass" | "attention" };
 };
-// LiveChart draws in a 560-unit box: bigger text so the charts stay readable at half the page width.
-const CHART_CSS = ".cfd-charts .lc-tick{font-size:12.5px}.cfd-charts .lc-label{font-size:13.5px}.cfd-charts .lc-title{font-size:14.5px}";
-const two = { gridTemplateColumns: "repeat(auto-fit, minmax(440px, 1fr))", marginTop: 12 } as const;
 
 export function CfdPage(c: Ctx) {
   const k = c.results?.casings?.[c.casing] ?? c.results?.casings?.[0];
@@ -116,6 +118,9 @@ export function CfdPage(c: Ctx) {
   const [err, setErr] = useState("");
   const svgRef = useRef<SVGSVGElement>(null);
   const t = useClock();
+  const tabs = [{ id: "results", label: "Flow field" }, { id: "loading", label: "Blade loading" }, { id: "diffuser", label: "Diffuser, stall & volute" },
+    { id: "cascade", label: "Return channel" }, { id: "export", label: "Report & export" }, { id: "how", label: "How it is calculated" }];
+  const [tab, setTab] = usePageTab("cfd", tabs);
   const body = { project: c.project, casing: c.casing, impeller: imp };
   useEffect(() => {
     if (!c.results) return;
@@ -123,95 +128,113 @@ export function CfdPage(c: Ctx) {
     fetch("/api/cfd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(async (x) => { if (!x.ok) throw new Error((await x.json()).detail); setR(await x.json()); }).catch((e) => setErr(String(e))).finally(() => setBusy(""));
   }, [c.results, imp]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!c.results) return <p className="muted">Run the analysis first: CFD-lite uses the stage design (impeller geometry, triangles, gas and flow).</p>;
   const imps: Json[] = k?.impellers?.impellers ?? [];
+  const views = r ? r.checks.map((x: Json) => view(x, r)) : [];
+  const checks = views.map((v: Json) => ({ check: v.label, criterion: v.limit.replace(/^limit /, "") || "–", value: v.value, status: v.status, reference: "CFD-lite", module: "cfd" }));
+  const header = <PageHeader crumb={["Mechanical", "Impellers"]} title="CFD-lite" help="cfd" tabs={tabs} tab={tab} onTab={setTab} />;
+  if (!c.results) return <KitPage id="cfd">{header}<CheckBar items={[]} /><div className="kscroll">
+    {c.running ? <Skeleton caption="Running the analysis · the stage design CFD-lite starts from" />
+      : <EmptyState text="CFD-lite uses the stage design (impeller geometry, velocity triangles, gas and flow) of the analysis: run it first, then the stage flow is solved here in seconds." />}</div></KitPage>;
   const name = `${safeName(c.project.name)}_impeller${imp + 1}`;
   const m = r?.meridional, b = r?.blade_to_blade, st = r?.stator, cs = r?.cascade;
   const V = m ? m[field].flat() : [0, 1];
-  const views = r ? r.checks.map((x: Json) => view(x, r)) : [];
-  const checks = views.map((v: Json) => ({ check: v.label, criterion: v.limit, value: v.value, status: v.status, reference: "CFD-lite" }));
-  const wait = busy ? <Spinner text={busy} /> : err ? <div className="error">{err}</div> : null;
-  const need = (f: () => React.ReactNode) => () => <>{wait}{r && f()}</>;
   const g = r?.gas, q = imps[imp];
+  const pickImp = (i: number) => { setImp(i); setR(null); };
+  const nAtt = views.filter((v: Json) => v.status !== "pass").length;
 
-  const results = () => <>
-    <Kpis items={views.map((v: Json): Kpi => [v.label, v.value, v.limit, v.status])} />
-    <div className="grid" style={two}>
-      <div className="card"><h3>A · Meridional field (hub to shroud)</h3>
-        <div className="chips">{FIELDS.map(([f, l]) => <button key={f} className={`chip ${field === f ? "on" : ""}`} onClick={() => setField(f)}>{l.split(" (")[0]}</button>)}</div>
-        <Meridional m={m} field={field} t={t} svgRef={svgRef} />
-        <Bar lo={Math.min(...V)} hi={Math.max(...V)} label={FIELDS.find((f) => f[0] === field)?.[1] ?? ""} /></div>
-      <div className="card"><h3>B · Blade-to-blade (mid-span, relative velocity W)</h3><Plan p={b.plan} t={t} />
-        <p className="muted small">Throat {fmt(b.throat_area_mm2, 0)} mm² · choke margin {fmt(b.choke_margin, 2)} · max diffusion ratio {fmt(b.max_diffusion_ratio, 2)}</p></div>
-    </div>
-  </>;
+  const inputs = (
+    <InputsPanel page="cfd">
+      <Fold id="imp" title="Impeller" help="c1-cfd-imp" meta={<span>{imps.length} in casing</span>}>
+        <Field label="Impeller" value={String(imp)} options={imps.map((x, i) => [String(i), `Impeller ${i + 1} · D2 ${fmt(x.D2_mm, 0)} mm`])} onChange={(v) => pickImp(Number(v))} />
+        {q && <>
+          <Field label="Tip diameter" sym="D₂" value={q.D2_mm} unit="mm" nd={1} calc hint="Impeller design" />
+          <Field label="Exit width" sym="b₂" value={q.b2_mm} unit="mm" nd={2} calc />
+          <Field label="Eye diameter" sym="D₁" value={q.D1_eye_mm} unit="mm" nd={1} calc />
+          <Field label="Blades" sym="z" value={q.blades} kind="int" unit="-" calc />
+        </>}
+      </Fold>
+      <Fold id="inlet" title="Inlet conditions used" help="c1-cfd-inlet" meta={g ? foldMeta(8) : <span>after the solve</span>}>
+        {g ? <>
+          <Field label="Mass flow" sym="ṁ" value={g.mdot} unit="kg/s" nd={3} calc hint="Stage design point" />
+          <Field label="Inlet total pressure" sym="p₀₁" value={g.p01 / 1e5} unit="bar(a)" nd={3} calc />
+          <Field label="Inlet total temperature" sym="T₀₁" value={g.T01 - 273.15} unit="°C" nd={1} calc />
+          <Field label="Inlet density" sym="ρ₁" value={g.rho1} unit="kg/m³" nd={3} calc />
+          <Field label="Compressibility" sym="Z" value={g.Z} unit="-" nd={4} calc />
+          <Field label="Isentropic exponent" sym="k" value={g.k} unit="-" nd={4} calc />
+          <Field label="Gas constant" sym="R" value={g.R} unit="J/(kg·K)" nd={1} calc />
+          <Field label="Stage efficiency" sym="η" value={g.eta * 100} unit="%" nd={1} calc />
+        </> : <p>Shown once the stage flow is solved.</p>}
+        <p>Everything else comes from the analysis run: change it on the Gas, Maps and Impellers pages and run again.</p>
+      </Fold>
+      <Fold id="field" title="Meridional field" help="c1-cfd-field">
+        <Field label="Quantity shown" value={field} options={FIELDS} onChange={(v) => { setField(String(v)); if (tab !== "results") setTab("results"); }} />
+      </Fold>
+    </InputsPanel>
+  );
 
-  const loading = () => <div className="grid cfd-charts" style={two}><style>{CHART_CSS}</style>
-    {Object.entries(b.streamlines).map(([nm, sl]: [string, Json]) => <div className="card" key={nm}>
-      <LiveChart title={`${nm[0].toUpperCase()}${nm.slice(1)} streamline · diffusion ratio ${fmt(sl.diffusion_ratio, 2)}`} xl="Meridional position, leading edge → trailing edge" yl="W (m/s)" h={300}
+  const wait = busy ? <Skeleton caption={busy} rows={3} /> : err ? <KNote kind="err">{err}</KNote> : null;
+  const kpis = r ? <KpiStrip items={views.map((v: Json) => ({ label: v.label, value: v.value, state: v.status === "pass" ? "ok" : "att", sub: v.limit || undefined, calc: "" }))} /> : null;
+  const results = () => <>{kpis}
+    <div className="kc1-two">
+      <Panel title="A · Meridional field" sub="hub to shroud">
+        <div className="kc1-pic"><Meridional m={m} field={field} t={t} svgRef={svgRef} />
+          <Bar lo={Math.min(...V)} hi={Math.max(...V)} label={FIELDS.find((f) => f[0] === field)?.[1] ?? ""} /></div></Panel>
+      <Panel title="B · Blade-to-blade" sub="mid-span, relative velocity W">
+        <div className="kc1-pic"><Plan p={b.plan} t={t} />
+          <p>Throat {fmt(b.throat_area_mm2, 0)} mm² · choke margin {fmt(b.choke_margin, 2)} · max diffusion ratio {fmt(b.max_diffusion_ratio, 2)}</p></div></Panel>
+    </div></>;
+  const loading = () => <div className="kc1-two">
+    {Object.entries(b.streamlines).map(([nm, sl]: [string, Json]) => <Panel key={nm} title={`${nm[0].toUpperCase()}${nm.slice(1)} streamline`} sub={`diffusion ratio ${fmt(sl.diffusion_ratio, 2)}`}>
+      <LiveChart xl="Meridional position, leading edge → trailing edge" yl="W (m/s)" h={300}
         series={[{ x: sl.m_frac, y: sl.W_ss, color: "#c0392b", name: "suction side", width: 1.8 }, { x: sl.m_frac, y: sl.W_ps, color: "#0b5cad", name: "pressure side", width: 1.8 },
-          { x: sl.m_frac, y: sl.W, color: "#7f7f7f", name: "mean", width: 1.2 }]} /></div>)}
-    <div className="card"><h3>Reading the loading</h3>
-      <p className="small">Relative velocity on the suction and pressure sides from the Stanitz blade loading. The diffusion ratio is the peak suction-side velocity over the exit velocity
-        (limit ≤ 2.0); a pressure-side velocity at or below zero means flow reversal. Max diffusion ratio of this impeller: {fmt(b.max_diffusion_ratio, 2)}.</p></div>
+          { x: sl.m_frac, y: sl.W, color: "#7f7f7f", name: "mean", width: 1.2 }]} /></Panel>)}
+    <Panel title="Reading the loading">
+      <p style={{ margin: 0 }}>Relative velocity on the suction and pressure sides from the Stanitz blade loading. The diffusion ratio is the peak suction-side velocity over the exit velocity
+        (limit ≤ 2.0); a pressure-side velocity at or below zero means flow reversal. Max diffusion ratio of this impeller: {fmt(b.max_diffusion_ratio, 2)}.</p></Panel>
   </div>;
-
-  const diffuser = () => <div className="grid cfd-charts" style={two}><style>{CHART_CSS}</style>
-    <div className="card"><LiveChart title={`C · Vaneless diffuser · Cp ${fmt(st.cp_recovery, 2)} · loss ${fmt(st.loss_coefficient, 3)}`} xl="Radius r (mm)" yl="Flow angle α (°)" yr="Pressure recovery Cp" h={300} xr={[st.diffuser[0].r_mm, st.diffuser[st.diffuser.length - 1].r_mm]}
-      series={[{ x: st.diffuser.map((d: Json) => d.r_mm), y: st.diffuser.map((d: Json) => d.alpha_deg), color: "#0b5cad", name: "α", width: 1.8 },
-        { x: st.diffuser.map((d: Json) => d.r_mm), y: st.diffuser.map((d: Json) => d.cp_recovery), color: "#d55e00", name: "Cp", width: 1.8, right: true }]} /></div>
-    <div className="card"><LiveChart title={`Rotating stall: onset at ${st.stall.stall_q_frac ? fmt(st.stall.stall_q_frac * 100, 0) + " %" : "–"} of design flow`} xl="Flow (% of design)" yl="Diffuser inlet angle α2 (°)" h={300}
-      hlines={[{ y: st.stall.alpha_crit_deg, color: "#c0392b", label: `critical angle ${fmt(st.stall.alpha_crit_deg, 1)}°` }]}
-      vlines={st.stall.stall_q_frac ? [{ x: st.stall.stall_q_frac * 100, color: "#c0392b", dash: true, label: "stall onset" }] : []}
-      series={[{ x: st.stall.q_frac.map((x: number) => x * 100), y: st.stall.alpha_deg, color: "#0b5cad", name: "α2", width: 1.8 }]} /></div>
-    <div className="card"><LiveChart title="Volute radial force" xl="Flow (% of design)" yl="Radial force (kN)" h={300}
-      series={[{ x: st.volute.map((v: Json) => v.q_frac * 100), y: st.volute.map((v: Json) => v.radial_force_n / 1e3), color: "#009e73", name: "radial force", width: 1.8 }]} /></div>
+  const diffuser = () => <div className="kc1-two">
+    <Panel title="C · Vaneless diffuser" sub={`Cp ${fmt(st.cp_recovery, 2)} · loss ${fmt(st.loss_coefficient, 3)}`}>
+      <LiveChart xl="Radius r (mm)" yl="Flow angle α (°)" yr="Pressure recovery Cp" h={300} xr={[st.diffuser[0].r_mm, st.diffuser[st.diffuser.length - 1].r_mm]}
+        series={[{ x: st.diffuser.map((d: Json) => d.r_mm), y: st.diffuser.map((d: Json) => d.alpha_deg), color: "#0b5cad", name: "α", width: 1.8 },
+          { x: st.diffuser.map((d: Json) => d.r_mm), y: st.diffuser.map((d: Json) => d.cp_recovery), color: "#d55e00", name: "Cp", width: 1.8, right: true }]} /></Panel>
+    <Panel title="Rotating stall" sub={`onset at ${st.stall.stall_q_frac ? fmt(st.stall.stall_q_frac * 100, 0) + " %" : "–"} of design flow`}>
+      <LiveChart xl="Flow (% of design)" yl="Diffuser inlet angle α2 (°)" h={300}
+        hlines={[{ y: st.stall.alpha_crit_deg, color: "#c0392b", label: `critical angle ${fmt(st.stall.alpha_crit_deg, 1)}°` }]}
+        vlines={st.stall.stall_q_frac ? [{ x: st.stall.stall_q_frac * 100, color: "#c0392b", dash: true, label: "stall onset" }] : []}
+        series={[{ x: st.stall.q_frac.map((x: number) => x * 100), y: st.stall.alpha_deg, color: "#0b5cad", name: "α2", width: 1.8 }]} /></Panel>
+    <Panel title="Volute radial force">
+      <LiveChart xl="Flow (% of design)" yl="Radial force (kN)" h={300}
+        series={[{ x: st.volute.map((v: Json) => v.q_frac * 100), y: st.volute.map((v: Json) => v.radial_force_n / 1e3), color: "#009e73", name: "radial force", width: 1.8 }]} /></Panel>
   </div>;
-
-  const cascade = () => <div className="grid cfd-charts" style={two}><style>{CHART_CSS}</style>
-    <div className="card"><h3>D · Return-channel vane cascade</h3><Cascade c={cs} t={t} />
-      <p className="muted small">Inlet {fmt(cs.inlet_flow_deg, 1)}° → exit {fmt(cs.exit_flow_deg, 1)}° (deviation), turning {fmt(cs.turning_deg, 1)}°, solidity {cs.solidity}, Zweifel {fmt(cs.zweifel, 2)}</p></div>
-    <div className="card"><LiveChart title="Vane loading ΔCp" xl="Position x / chord" yl="ΔCp" h={320} series={[{ x: cs.x_load, y: cs.dcp, color: "#0b5cad", name: "ΔCp", width: 1.8 }]} /></div>
+  const cascade = () => <div className="kc1-two">
+    <Panel title="D · Return-channel vane cascade">
+      <div className="kc1-pic"><Cascade c={cs} t={t} />
+        <p>Inlet {fmt(cs.inlet_flow_deg, 1)}° → exit {fmt(cs.exit_flow_deg, 1)}° (deviation), turning {fmt(cs.turning_deg, 1)}°, solidity {cs.solidity}, Zweifel {fmt(cs.zweifel, 2)}</p></div></Panel>
+    <Panel title="Vane loading ΔCp"><LiveChart xl="Position x / chord" yl="ΔCp" h={320} series={[{ x: cs.x_load, y: cs.dcp, color: "#0b5cad", name: "ΔCp", width: 1.8 }]} /></Panel>
   </div>;
+  const exp = () => <Panel title="E · Report and CFD case export" sub={`Impeller ${imp + 1}`}>
+    <KActs>
+      <button className="kbtn pri" disabled={!r || !!busy} onClick={async () => { setBusy("Building the report…"); try { await saveFrom("/api/cfd/report.pdf", { ...body, images: { meridional: await svgToPng(svgRef.current) } }, `${name}_cfd_lite.pdf`); } catch (e) { setErr(String(e)); } setBusy(""); }}>REPORT (PDF)</button>
+      <button className="kbtn" disabled={!r || !!busy} onClick={() => saveFrom("/api/cfd/export.zip", body, `${name}_cfd.zip`)}>EXPORT CFD CASE (.ZIP)</button>
+    </KActs>
+    <p style={{ margin: "8px 0 0" }}>The zip holds hub.curve, shroud.curve and profile.curve (TurboGrid-style point lists, mm), boundary_conditions.txt (inlet total pressure and temperature, mass flow per wheel
+      and per passage, speed, gas, walls, periodicity) and meridional_field.csv for comparing with the 3D result.</p>
+    {m && <div aria-hidden="true" style={{ position: "absolute", left: -10000, top: 0, width: 520 }}><Meridional m={m} field={field} t={0} svgRef={svgRef} /></div>}</Panel>;
 
-  const inputs = () => <>
-    <div className="card"><h3>Impeller and inlet conditions used</h3>
-      <div className="form" style={{ marginTop: 8, maxWidth: 520 }}>
-        <label>Impeller<select value={imp} onChange={(e) => { setImp(Number(e.target.value)); setR(null); }}>{imps.map((x, i) => <option key={i} value={i}>Impeller {i + 1} · D2 {fmt(x.D2_mm, 0)} mm</option>)}</select></label>
-      </div>
-      <p className="muted small">CFD-lite takes everything else from the analysis run: stage design point, impeller geometry and gas properties at the suction state. Change them on the
-        Gas & operating cases, Selection and Impeller design pages and run the analysis again.</p>
-      {g && <Table rows={[
-        ["Mass flow", g.mdot, "kg/s", 3], ["Inlet total pressure", g.p01 / 1e5, "bara", 3], ["Inlet total temperature", g.T01 - 273.15, "°C", 1], ["Inlet density", g.rho1, "kg/m³", 3],
-        ["Compressibility Z", g.Z, "–", 4], ["Isentropic exponent k", g.k, "–", 4], ["Gas constant R", g.R, "J/(kg·K)", 1], ["Stage efficiency", g.eta * 100, "%", 1],
-        ...(q ? [["Tip diameter D2", q.D2_mm, "mm", 1], ["Exit width b2", q.b2_mm, "mm", 2], ["Eye diameter D1", q.D1_eye_mm, "mm", 1], ["Blades", q.blades, "–", 0]] : []),
-      ].map(([l, v, u, n]) => ({ l, v, u, n }))} cols={[["Quantity", (x) => x.l], ["Value", (x) => fmt(x.v, x.n)], ["Unit", (x) => x.u]]} />}
-    </div>
-  </>;
-
-  const exp = () => <div className="card"><h3>E · Report and CFD case export</h3>
-    <div className="row" style={{ gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
-      <button className="btn primary" disabled={!r || !!busy} onClick={async () => { setBusy("Building the report…"); try { await saveFrom("/api/cfd/report.pdf", { ...body, images: { meridional: await svgToPng(svgRef.current) } }, `${name}_cfd_lite.pdf`); } catch (e) { setErr(String(e)); } setBusy(""); }}>Report (PDF)</button>
-      <button className="btn" disabled={!r || !!busy} onClick={() => saveFrom("/api/cfd/export.zip", body, `${name}_cfd.zip`)}>Export CFD case (.zip)</button>
-    </div>
-    <p className="small">The zip holds hub.curve, shroud.curve and profile.curve (TurboGrid-style point lists, mm), boundary_conditions.txt (inlet total pressure and temperature, mass flow per wheel
-      and per passage, speed, gas, walls, periodicity) and meridional_field.csv for comparing with the 3D result.</p></div>;
-
+  const right = () => {
+    if (tab === "export") return <>{err && <KNote kind="err">{err}</KNote>}{exp()}</>;
+    if (!r) return wait ?? <Skeleton caption="Solving the stage flow…" rows={3} />;
+    const f = tab === "loading" ? loading : tab === "diffuser" ? diffuser : tab === "cascade" ? cascade : results;
+    return <>{busy && <Skeleton caption={busy} rows={1} />}{err && <KNote kind="err">{err}</KNote>}{f()}
+      <KNote kind={nAtt ? "att" : "info"}>Fast flow solvers for one stage at its design point: hub-to-shroud field by streamline curvature, blade-to-blade loading, vaneless diffuser with
+        rotating-stall and volute checks, return-vane cascade (panel method). Seconds, not hours; confirm with 3D CFD.</KNote></>;
+  };
   return (
-    <ModulePage title="CFD-lite flow analysis" checks={checks}
-      extra={<>{r?.trace && <Register traces={[r.trace]} />}
-        <select className="inp" value={imp} onChange={(e) => { setImp(Number(e.target.value)); setR(null); }} aria-label="Impeller">{imps.map((x, i) => <option key={i} value={i}>Impeller {i + 1} · D2 {fmt(x.D2_mm, 0)} mm</option>)}</select></>}
-      lead={<>Fast flow solvers for one stage at its design point: hub-to-shroud field by streamline curvature, blade-to-blade loading, vaneless diffuser with
-        rotating-stall and volute checks, return-vane cascade (panel method), and a CFD case export. Seconds, not hours; confirm with 3D CFD.</>}
-      tabs={[
-        { id: "results", label: "Results", body: need(results) },
-        { id: "inputs", label: "Inputs", body: inputs },
-        { id: "checks", label: "Checks", badge: checks.length || "", body: need(() => <Checks items={checks} />) },
-        { id: "how", label: "How it is calculated", body: need(() => <Trace trace={r.trace} />) },
-        { id: "loading", label: "Blade loading", body: need(loading) },
-        { id: "diffuser", label: "Diffuser, stall & volute", body: need(diffuser) },
-        { id: "cascade", label: "Return channel", body: need(cascade) },
-        { id: "export", label: "Report & export", body: exp },
-      ]} />
+    <KitPage id="cfd">
+      {r?.trace && <Register traces={[r.trace]} />}
+      {header}
+      <CheckBar items={checks} empty={busy ? "Solving the stage flow…" : "The checks of CFD-lite appear once the stage flow is solved."} onShow={() => { setTab("results"); return false; }} />
+      {tab === "how" ? <div className="kscroll content-06">{r ? <Trace trace={r.trace} /> : wait}</div> : <SplitLayout page="cfd" left={inputs} right={right()} />}
+    </KitPage>
   );
 }

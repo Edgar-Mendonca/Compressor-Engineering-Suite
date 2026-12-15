@@ -66,7 +66,7 @@ const STATIC: Cmd[] = [
   C("saveas", "Save As…", "saveas", "File", withProject(() => fileSave(true)), "Ctrl+Shift+S"),
   C("import", "Import a datasheet or project", "import", "File", () => backstage("import")),
   C("export", "Export: reports, drawings, 3D models", "export", "File", () => backstage("export")),
-  C("print", "Print", "print", "File", () => backstage("print"), "Ctrl+P", "The reports page (the print preview comes in 0.7.3)"),
+  C("print", "Print", "print", "File", () => backstage("print"), "Ctrl+P", "Print preview of this view (or the whole project): title block, check summary, results and formulas; Save as PDF"),
   C("options", "Options", "settings", "File", () => backstage("options")),
   C("updates", "Check for updates", "updates", "File", () => backstage("updates")),
   // Run

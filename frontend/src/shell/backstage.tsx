@@ -9,6 +9,7 @@ import { CMDS, backstage, copyDiagnostics, repo, setRepo, startTutorial } from "
 import { S } from "./state";
 import { helpCard } from "./helpui";
 import { ReactPage } from "./ReactPage";
+import { PrintPage } from "./print";
 import { Help, Icon } from "./ui";
 
 const ago = (t: number) => {
@@ -107,9 +108,9 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.3</span><b>One report style</b><span>Every page in the new look; print preview for every view with title block, check summary and formulas.</span></div>
-            <div><span class="rmv">0.7.4</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div>
-            <div><span class="rmv">0.7.5</span><b>AI Link</b><span>Claude reads and changes the open project.</span></div></div></section>
+          <div class="rmtile"><div class="next"><span class="rmv">0.7.4</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div>
+            <div><span class="rmv">0.7.5</span><b>AI Link</b><span>Claude reads and changes the open project.</span></div>
+            <div><span class="rmv">0.7.6</span><b>FEA on Datum Mesh</b><span>Impeller and disc stress solved by Datum Mesh, our solver as a cross-check.</span></div></div></section>
       </div>
       <UpdateCard />
     </div>
@@ -214,9 +215,7 @@ export const Backstage = () => {
           <p class="note"><Icon n="help" />After creating the project, the Setup view takes you through the inputs step by step.</p></div></Show>
         <Show when={S().backstage === "import"}><Import /></Show>
         <Show when={S().backstage === "export"}><Export /></Show>
-        <Show when={S().backstage === "print"}><div class="bspage" data-testid="print"><h1>Print</h1>
-          <p class="note"><Icon n="help" />The print preview in the calc-sheet style comes in 0.7.3. Until then the reports and exports are here.</p>
-          <Show when={S().project} fallback={<p class="muted">Start or open a project first.</p>}><div class="content bsisland"><ReactPage id="view:reports:reports" /></div></Show></div></Show>
+        <Show when={S().backstage === "print"}><Show when={S().project} fallback={<div class="bspage" data-testid="print"><h1>Print</h1><p class="muted">Start or open a project first.</p></div>}><PrintPage /></Show></Show>
         <Show when={S().backstage === "options"}><Options /></Show>
         <Show when={S().backstage === "updates"}><div class="bspage"><h1>Updates</h1><UpdateCard wide /></div></Show>
       </section>

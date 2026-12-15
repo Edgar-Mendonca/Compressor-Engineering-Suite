@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { fmt, type Json } from "../api";
 import { Register } from "../components/Calc";
 import { MODULES } from "../modules";
-import { Checks, Kpis, ModulePage, Spinner, Toc, Trace, checksFor } from "./common";
-import { Plot, SERIES } from "../components/Plot";
+import { checksFor } from "./common";
 import { FeaExplorer, Viewer, type View } from "../components/Fea3D";
 import { safeName, saveBlob, saveFrom } from "../files";
+import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout,
+  usePageTab, type KItem } from "../kit/kit";
 import { ImpellerFEA, type Ctx } from "./Pages";
+import { Chart, ChecksTable, HowTab, ncol, nz, pc, tcol } from "./kc2";
 
-// Impeller FEA validation: a step-by-step report in the order of a vendor 3D FEA report
+// Impeller FEA validation (0.7.3 page kit): a step-by-step report in the order of a vendor 3D FEA report
 // (inputs, model, validation, results, bore contact, overspeed, acceptance, all impellers, export).
 
 const MEANING: Record<string, string> = {
@@ -16,33 +18,14 @@ const MEANING: Record<string, string> = {
   hoop_mpa: "Hoop (tangential) stress — drives bore growth, burst margin and the loss of shrink-fit contact.",
 };
 const VIEWS: [View["cam"], string][] = [["sector", "Sector close-up"], ["front", "Front (eye side)"], ["back", "Back (disk side)"]];
-const col = (ok: boolean | null) => (ok === null ? "var(--muted)" : ok ? "var(--pass)" : "var(--fail)");
-
-function T({ head, rows }: { head: string[]; rows: (string | number | JSX.Element | null | undefined)[][] }) {
-  return (
-    <div className="scroll"><table className="t"><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
-      <tbody>{rows.map((r, i) => <tr key={i}>{r.map((x, j) => <td key={j} className={typeof x === "number" ? "n" : ""}>{typeof x === "number" ? fz(x, Math.abs(x) < 10 ? 3 : 1) : x ?? "–"}</td>)}</tr>)}</tbody></table></div>
-  );
-}
-
-const WORD: Record<string, string> = { pass: "Pass", fail: "Fail", attention: "Attention", review: "Info" };
-const Pill = ({ s }: { s: string }) => <span className={`status ${s}`}>{WORD[s] ?? s}</span>;
-const st = (ok: boolean) => (ok ? "pass" : "fail") as "pass" | "fail";
+const st = (ok: boolean): KItem["state"] => (ok ? "ok" : "fail");
+const pf = (ok: boolean) => (ok ? "pass" : "fail");
 /** Number without a "-0" sign for values that round to zero. */
-const fz = (v: number, nd = 1) => { const t = fmt(v, nd); return /^-0([.,]0*)?$/.test(t) ? t.slice(1) : t; };
+const fz = (v: number, nd = 1) => nz(fmt(v, nd));
 const MODULE = MODULES.find((m) => m.id === "impfea")!;
 /** Results of solved impellers, kept while the app is open so a revisit does not solve again. */
 const CACHE = new Map<string, Json>();
-
-function Section({ id, title, children, lead }: { id?: string; title: string; lead?: string; children: React.ReactNode }) {
-  return (
-    <section className="card" id={id} style={{ marginTop: 14 }}>
-      <h3 style={{ margin: 0 }}>{title}</h3>
-      {lead && <p className="muted small" style={{ marginTop: 6 }}>{lead}</p>}
-      {children}
-    </section>
-  );
-}
+const Note = ({ children }: { children: React.ReactNode }) => <p className="muted" style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45 }}>{children}</p>;
 
 /** Meridional projection of the FE nodes with the restraints and loads drawn on. */
 function ModelSketch({ r }: { r: Json }) {
@@ -54,24 +37,20 @@ function ModelSketch({ r }: { r: Json }) {
   const X = (q: number) => q, Y = (q: number) => zmax - q;
   return (
     <svg viewBox={`${-pad} ${-pad} ${W + pad} ${H + pad}`} style={{ width: "100%", maxHeight: 340, background: "var(--panel)" }} role="img" aria-label="Model restraints and loads">
-      {P.map((p, i) => <circle key={i} cx={X(p[0])} cy={Y(p[1])} r={rt / 260} fill="var(--accent)" opacity={0.55} />)}
-      {/* axial restraint of the bore ring at the back face */}
-      {[0, 1, 2].map((k) => <path key={k} d={`M${rb + k * rt * 0.02} ${Y(0)} l${-rt * 0.012} ${rt * 0.03} h${rt * 0.024} z`} fill="var(--fail)" />)}
-      <text x={rb} y={Y(0) + rt * 0.07} fontSize={rt * 0.035} fill="var(--fail)">axial restraint (bore ring, back face)</text>
-      {/* fit pressure on the bore */}
+      {P.map((p, i) => <circle key={i} cx={X(p[0])} cy={Y(p[1])} r={rt / 260} fill="var(--c1)" opacity={0.55} />)}
+      {[0, 1, 2].map((k) => <path key={k} d={`M${rb + k * rt * 0.02} ${Y(0)} l${-rt * 0.012} ${rt * 0.03} h${rt * 0.024} z`} fill="var(--err-fg)" />)}
+      <text x={rb} y={Y(0) + rt * 0.07} fontSize={rt * 0.035} fill="var(--err-fg)">axial restraint (bore ring, back face)</text>
       {bore.filter((_, i) => i % Math.max(1, Math.floor(bore.length / 6)) === 0).map((p, i) =>
-        <path key={i} d={`M${rb - rt * 0.07} ${Y(p[1])} h${rt * 0.06}`} stroke="var(--warm)" strokeWidth={rt / 200} markerEnd="url(#ar)" />)}
-      <text x={rb - rt * 0.07} y={Y(zmax * 0.5)} fontSize={rt * 0.035} fill="var(--warm)" textAnchor="end">fit pressure</text>
-      {/* centrifugal load */}
-      <path d={`M${rt * 0.98} ${Y(zmax * 0.25)} h${rt * 0.14}`} stroke={SERIES[2]} strokeWidth={rt / 150} markerEnd="url(#ar)" />
-      <text x={rt * 0.9} y={Y(zmax * 0.25) - rt * 0.03} fontSize={rt * 0.035} fill={SERIES[2]}>ω² r</text>
+        <path key={i} d={`M${rb - rt * 0.07} ${Y(p[1])} h${rt * 0.06}`} stroke="var(--c2)" strokeWidth={rt / 200} markerEnd="url(#ar)" />)}
+      <text x={rb - rt * 0.07} y={Y(zmax * 0.5)} fontSize={rt * 0.035} fill="var(--c2)" textAnchor="end">fit pressure</text>
+      <path d={`M${rt * 0.98} ${Y(zmax * 0.25)} h${rt * 0.14}`} stroke="var(--c3)" strokeWidth={rt / 150} markerEnd="url(#ar)" />
+      <text x={rt * 0.9} y={Y(zmax * 0.25) - rt * 0.03} fontSize={rt * 0.035} fill="var(--c3)">ω² r</text>
       <line x1={0} y1={Y(0) + rt * 0.1} x2={0} y2={-pad} stroke="var(--muted)" strokeDasharray="4 3" strokeWidth={rt / 400} />
       <text x={rt * 0.01} y={Y(0) + rt * 0.09} fontSize={rt * 0.03} fill="var(--muted)">axis</text>
       <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke" /></marker></defs>
     </svg>
   );
 }
-
 
 export function ImpellerFEAPage(c: Ctx) {
   const k = c.results?.casings?.[c.casing] ?? c.results?.casings?.[0];
@@ -87,6 +66,13 @@ export function ImpellerFEAPage(c: Ctx) {
   const [rows, setRows] = useState<Json[]>([]);
   const [prog, setProg] = useState<[number, number] | null>(null);
   const req = useRef(0);
+  const checks = checksFor(c.results, MODULE.checks);
+  const acc: Json[] = r?.acceptance ?? [];
+  const fail = acc.filter((a) => a.status !== "pass").length;
+  const tabs = [{ id: "results", label: "Results" }, { id: "model", label: "Model & validation" }, { id: "explorer", label: "Detailed explorer" },
+    { id: "all", label: "All impellers", n: rows.length || "" }, { id: "data", label: "Data used" },
+    { id: "checks", label: "Checks", n: r ? (fail ? `${fail} fail` : acc.length) : checks.length || "" }, { id: "how", label: "How it is calculated" }, { id: "export", label: "Export" }];
+  const [tab, setTab] = usePageTab("impfea", tabs);
   useEffect(() => { if (!busy && !prog) return; const t = setInterval(() => setTick(Date.now()), 500); return () => clearInterval(t); }, [busy, prog]);
   const imps: Json[] = k?.impellers?.impellers ?? [];
   const o = { ...opts, min_radial_interference_mm: opts.min_radial_interference_mm || undefined };
@@ -108,201 +94,207 @@ export function ImpellerFEAPage(c: Ctx) {
   };
   // Solve on open (and after a new analysis or another impeller), so the page is never empty.
   useEffect(() => { setR(null); setRows([]); if (k) void run(); }, [c.results, c.casing, imp]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!k) return <p className="muted">Run the analysis to see results: the 3D FEA uses the impeller design, speeds and material of the analysed casing.</p>;
   const runAll = async () => {
     setErr(""); setRows([]); setT0(Date.now());
-    const acc: Json[] = [];
+    const accu: Json[] = [];
     try {
       for (let i = 0; i < imps.length; i++) {
         setProg([i, imps.length]);
-        acc.push(...(await post("/api/fea3d/batch", { project: c.project, casing: c.casing, impellers: [i], opts: o })).rows);
-        setRows([...acc]);
+        accu.push(...(await post("/api/fea3d/batch", { project: c.project, casing: c.casing, impellers: [i], opts: o })).rows);
+        setRows([...accu]);
       }
     } catch (e) { setErr((e as Error).message); } finally { setProg(null); }
   };
+  const secs = Math.round((tick - t0) / 1000) || 0;
+  const meshName = ["coarse", "medium", "fine"][opts.level - 1] ?? "";
+
+  const settings = <Fold id="set" title="FEA settings" help="c2-fea-set" meta={<span>{meshName} mesh</span>}>
+    <Field label="Impeller" value={String(imp)} options={imps.map((q, i) => [String(i), `Impeller ${q.index + 1} · D2 ${fmt(q.D2_mm, 0)} mm${q.vendor ? " · vendor data" : ""}`])} onChange={(v) => setImp(Number(v))} />
+    <Field label="Mesh" value={String(opts.level)} options={[["1", "Coarse"], ["2", "Medium"], ["3", "Fine"]]} onChange={(v) => setOpts({ ...opts, level: Number(v) })} />
+    <Field label="Shrink fit" value={opts.interference_um_per_mm} unit="µm/mm" nd={2} hint="Per mm of bore · 0 = automatic" range={[0, 10]} onChange={(v) => setOpts({ ...opts, interference_um_per_mm: Number(v) })} />
+    <Field label="Min radial interference" value={opts.min_radial_interference_mm} unit="mm" nd={3} hint="0 = vendor value or automatic" range={[0, 2]} onChange={(v) => setOpts({ ...opts, min_radial_interference_mm: Number(v) })} />
+    <Field label="Diffuser vanes" value={opts.diffuser_vanes} kind="int" unit="-" hint="0 = vaneless" range={[0, 60]} onChange={(v) => setOpts({ ...opts, diffuser_vanes: Number(v) })} />
+    <Field label="Starts per year" value={opts.starts_per_year} kind="int" unit="-" range={[0, 100000]} onChange={(v) => setOpts({ ...opts, starts_per_year: Number(v) })} />
+    <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "8px 0 2px" }}>
+      <button className="kbtn pri" disabled={busy || !!prog || !k} onClick={run} data-testid="fea-solve">{busy ? `SOLVING… ${secs} S` : "SOLVE 3D FEA"}</button>
+      <span className="muted" style={{ fontSize: 11 }}>{r ? `Impeller ${r.impeller} solved` : busy ? "10–30 s at the medium mesh" : ""}</span></div>
+    <p>Centrifugal, gas pressure, thermal and shrink-fit cases, the elastic-plastic overspeed, modes with stress stiffening and the fatigue checks. Vendor data entered on Impeller design are used automatically.</p>
+  </Fold>;
+
+  const header = <PageHeader crumb={["Mechanical"]} title="Impeller FEA validation" help="c2-impfea" tabs={tabs} tab={tab} onTab={setTab}
+    tools={imps.length > 1 ? <Seg value={String(imp)} items={imps.map((q, i) => [String(i), `Imp ${q.index + 1}`] as [string, string])} onChange={(v) => setImp(Number(v))} label="Impeller" /> : undefined} />;
+  if (!k) return <KitPage id="impfea">{header}<CheckBar items={checks} /><div className="kscroll">
+    {c.running ? <Skeleton caption="Running the analysis · impellers" /> : <EmptyState text="The 3D FEA uses the impeller design, speeds and material of the analysed casing: run the analysis, then the selected impeller is solved here." />}</div></KitPage>;
+
   const s = r?.summary;
   const name = r ? `${safeName(c.project.name)}_impeller${r.impeller}` : "";
   const Sy = r?.material.yield_mpa;
-  const acc: Json[] = r?.acceptance ?? [];
   const passAll = acc.every((a) => a.status === "pass");
   const vbase: View = { field, caseName, scale: 150, full: true, cut: 100, wire: false, mode: null, spin: false };
   const bp = r?.bore_path;
   const fr: Json[] = r?.overspeed_frames ?? [];
-  const checks = checksFor(c.results, MODULE.checks);
-  const secs = Math.round((tick - t0) / 1000) || 0;
-  const solving = <Spinner text={`Solving impeller ${imp + 1} (3D cyclic sector, ${["coarse", "medium", "fine"][opts.level - 1] ?? ""} mesh)… ${secs} s. This takes about 10–30 s at the medium mesh.`} />;
-  const need = (body: () => React.ReactNode) => () => (r ? body() : busy ? solving : err ? <div className="error">{err}</div> : <p className="muted">No result yet.</p>);
-  const fail = acc.filter((a) => a.status !== "pass").length;
+  const solving = <Skeleton caption={`Solving impeller ${imp + 1} (3D cyclic sector, ${meshName} mesh)… ${secs} s · about 10–30 s at the medium mesh`} />;
+  const errBox = err ? <Panel title="The FEA did not solve"><p style={{ margin: 0, color: "var(--err-fg)" }}>{err}</p></Panel> : null;
+  const need = (f: () => React.ReactNode) => (r ? f() : <div className="kscroll">{busy ? solving : errBox ?? <EmptyState title="No result yet" text="Press Solve 3D FEA in the inputs (Results tab)." actions={<span />} />}</div>);
+
+  const inputs = <InputsPanel page="impfea">
+    {settings}
+    {r && <Fold id="sum" title={`Impeller ${r.impeller}`} meta={foldMeta(acc.length - fail, 0, fail)}>
+      <Field label="Yield strength" sym="Sy" value={Sy} unit="MPa" nd={0} calc hint={r.material.name} />
+      <Field label="Tensile strength" sym="Su" value={r.material.uts_mpa} unit="MPa" nd={0} calc />
+      <Field label="FE mass" value={s.fe_mass_kg} unit="kg" nd={2} calc />
+      <Field label="Sector elements" value={r.model.elements} kind="int" unit="-" calc hint={`${r.model.nodes} nodes`} />
+    </Fold>}
+  </InputsPanel>;
 
   const results = () => <>
     {busy && solving}
-    {err && <div className="error">{err}</div>}
+    {errBox}
     {r && <>
-      <Kpis items={[
-        ["Verdict", passAll ? "Qualified" : "Not qualified", passAll ? `all ${acc.length} acceptance criteria met` : `${fail} of ${acc.length} criteria not met`, st(passAll)],
-        ["Max σvm at MCS", `${fmt(s.peak_vm_mcs_mpa, 0)} MPa`, `yield ${fmt(Sy, 0)} MPa`, st(s.peak_vm_mcs_mpa < Sy)],
-        ["Max σvm at overspeed, scaled", `${fmt(s.peak_vm_overspeed_scaled_mpa, 0)} MPa`, `yield ${fmt(Sy, 0)} MPa`, st(s.peak_vm_overspeed_scaled_mpa < Sy)],
-        ["Max hoop stress at MCS", `${fmt(s.peak_hoop_mcs_mpa, 0)} MPa`],
-        ["Max bore radial deformation", `${fmt(s.max_bore_ur_mm, 3)} mm`, `min radial interference ${fmt(s.min_radial_interference_mm, 3)} mm`],
-        ["Contact length at MCS", `${fmt(s.contact_length_pct, 0)} %`, "limit ≥ 50 %", st(s.contact_length_pct >= 50)],
-        ["Permanent bore growth", `${fz(s.permanent_bore_growth_um, 1)} µm`, "after the 115 % overspeed test"],
-        ["FE mass", `${fmt(s.fe_mass_kg, 2)} kg`, `impeller ${r.impeller}`]]} />
-      <Toc items={[["fea-cases", "Results per load case"], ["fea-bore", "Bore contact"], ["fea-os", "Overspeed"]]} />
-      <Section id="fea-cases" title="Results per load case" lead="Three standard views per result. Click a view to probe; drag to rotate.">
-        <div className="toolbar" style={{ marginTop: 8 }}>
-          <div className="seg">{Object.keys(r.cases).map((q) => <button key={q} className={caseName === q ? "on" : ""} onClick={() => setCaseName(q)}>{q}</button>)}</div>
-          <div className="seg">{[["von_mises_mpa", "von Mises"], ["hoop_mpa", "Hoop"]].map(([q, l]) => <button key={q} className={field === q ? "on" : ""} onClick={() => setField(q)}>{l}</button>)}</div>
+      <KpiStrip items={[
+        { label: "Verdict", value: passAll ? "Qualified" : "Not qualified", state: st(passAll), sub: passAll ? `all ${acc.length} acceptance criteria met` : `${fail} of ${acc.length} criteria not met` },
+        { label: "Max σvm at MCS", value: s.peak_vm_mcs_mpa, unit: "MPa", nd: 0, state: st(s.peak_vm_mcs_mpa < Sy), sub: `yield ${fmt(Sy, 0)} MPa` },
+        { label: "Max σvm overspeed, scaled", value: s.peak_vm_overspeed_scaled_mpa, unit: "MPa", nd: 0, state: st(s.peak_vm_overspeed_scaled_mpa < Sy), sub: `yield ${fmt(Sy, 0)} MPa`, calc: "Max σvm at overspeed, scaled" },
+        { label: "Max hoop at MCS", value: s.peak_hoop_mcs_mpa, unit: "MPa", nd: 0, calc: "Max hoop stress at MCS" },
+        { label: "Max bore radial deformation", value: s.max_bore_ur_mm, unit: "mm", nd: 3, sub: `min interference ${fmt(s.min_radial_interference_mm, 3)} mm` },
+        { label: "Contact length at MCS", value: s.contact_length_pct, unit: "%", nd: 0, state: st(s.contact_length_pct >= 50), sub: "limit ≥ 50 %" },
+        { label: "Permanent bore growth", value: s.permanent_bore_growth_um, unit: "µm", nd: 1, sub: "after the 115 % overspeed test" },
+        { label: "FE mass", value: s.fe_mass_kg, unit: "kg", nd: 2, sub: `impeller ${r.impeller}` }]} />
+      <Panel title="Results per load case" sub="Click a view to probe; drag to rotate"
+        tools={<><Seg value={caseName} items={Object.keys(r.cases).map((q) => [q, q] as [string, string])} onChange={setCaseName} label="Load case" />
+          <Seg value={field} items={[["von_mises_mpa", "von Mises"], ["hoop_mpa", "Hoop"]]} onChange={setField} label="Result" /></>}>
+        {r.cases[caseName] && <KpiStrip items={[{ label: "Max stress", value: Math.max(...r.cases[caseName][field]), unit: "MPa", nd: 0 },
+          { label: "Min stress", value: Math.min(...r.cases[caseName][field]), unit: "MPa", nd: 0 },
+          { label: "Max / yield", value: Math.max(...r.cases[caseName][field]) / Sy, nd: 2, sub: "limit < 1", state: st(Math.max(...r.cases[caseName][field]) < Sy) }]} />}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 8, marginTop: 8 }}>
+          {VIEWS.map(([cam, l]) => <div key={cam}><b style={{ fontSize: 11.5 }}>{l}</b>
+            <Viewer r={r} v={{ ...vbase, cam }} setProbe={() => undefined} anim={null} h={280} /></div>)}
         </div>
-        {r.cases[caseName] && <Kpis items={[["Max stress", `${fmt(Math.max(...r.cases[caseName][field]), 0)} MPa`], ["Min stress", `${fmt(Math.min(...r.cases[caseName][field]), 0)} MPa`],
-          ["Max / yield", fmt(Math.max(...r.cases[caseName][field]) / Sy, 2), "limit < 1", st(Math.max(...r.cases[caseName][field]) < Sy)]]} />}
-        <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", marginTop: 8 }}>
-          {VIEWS.map(([cam, l]) => <div key={cam}><strong className="small">{l}</strong>
-            <Viewer r={r} v={{ ...vbase, cam }} setProbe={() => undefined} anim={null} h={300} /></div>)}
-        </div>
-        <p className="small" style={{ marginTop: 6 }}><strong>What this means:</strong> {MEANING[field]}</p>
-      </Section>
-
-      <Section id="fea-bore" title="Bore radial deformation and contact length" lead="Free bore growth at MCS along the bore axial length against the minimum radial interference; contact is kept where the growth (relative to the shaft) stays below the interference.">
-        <div className="grid">
-          <Plot height={320} data={[{ x: bp.z_mm, y: bp.ur_mm, name: "Bore radial deformation", mode: "lines+markers" },
-            { x: bp.z_mm, y: bp.ur_mm.map((u: number) => u - bp.shaft_growth_mm), name: "Relative to shaft growth", mode: "lines", line: { dash: "dash" } },
-            { x: [Math.min(...bp.z_mm), Math.max(...bp.z_mm)], y: [bp.min_radial_interference_mm, bp.min_radial_interference_mm], name: "Min radial interference", mode: "lines", line: { color: SERIES[1] } }]}
-            layout={{ xaxis: { title: "Axial position from back face (mm)" }, yaxis: { title: "Radial (mm)" }, legend_pos: "below" }} />
-          <div><Kpis items={[
-            ["Max bore radial deformation", `${fmt(s.max_bore_ur_mm, 4)} mm`],
-            ["Min radial interference", `${fmt(bp.min_radial_interference_mm, 4)} mm`, `source: ${bp.interference_source}`],
-            ["Contact length at MCS", `${fmt(bp.contact_length_pct, 0)} %`, `of ${fmt(bp.axial_length_mm, 0)} mm bore · limit ≥ 50 %`, st(bp.contact_length_pct >= 50)],
-            ["Lift-off speed / MCS", fmt(s.lift_off_ratio, 2), `lift-off at ${fmt(s.lift_off_rpm, 0)} rpm · limit ≥ 1.15`, st(s.lift_off_ratio >= 1.15)]]} />
-            <p className="small" style={{ marginTop: 8 }}><strong>What this means:</strong> {bp.contact_length_pct >= 50 ? "the impeller stays clamped on the shaft over at least half of the bore at MCS, so torque transfer and centring are kept." : "the bore loses contact over more than half of its length at MCS: increase the interference or stiffen the hub."}</p></div>
-        </div>
-      </Section>
-
-      <Section id="fea-os" title="Overspeed" lead="Two methods: the MCS stress scaled with the speed ratio squared (vendor practice) and the elastic-plastic FE solution with the permanent growth after the test.">
-        <div className="grid">
-          <T head={["Method", "Peak σvm MPa", "Yield MPa", "Ratio to yield", "Result"]} rows={[
-            [`Scaled σ(MCS) × (Nos / Nmcs)² = × ${fmt(s.overspeed_ratio_sq, 3)}`, s.peak_vm_overspeed_scaled_mpa, Sy, s.peak_vm_overspeed_scaled_mpa / Sy, <Pill s={st(s.peak_vm_overspeed_scaled_mpa < Sy)} />],
-            ["Elastic-plastic FE (bilinear), against UTS", s.peak_vm_overspeed_mpa, Sy, s.peak_vm_overspeed_mpa / Sy, <Pill s={st(s.peak_vm_overspeed_mpa < r.material.uts_mpa)} />],
-            ["Yielded volume / permanent bore · eye · tip growth", `${fmt(s.plastic_volume_overspeed_pct, 2)} %`, `${fz(s.permanent_bore_growth_um, 1)} · ${fz(s.permanent_eye_growth_um, 1)} · ${fz(s.permanent_tip_growth_um, 1)} µm`, null, null]]} />
-          <Plot height={300} data={[{ x: fr.map((q) => q.speed_frac * 100), y: fr.map((q) => q.max_vm_mpa), name: "Peak σvm (FE, fit + centrifugal)", mode: "lines+markers" },
-            { x: fr.map((q) => q.speed_frac * 100), y: fr.map((q) => s.peak_vm_mcs_mpa * q.speed_frac ** 2), name: "Scaled σ(MCS)·(N/Nmcs)²", mode: "lines", line: { dash: "dash" } },
-            { x: [0, 115], y: [Sy, Sy], name: "Yield", mode: "lines", line: { color: SERIES[1] } }]}
-            layout={{ xaxis: { title: "Speed (% MCS)" }, yaxis: { title: "Stress (MPa)" }, legend_pos: "below" }} />
-        </div>
-      </Section>
+        <Note><b>What this means:</b> {MEANING[field]}</Note>
+      </Panel>
+      <div className="krow">
+        <Chart title="Bore radial deformation and contact length" sub="Free bore growth at MCS against the minimum radial interference" height={300} data={[
+          { x: bp.z_mm, y: bp.ur_mm, name: "Bore radial deformation", mode: "lines+markers", line: { color: pc(0) }, marker: { color: pc(0) } },
+          { x: bp.z_mm, y: bp.ur_mm.map((u: number) => u - bp.shaft_growth_mm), name: "Relative to shaft growth", mode: "lines", line: { color: pc(0), dash: "dash" } },
+          { x: [Math.min(...bp.z_mm), Math.max(...bp.z_mm)], y: [bp.min_radial_interference_mm, bp.min_radial_interference_mm], name: "Min radial interference", mode: "lines", line: { color: pc(1) } }]}
+          layout={{ xaxis: { title: "Axial position from back face [mm]" }, yaxis: { title: "Radial u_r [mm]" } }} />
+        <Panel title="Bore contact" sub="Contact kept where growth relative to the shaft stays below the interference">
+          <KpiStrip items={[{ label: "Max bore radial deformation", value: s.max_bore_ur_mm, unit: "mm", nd: 4 },
+            { label: "Min radial interference", value: bp.min_radial_interference_mm, unit: "mm", nd: 4, sub: `source: ${bp.interference_source}` }]} />
+          <div style={{ height: 8 }} />
+          <KpiStrip items={[{ label: "Contact length at MCS", value: bp.contact_length_pct, unit: "%", nd: 0, state: st(bp.contact_length_pct >= 50), sub: `of ${fmt(bp.axial_length_mm, 0)} mm bore · ≥ 50 %` },
+            { label: "Lift-off speed / MCS", value: s.lift_off_ratio, nd: 2, state: st(s.lift_off_ratio >= 1.15), sub: `at ${fmt(s.lift_off_rpm, 0)} rpm · ≥ 1.15` }]} />
+          <div style={{ height: 8 }} />
+          <Note><b>What this means:</b> {bp.contact_length_pct >= 50 ? "the impeller stays clamped on the shaft over at least half of the bore at MCS, so torque transfer and centring are kept." : "the bore loses contact over more than half of its length at MCS: increase the interference or stiffen the hub."}</Note>
+        </Panel>
+      </div>
+      <ResultTable title="Overspeed" sub="MCS stress scaled with the speed ratio squared (vendor practice) and the elastic-plastic FE solution" rows={[
+        { m: `Scaled σ(MCS) × (Nos / Nmcs)² = × ${fmt(s.overspeed_ratio_sq, 3)}`, v: s.peak_vm_overspeed_scaled_mpa, ok: s.peak_vm_overspeed_scaled_mpa < Sy },
+        { m: "Elastic-plastic FE (bilinear), against UTS", v: s.peak_vm_overspeed_mpa, ok: s.peak_vm_overspeed_mpa < r.material.uts_mpa }]}
+        mark={(x) => (x.ok ? "ok" : "fail")}
+        cols={[tcol("m", "Method", (x) => x.m), ncol("v", "Peak σvm", (x) => x.v, "MPa", 0), ncol("y", "Yield", () => Sy, "MPa", 0), ncol("r", "Ratio to yield", (x) => x.v / Sy, "-", 3),
+          tcol("s", "Result", (x) => pf(x.ok))]}
+        foot={<span>Yielded volume {fmt(s.plastic_volume_overspeed_pct, 2)} % · permanent growth bore {fz(s.permanent_bore_growth_um, 1)} · eye {fz(s.permanent_eye_growth_um, 1)} · tip {fz(s.permanent_tip_growth_um, 1)} µm.</span>} />
+      <Chart title="Peak stress against speed" sub="FE (fit + centrifugal) and scaled σ(MCS)·(N/Nmcs)²" height={280} data={[
+        { x: fr.map((q) => q.speed_frac * 100), y: fr.map((q) => q.max_vm_mpa), name: "Peak σvm (FE, fit + centrifugal)", mode: "lines+markers", line: { color: pc(0) }, marker: { color: pc(0) } },
+        { x: fr.map((q) => q.speed_frac * 100), y: fr.map((q) => s.peak_vm_mcs_mpa * q.speed_frac ** 2), name: "Scaled σ(MCS)·(N/Nmcs)²", mode: "lines", line: { color: pc(2), dash: "dash" } },
+        { x: [0, 115], y: [Sy, Sy], name: "Yield", mode: "lines", line: { color: pc(1) } }]}
+        layout={{ xaxis: { title: "Speed [% MCS]" }, yaxis: { title: "Stress σ [MPa]" } }} />
     </>}
   </>;
 
-  const num = (q: string, l: string, step: number, hint?: string) => <label key={q}>{l}
-    <input type="number" step={step} value={opts[q]} onChange={(e) => setOpts({ ...opts, [q]: Number(e.target.value) })} />{hint && <span className="muted small">{hint}</span>}</label>;
-  const inputs = () => <>
-    <div className="card">
-      <h3>Analysis settings</h3>
-      <div className="form" style={{ marginTop: 8 }}>
-        <label>Impeller<select value={imp} onChange={(e) => setImp(Number(e.target.value))} aria-label="Impeller">
-          {imps.map((q, i) => <option key={i} value={i}>Impeller {q.index + 1} · D2 {fmt(q.D2_mm, 0)} mm{q.vendor ? " · vendor data" : ""}</option>)}</select></label>
-        <label>Mesh<select value={opts.level} onChange={(e) => setOpts({ ...opts, level: Number(e.target.value) })}>
-          <option value={1}>Coarse</option><option value={2}>Medium</option><option value={3}>Fine</option></select></label>
-        {num("interference_um_per_mm", "Shrink fit µm per mm of bore", 0.1, "0 = automatic")}
-        {num("min_radial_interference_mm", "Min radial interference mm", 0.001, "0 = vendor value or automatic")}
-        {num("diffuser_vanes", "Diffuser vanes", 1, "0 = vaneless")}
-        {num("starts_per_year", "Starts per year", 10)}
-      </div>
-      <div className="row" style={{ marginTop: 12, alignItems: "center" }}>
-        <button className="btn primary" disabled={busy || !!prog} onClick={run}>{busy ? `Solving… ${secs} s` : "Run 3D FEA with these settings"}</button>
-        <span className="muted small">Solves the selected impeller: centrifugal, gas pressure, thermal and shrink-fit cases, the elastic-plastic overspeed, modes with stress
-          stiffening and the fatigue checks. Vendor data entered on the Impeller design page are used automatically.</span>
-      </div>
-      {err && <div className="error">{err}</div>}
+  const data = () => <div className="kscroll">
+    <Note>Speeds, basic impeller parameters (FE model against vendor) and material data used in the analysis.</Note>
+    <div className="krow">
+      <ResultTable title="Speeds" rows={r.inputs.speeds} cols={[tcol("s", "Speed", (q) => q.speed), ncol("n", "Speed", (q) => q.rpm, "rpm", 0, { sym: "N" }), ncol("r", "Ratio to MCS", (q) => q.ratio_mcs, "-", 3),
+        ncol("u", "Tip speed", (q) => q.tip_speed_m_s, "m/s", 1)]} />
+      <ResultTable title="Basic parameters" sub="FE model against vendor" rows={r.inputs.basic} mark={(q) => (q.diff_pct == null ? undefined : Math.abs(q.diff_pct) <= 10 ? "ok" : "att")}
+        cols={[tcol("p", "Parameter", (q) => q.parameter), tcol("u", "Unit", (q) => q.unit, { cls: () => "mut" }), { key: "v", label: "FE model", get: (q) => q.value, nd: 3 },
+          { key: "vd", label: "Vendor", get: (q) => q.vendor ?? "–", nd: 3 }, ncol("d", "Difference", (q) => (q.diff_pct == null ? "–" : q.diff_pct), "%", 1)]}
+        foot={<span>Marked when the difference is over ±10 %.</span>} />
     </div>
-    {busy && !r && solving}
-    {r && <Section title="Data used in the analysis" lead="Speeds, basic impeller parameters (FE model against vendor) and material data.">
-      <div className="grid">
-        <T head={["Speed", "Speed rpm", "Ratio to MCS", "Tip speed m/s"]} rows={r.inputs.speeds.map((q: Json) => [q.speed, fmt(q.rpm, 0), fmt(q.ratio_mcs, 3), fmt(q.tip_speed_m_s, 1)])} />
-        <T head={["Parameter", "Unit", "FE model", "Vendor", "Difference %"]} rows={r.inputs.basic.map((q: Json) => [q.parameter, q.unit, q.value, q.vendor,
-          q.diff_pct == null ? null : <span style={{ color: col(Math.abs(q.diff_pct) <= 10) }}>{fmt(q.diff_pct, 1)}{Math.abs(q.diff_pct) > 10 ? " (over ±10 %)" : ""}</span>])} />
-      </div>
-      <T head={["Material", "E GPa", "Poisson ratio ν", "Density kg/m³", "Yield MPa", "UTS MPa", "Expansion µm/m·K", "Temperature °C", "Source"]} rows={[[r.inputs.material.name, fmt(r.inputs.material.E_gpa, 0),
-        fmt(r.inputs.material.poisson, 2), fmt(r.inputs.material.density_kg_m3, 0), fmt(r.inputs.material.yield_mpa, 0), fmt(r.inputs.material.uts_mpa, 0),
-        fmt(r.inputs.material.expansion_um_mk, 1), `${fmt(r.inputs.material.temperature_range_c[0], 0)} – ${fmt(r.inputs.material.temperature_range_c[1], 0)}`, r.inputs.material.source]]} />
-    </Section>}
-  </>;
+    <ResultTable title="Material" rows={[r.inputs.material]} cols={[tcol("n", "Material", (m) => m.name), ncol("e", "E", (m) => m.E_gpa, "GPa", 0), ncol("nu", "Poisson", (m) => m.poisson, "-", 2, { sym: "ν" }),
+      ncol("rho", "Density", (m) => m.density_kg_m3, "kg/m³", 0, { sym: "ρ" }), ncol("y", "Yield", (m) => m.yield_mpa, "MPa", 0), ncol("u", "UTS", (m) => m.uts_mpa, "MPa", 0),
+      ncol("a", "Expansion", (m) => m.expansion_um_mk, "µm/m·K", 1), tcol("t", "Temperature", (m) => `${fmt(m.temperature_range_c[0], 0)} – ${fmt(m.temperature_range_c[1], 0)}`, { unit: "°C" }),
+      tcol("s", "Source", (m) => m.source, { cls: () => "mut wrap" })]} />
+  </div>;
 
-  const model = () => <>
-    <Section title="Finite-element model" lead="One blade passage (hub, blade, shroud) meshed with hexahedra and tied by cyclic symmetry; the full wheel is the sector repeated.">
-      <Kpis items={[["Element", "8-node hexahedron"], ["Sector elements / nodes", `${r.model.elements} / ${r.model.nodes}`], ["Full wheel elements", String(r.model.elements_full)],
-        ["DOF (sector)", String(r.model.dof)], ["Sector angle", `${fmt(r.model.sector_deg, 2)}°`],
-        ["Thickness factors", Array.isArray(r.model.thickness_factor) ? r.model.thickness_factor.map((x: number) => fmt(x, 2)).join(" / ") : fmt(r.model.thickness_factor, 2)]]} />
-      <div className="grid" style={{ marginTop: 10 }}>
-        <Viewer r={r} v={{ ...vbase, caseName: "Standstill (fit only)", wire: true, plain: true, cam: "sector", scale: 0 }} setProbe={() => undefined} anim={null} h={340} />
-        <div><ModelSketch r={r} />
-          <div className="grid" style={{ gap: 8 }}><div><strong className="small">Restraints</strong><ul className="small">{r.model.restraints.map((x: string) => <li key={x}>{x}</li>)}</ul></div>
-            <div><strong className="small">Loads</strong><ul className="small">{r.model.loads.map((x: string) => <li key={x}>{x}</li>)}</ul></div></div></div>
-      </div>
-    </Section>
-    <Section title="Model validation" lead="Checks that the element, mesh and solver give the right answer before the results are used.">
-      <div className="grid">
-        <T head={["Check", "Result", "Limit", "Status"]} rows={[
-          ["Constant-strain patch test (impeller mesh)", `${r.validation.patch.constant_strain_error_pct.toExponential(1)} %`, "< 1e-6 %", <Pill s={st(r.validation.patch.pass)} />],
-          ["Free thermal expansion, 100 K", `${r.validation.patch.free_thermal_vm_mpa.toExponential(1)} MPa`, "≈ 0", <Pill s={st(r.validation.patch.free_thermal_vm_mpa < 1e-3)} />],
-          ["Rotating disc: bore hoop FE / exact", `${fmt(r.validation.disc.hoop_bore_fe_mpa, 0)} / ${fmt(r.validation.disc.hoop_bore_exact_mpa, 0)} MPa (${fmt(r.validation.disc.hoop_error_pct, 1)} %)`, "± 5 %",
-            <Pill s={st(Math.abs(r.validation.disc.hoop_error_pct) <= 5)} />],
-          ["Rotating disc: bore growth FE / exact", `${fmt(r.validation.disc.ur_bore_fe_um, 1)} / ${fmt(r.validation.disc.ur_bore_exact_um, 1)} µm (${fmt(r.validation.disc.ur_error_pct, 1)} %)`, "± 5 %",
-            <Pill s={st(Math.abs(r.validation.disc.ur_error_pct) <= 5)} />],
-          ...(r.validation.axi_vs_3d ? [["2D axisymmetric vs 3D: peak σvm at MCS", `${fmt(r.validation.axi_vs_3d.vm_mcs_2d_mpa, 0)} / ${fmt(r.validation.axi_vs_3d.vm_mcs_3d_mpa, 0)} MPa`, "information", <Pill s="review" />],
-            ["2D vs 3D: tip growth (centrifugal)", `${fmt(r.validation.axi_vs_3d.tip_growth_2d_um, 0)} / ${fmt(r.validation.axi_vs_3d.tip_growth_3d_um, 0)} µm`, "information", <Pill s="review" />]] : []),
-          ...(s.convergence_error_pct != null ? [["Mesh convergence (average hoop, medium vs fine)", `${fmt(s.convergence_error_pct, 2)} %`, "≤ 5 %", <Pill s={st(s.convergence_error_pct <= 5)} />]] : []),
-        ]} />
-        {r.convergence.length > 0 && <Plot height={300} data={[{ x: r.convergence.map((q: Json) => q.dof), y: r.convergence.map((q: Json) => q.peak_vm_mpa), name: "Peak von Mises", mode: "lines+markers" },
-          { x: r.convergence.map((q: Json) => q.dof), y: r.convergence.map((q: Json) => q.avg_hoop_mpa), name: "Average hoop", mode: "lines+markers" }]}
-          layout={{ title: "Mesh convergence (centrifugal MCS)", xaxis: { title: "DOF (sector)", type: "log" }, yaxis: { title: "Stress (MPa)" } }} />}
-      </div>
-      {k.impeller_fea && <details style={{ marginTop: 10 }}><summary className="muted">2D axisymmetric model (all impellers)</summary><ImpellerFEA fea={k.impeller_fea} /></details>}
-    </Section>
-  </>;
-
-  const checksTab = () => <>
-    {r ? <Section title={`Acceptance criteria, impeller ${r.impeller} (this 3D run)`}>
-      <T head={["Criterion", "Value", "Limit", "Unit", "Result"]} rows={[...acc].sort((a, b) => (a.status === "pass" ? 1 : 0) - (b.status === "pass" ? 1 : 0)).map((a) => [a.criterion, a.value, a.limit, a.unit, <Pill s={a.status} />])} />
-    </Section> : busy ? solving : null}
-    <Section title="Project checklist (from the analysis run)"><Checks items={checks} /></Section>
-  </>;
-
-  const all = () => <Section title="All impellers" lead="Runs the same 3D analysis for every impeller of the casing (one at a time, with progress) and summarises the qualification.">
-    <div className="toolbar" style={{ marginTop: 8 }}>
-      <button className="btn primary" disabled={!!prog || busy} onClick={runAll}>{prog ? `Impeller ${prog[0] + 1} of ${prog[1]}… ${secs} s` : "Run all impellers"}</button>
-      {prog && <div className="progress" style={{ maxWidth: 360 }}><div style={{ width: `${(prog[0] / prog[1]) * 100}%` }} /><span className="small">{Math.round((prog[0] / prog[1]) * 100)} %</span></div>}
+  const model = () => <div className="kscroll">
+    <KpiStrip items={[{ label: "Element", value: "8-node hexahedron" }, { label: "Sector elements / nodes", value: `${r.model.elements} / ${r.model.nodes}` },
+      { label: "Full wheel elements", value: String(r.model.elements_full) }, { label: "DOF (sector)", value: String(r.model.dof) }, { label: "Sector angle", value: r.model.sector_deg, unit: "°", nd: 2 },
+      { label: "Thickness factors", value: Array.isArray(r.model.thickness_factor) ? r.model.thickness_factor.map((x: number) => fmt(x, 2)).join(" / ") : fmt(r.model.thickness_factor, 2) }]} />
+    <div className="krow">
+      <Panel title="Finite-element model" sub="One blade passage (hub, blade, shroud) in hexahedra, tied by cyclic symmetry">
+        <Viewer r={r} v={{ ...vbase, caseName: "Standstill (fit only)", wire: true, plain: true, cam: "sector", scale: 0 }} setProbe={() => undefined} anim={null} h={340} /></Panel>
+      <Panel title="Restraints and loads" sub="Meridional projection of the nodes">
+        <ModelSketch r={r} />
+        <div className="krow" style={{ marginTop: 6 }}><div><b style={{ fontSize: 11.5 }}>Restraints</b><ul style={{ margin: "2px 0", paddingLeft: 18, fontSize: 11.5 }}>{r.model.restraints.map((x: string) => <li key={x}>{x}</li>)}</ul></div>
+          <div><b style={{ fontSize: 11.5 }}>Loads</b><ul style={{ margin: "2px 0", paddingLeft: 18, fontSize: 11.5 }}>{r.model.loads.map((x: string) => <li key={x}>{x}</li>)}</ul></div></div>
+      </Panel>
     </div>
-    {err && <div className="error">{err}</div>}
-    {rows.length > 0 && <T head={["Impeller", "Max σvm MCS MPa", "Max σvm overspeed, scaled MPa", "Max σvm overspeed, elastic-plastic MPa", "Yield MPa", "Bore growth mm", "Min interference mm", "Contact length %", "Qualified"]}
-      rows={rows.map((q) => [String(q.impeller), q.max_vm_mcs_mpa, q.max_vm_overspeed_scaled_mpa, q.max_vm_overspeed_ep_mpa, q.yield_mpa, fmt(q.max_bore_ur_mm, 4),
-        fmt(q.min_radial_interference_mm, 4), q.contact_length_pct, <span title={q.fails.join("; ")}><Pill s={st(q.qualified)} /></span>])} />}
-  </Section>;
-
-  const exp = () => <Section title="Export">
-    <div className="row" style={{ marginTop: 8 }}>
-      <button className="btn primary" onClick={() => saveFrom("/api/fea3d/export/pdf", body, `${name}_fea.pdf`)}>FEA report (PDF)</button>
-      <button className="btn" onClick={() => saveFrom("/api/fea3d/export/vtu", body, `${name}.vtu`)}>ParaView (.vtu, full 360°)</button>
-      <button className="btn" onClick={() => saveFrom("/api/fea3d/export/inp", body, `${name}_ccx.inp`)}>CalculiX deck (.inp)</button>
-      <button className="btn" onClick={() => saveBlob(new Blob([JSON.stringify({ summary: r.summary, inputs: r.inputs, acceptance: r.acceptance, validation: r.validation, bore_path: r.bore_path, all_impellers: rows }, null, 1)], { type: "application/json" }), `${name}_results.json`)}>Results (JSON)</button>
-      <p className="muted small" style={{ flexBasis: "100%" }}>The PDF follows the report order (inputs, model, validation, results, bore contact, overspeed, acceptance); impellers already solved with the same options are added to its summary table.</p>
+    <div className="krow">
+      <ResultTable title="Model validation" sub="Element, mesh and solver checked before the results are used" mark={(x) => markOf(x.s)} rows={[
+        { c: "Constant-strain patch test (impeller mesh)", v: `${r.validation.patch.constant_strain_error_pct.toExponential(1)} %`, l: "< 1e-6 %", s: pf(r.validation.patch.pass) },
+        { c: "Free thermal expansion, 100 K", v: `${r.validation.patch.free_thermal_vm_mpa.toExponential(1)} MPa`, l: "≈ 0", s: pf(r.validation.patch.free_thermal_vm_mpa < 1e-3) },
+        { c: "Rotating disc: bore hoop FE / exact", v: `${fmt(r.validation.disc.hoop_bore_fe_mpa, 0)} / ${fmt(r.validation.disc.hoop_bore_exact_mpa, 0)} MPa (${fmt(r.validation.disc.hoop_error_pct, 1)} %)`, l: "± 5 %",
+          s: pf(Math.abs(r.validation.disc.hoop_error_pct) <= 5) },
+        { c: "Rotating disc: bore growth FE / exact", v: `${fmt(r.validation.disc.ur_bore_fe_um, 1)} / ${fmt(r.validation.disc.ur_bore_exact_um, 1)} µm (${fmt(r.validation.disc.ur_error_pct, 1)} %)`, l: "± 5 %",
+          s: pf(Math.abs(r.validation.disc.ur_error_pct) <= 5) },
+        ...(r.validation.axi_vs_3d ? [{ c: "2D axisymmetric vs 3D: peak σvm at MCS", v: `${fmt(r.validation.axi_vs_3d.vm_mcs_2d_mpa, 0)} / ${fmt(r.validation.axi_vs_3d.vm_mcs_3d_mpa, 0)} MPa`, l: "information", s: "review" },
+          { c: "2D vs 3D: tip growth (centrifugal)", v: `${fmt(r.validation.axi_vs_3d.tip_growth_2d_um, 0)} / ${fmt(r.validation.axi_vs_3d.tip_growth_3d_um, 0)} µm`, l: "information", s: "review" }] : []),
+        ...(s.convergence_error_pct != null ? [{ c: "Mesh convergence (average hoop, medium vs fine)", v: `${fmt(s.convergence_error_pct, 2)} %`, l: "≤ 5 %", s: pf(s.convergence_error_pct <= 5) }] : [])]}
+        cols={[tcol("c", "Check", (x) => x.c, { cls: () => "wrap" }), { key: "v", label: "Result", get: (x) => x.v, text: false }, tcol("l", "Limit", (x) => x.l), tcol("s", "Status", (x) => (x.s === "review" ? "info" : x.s))]} />
+      {r.convergence.length > 0 && <Chart title="Mesh convergence" sub="Centrifugal, MCS" height={280} data={[
+        { x: r.convergence.map((q: Json) => q.dof), y: r.convergence.map((q: Json) => q.peak_vm_mpa), name: "Peak von Mises", mode: "lines+markers", line: { color: pc(0) }, marker: { color: pc(0) } },
+        { x: r.convergence.map((q: Json) => q.dof), y: r.convergence.map((q: Json) => q.avg_hoop_mpa), name: "Average hoop", mode: "lines+markers", line: { color: pc(1) }, marker: { color: pc(1) } }]}
+        layout={{ xaxis: { title: "DOF (sector) [–]", type: "log" }, yaxis: { title: "Stress σ [MPa]" } }} />}
     </div>
-  </Section>;
+    {k.impeller_fea && <details className="kfold" style={{ border: "1px solid var(--line)" }}><summary>2D axisymmetric model (all impellers)</summary>
+      <div className="content-06" style={{ padding: "0 12px 12px" }}><ImpellerFEA fea={k.impeller_fea} /></div></details>}
+  </div>;
+
+  const checksTab = <div className="kscroll">
+    {r ? <ResultTable title={`Acceptance criteria, impeller ${r.impeller}`} sub="This 3D run" rows={[...acc].sort((a, b) => (a.status === "pass" ? 1 : 0) - (b.status === "pass" ? 1 : 0))}
+      mark={(a) => markOf(a.status)} cols={[tcol("c", "Criterion", (a) => a.criterion, { cls: () => "wrap" }), { key: "v", label: "Value", get: (a) => a.value, nd: 2 },
+        { key: "l", label: "Limit", get: (a) => a.limit, nd: 2 }, tcol("u", "Unit", (a) => a.unit, { cls: () => "mut" }), tcol("s", "Result", (a) => a.status)]} /> : busy ? solving : null}
+    <ChecksTable items={checks} title="Project checklist" sub="From the analysis run" />
+  </div>;
+
+  const all = <div className="kscroll">
+    <Panel title="All impellers" sub="The same 3D analysis for every impeller of the casing, one at a time"
+      tools={<button className="kbtn pri" disabled={!!prog || busy} onClick={runAll}>{prog ? `IMPELLER ${prog[0] + 1} OF ${prog[1]}… ${secs} S` : "RUN ALL IMPELLERS"}</button>}>
+      {prog ? <div style={{ display: "flex", gap: 8, alignItems: "center" }}><div style={{ flex: "0 1 360px", height: 8, background: "var(--panel2)", border: "1px solid var(--line)" }}>
+        <div style={{ width: `${(prog[0] / prog[1]) * 100}%`, height: "100%", background: "var(--blue)" }} /></div><span className="muted">{Math.round((prog[0] / prog[1]) * 100)} %</span></div>
+        : <Note>{rows.length ? `${rows.length} impellers solved with the current settings.` : "Press Run all impellers; each takes 10–30 s at the medium mesh."}</Note>}
+      {err && <p style={{ color: "var(--err-fg)" }}>{err}</p>}
+    </Panel>
+    {rows.length > 0 && <ResultTable title="Qualification summary" rows={rows} mark={(q) => (q.qualified ? "ok" : "fail")}
+      cols={[tcol("i", "Impeller", (q) => String(q.impeller)), ncol("a", "σvm MCS", (q) => q.max_vm_mcs_mpa, "MPa", 0), ncol("b", "σvm overspeed, scaled", (q) => q.max_vm_overspeed_scaled_mpa, "MPa", 0),
+        ncol("c", "σvm overspeed, elastic-plastic", (q) => q.max_vm_overspeed_ep_mpa, "MPa", 0), ncol("y", "Yield", (q) => q.yield_mpa, "MPa", 0), ncol("g", "Bore growth", (q) => q.max_bore_ur_mm, "mm", 4),
+        ncol("mi", "Min interference", (q) => q.min_radial_interference_mm, "mm", 4), ncol("cl", "Contact length", (q) => q.contact_length_pct, "%", 0),
+        tcol("q", "Qualified", (q) => <span title={q.fails.join("; ")}>{q.qualified ? "yes" : `no · ${q.fails.join("; ")}`}</span>, { csv: (q) => (q.qualified ? "yes" : "no"), cls: () => "wrap" })]} />}
+  </div>;
+
+  const exp = () => <div className="kscroll"><Panel title="Export" sub={`Impeller ${r.impeller}`}>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <button className="kbtn pri" onClick={() => saveFrom("/api/fea3d/export/pdf", body, `${name}_fea.pdf`)}>FEA REPORT PDF</button>
+      <button className="kbtn" onClick={() => saveFrom("/api/fea3d/export/vtu", body, `${name}.vtu`)}>PARAVIEW .VTU, FULL 360°</button>
+      <button className="kbtn" onClick={() => saveFrom("/api/fea3d/export/inp", body, `${name}_ccx.inp`)}>CALCULIX DECK .INP</button>
+      <button className="kbtn" onClick={() => saveBlob(new Blob([JSON.stringify({ summary: r.summary, inputs: r.inputs, acceptance: r.acceptance, validation: r.validation, bore_path: r.bore_path, all_impellers: rows }, null, 1)], { type: "application/json" }), `${name}_results.json`)}>RESULTS JSON</button>
+    </div>
+    <div style={{ height: 8 }} />
+    <Note>The PDF follows the report order (inputs, model, validation, results, bore contact, overspeed, acceptance); impellers already solved with the same options are added to its summary table.</Note>
+  </Panel></div>;
 
   return (
-    <ModulePage title="Impeller FEA validation" checks={checks} extra={<>{r?.trace && <Register traces={[r.trace]} />}
-      <select className="inp" value={imp} onChange={(e) => setImp(Number(e.target.value))} aria-label="Impeller shown">
-        {imps.map((q, i) => <option key={i} value={i}>Impeller {q.index + 1}{q.vendor ? " · vendor data" : ""}</option>)}</select></>}
-      lead={<>3D cyclic-sector finite-element validation of each impeller, laid out like a vendor FEA report: stresses at MCS and overspeed, bore contact,
-        acceptance criteria, the model and its checks, and a summary of all impellers. The selected impeller is solved when the page opens.</>}
-      tabs={[
-        { id: "results", label: "Results", body: results },
-        { id: "inputs", label: "Inputs", body: inputs },
-        { id: "checks", label: "Checks", badge: r ? (fail ? `${fail} fail` : acc.length) : checks.length || "", body: checksTab },
-        { id: "how", label: "How it is calculated", body: need(() => <Trace trace={r.trace} />) },
-        { id: "model", label: "Model & validation", body: need(model) },
-        { id: "explorer", label: "Detailed explorer", body: need(() => <Section title="Paths, modes & SAFE, spin test, shrink fit, fatigue, convergence"><div style={{ marginTop: 8 }}><FeaExplorer r={r} body={body} name={name} /></div></Section>) },
-        { id: "all", label: "All impellers", badge: rows.length || "", body: all },
-        { id: "export", label: "Export", body: need(exp) },
-      ]} />
+    <KitPage id="impfea">
+      {r?.trace && <Register traces={[r.trace]} />}
+      {header}
+      <CheckBar items={checks} onShow={() => { setTab("checks"); return true; }} />
+      {tab === "results" ? <SplitLayout page="impfea" left={inputs} right={results()} />
+        : tab === "model" ? need(model) : tab === "explorer" ? need(() => <div className="kscroll content-06"><FeaExplorer r={r} body={body} name={name} /></div>)
+          : tab === "all" ? all : tab === "data" ? need(data) : tab === "checks" ? checksTab
+            : tab === "how" ? need(() => <HowTab traces={[r.trace]} />) : need(exp)}
+    </KitPage>
   );
 }

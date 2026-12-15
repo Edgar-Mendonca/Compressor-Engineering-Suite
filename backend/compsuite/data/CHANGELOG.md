@@ -3,6 +3,13 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.3 - 2026-12-15
+- **Every page in the new look**: Import, Case book, All cases, Thermo, Datasheet, CFD-lite, Optimise, Verify, Materials, Impeller FEA, Rotor, Bearings, Lateral, Torsional, Transients, Lube oil, Drawings, 3D model, Report, Shop tests, Run test and PTC 10 now use the 0.7.2 building blocks – header with run status, the page's own check bar, inputs left and results right, and a "How it is calculated" tab
+- **One report style – print preview** (File › Print, Ctrl+P, or Print preview on the Report page): the current view or the whole project on A4/A3 sheets, each with our title block and logo; a check summary with a utilisation bar per check; results tables and vector charts that never break across sheets; every calculation step as formula, the same formula with the numbers, and the result
+- **Save as PDF** straight from the preview, the same layout as on screen (uses the Edge browser built into Windows); Print sends it to any printer
+- **Title block data** (document no., revision, client, prepared / checked / approved) in Setup › Project and on the print page; older project files load with defaults
+- Fixed: on short pages the step footer sat in the middle of the page
+
 ## 0.7.2 - 2026-12-15
 - **A fresh look inside**: new building blocks used by the pages – input fields with unit, source and valid range; folding panels; result tables with units, aligned numbers, pass/attention/fail marks, Copy and CSV; charts in the Datum Plot style with hover readout and export; a check bar on top of each page; empty and loading states. Home, Basis, Gas & duty, Performance map and Impellers are rebuilt with them; the other pages follow in 0.7.3
 - **Seals & clearances**: a new view – clearance table from the geometry model, leakage of every seal, rotordynamic coefficients, dry gas seals, and a to-scale section with clickable seals

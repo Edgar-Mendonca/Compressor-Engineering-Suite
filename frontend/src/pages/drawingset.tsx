@@ -1,9 +1,12 @@
+// 0.7.3: page kit – the sheet list, settings and revisions in the inputs column, the export and the preview on the right.
 // 0.6.4: the drawing set on the Drawings & 3D model page – the sheet list with a live preview, per-sheet settings and revisions,
 // the export bar (DXF / DWG / PDF), the title-block data and the template library.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes } from "react";
 import { api, downloadDrawings, type Json } from "../api";
 import { hash, stable } from "./fingerprint";
 import type { Ctx } from "./common";
+import { Field, Fold, InputsPanel, Panel, ResultTable, Seg, Skeleton, SplitLayout } from "../kit/kit";
+import { BlurText, StatusMark } from "./kc3";
 
 // ------------------------------------------------------------------ constants
 const KINDS = ["gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles"] as const;
@@ -66,7 +69,7 @@ function TextField({ value, onCommit, ...rest }: { value: string; onCommit: (v: 
   const [v, setV] = useState(value ?? "");
   useEffect(() => setV(value ?? ""), [value]);
   const commit = () => { if (v !== (value ?? "")) onCommit(v); };
-  return <input className="inp" {...rest} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
+  return <input className="kc3txt" {...rest} value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
     onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />;
 }
 
@@ -147,13 +150,11 @@ function SheetView({ svg, label }: { svg: string; label: string }) {
         }}
         dangerouslySetInnerHTML={{ __html: html }} />
     </div>
-    <div className="row dw-zoomrow">
-      <span className="geo-zoom">
-        <button className="btn" onClick={() => zoom(1 / 1.4)} aria-label="Zoom in">+</button>
-        <button className="btn" onClick={() => zoom(1.4)} aria-label="Zoom out">−</button>
-        <button className="btn" onClick={() => setView(null)} disabled={!view}>Fit</button>
-      </span>
-      <span className="muted dw-hint">Scroll to zoom, drag to move, double-click to zoom in, Fit to see the whole sheet.</span>
+    <div className="kc3zoom">
+      <button className="kbtn" onClick={() => zoom(1 / 1.4)} aria-label="Zoom in">+</button>
+      <button className="kbtn" onClick={() => zoom(1.4)} aria-label="Zoom out">−</button>
+      <button className="kbtn" onClick={() => setView(null)} disabled={!view}>FIT</button>
+      <span>Scroll to zoom, drag to move, double-click to zoom in, Fit to see the whole sheet.</span>
     </div>
   </>;
 }
@@ -185,26 +186,24 @@ function ExportBar({ project, kind, number, nSet }: { project: Json; kind: strin
   const noDwg = dwg && !dwg.available;
   const b = (fmt: "dxf" | "dwg" | "pdf", label: string, kinds?: string[]) => {
     const id = `${fmt}:${kinds ? "one" : "set"}`;
-    return <button className="btn" disabled={!!busy || (fmt === "dwg" && !!noDwg) || (!kinds && !nSet)} onClick={() => go(fmt, kinds)}
-      title={fmt === "dwg" && noDwg ? "DWG needs the ODA File Converter" : undefined}>{busy === id ? "Preparing…" : label}</button>;
+    return <button className={`kbtn ${fmt === "pdf" && kinds ? "pri" : ""}`} disabled={!!busy || (fmt === "dwg" && !!noDwg) || (!kinds && !nSet)} onClick={() => go(fmt, kinds)}
+      title={fmt === "dwg" && noDwg ? "DWG needs the ODA File Converter" : undefined}>{busy === id ? "PREPARING…" : label}</button>;
   };
-  return <div className="card dw-export" data-testid="dw-export">
-    <div className="dw-exrow">
-      <span className="dw-exlab">This drawing <span className="muted">({number || kindWord(kind, project)})</span></span>
-      {b("dxf", "Download DXF", [kind])}{b("dwg", "Download DWG", [kind])}{b("pdf", "Download PDF", [kind])}
+  return <Panel title="Export" sub="DXF and PDF always; DWG with the ODA File Converter">
+    <div className="kc3exp" data-testid="dw-export">
+      <span className="lab">This drawing <small>({number || kindWord(kind, project)})</small></span>
+      <span className="btns">{b("dxf", "DXF", [kind])}{b("dwg", "DWG", [kind])}{b("pdf", "PDF", [kind])}</span>
+      <span className="lab">Whole set <small>({nSet} drawing{nSet === 1 ? "" : "s"} ticked)</small></span>
+      <span className="btns">{b("dxf", "DXF (ZIP)")}{b("dwg", "DWG (ZIP)")}{b("pdf", "PDF (ONE FILE)")}</span>
     </div>
-    <div className="dw-exrow">
-      <span className="dw-exlab">Whole set <span className="muted">({nSet} drawing{nSet === 1 ? "" : "s"} ticked)</span></span>
-      {b("dxf", "DXF (zip)")}{b("dwg", "DWG (zip)")}{b("pdf", "PDF (one file)")}
-    </div>
-    {noDwg && <p className="dw-note"><span className="status attention">! DWG not available.</span> {dwg.help}{" "}
-      <button className="dw-link" onClick={() => setPathOpen((o) => !o)}>Set converter path</button></p>}
-    {noDwg && pathOpen && <div className="row dw-path">
-      <input className="inp" value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\Program Files\ODA\ODAFileConverter 25.12.0\ODAFileConverter.exe"
-        aria-label="Path to ODAFileConverter.exe" /><button className="btn" onClick={savePath} disabled={!path.trim()}>Save</button></div>}
-    {msg && <p className={`dw-note ${msg.error ? "status fail" : "muted"}`} role={msg.error ? "alert" : "status"}>{msg.error ? "✕ " : ""}{msg.text}</p>}
-    {!nSet && <p className="dw-note muted">Tick at least one drawing in the list to export the set.</p>}
-  </div>;
+    {noDwg && <p className="kc3msg"><StatusMark s="attention" word="DWG not available." /> {dwg.help}{" "}
+      <button className="kc3lnk" onClick={() => setPathOpen((o) => !o)}>Set converter path</button></p>}
+    {noDwg && pathOpen && <div className="kc3path">
+      <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="C:\Program Files\ODA\ODAFileConverter 25.12.0\ODAFileConverter.exe"
+        aria-label="Path to ODAFileConverter.exe" /><button className="kbtn" onClick={savePath} disabled={!path.trim()}>SAVE</button></div>}
+    {msg && <p className={`kc3msg ${msg.error ? "bad" : ""}`} role={msg.error ? "alert" : "status"}>{msg.error ? "× " : ""}{msg.text}</p>}
+    {!nSet && <p className="kc3msg">Tick at least one drawing in the list to export the set.</p>}
+  </Panel>;
 }
 
 // ------------------------------------------------------------------ Drawings tab
@@ -266,95 +265,76 @@ export function DrawingSet({ c }: { c: Ctx }) {
   const setRev = (i: number, patch: Json) => setSheet(kind, { revisions: revs.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const addRev = () => setSheet(kind, { revisions: [...revs, { rev: nextRev(revs[revs.length - 1]?.rev ?? ""), date: today(), description: "", by: dr.drawn_by ?? "" }] });
 
-  return <>
-    {c.stale && <p className="status attention dw-stale">! The inputs changed since the last run: the drawings are made from the current inputs.</p>}
-    <div className="dw-grid">
-      <div className="card dw-list">
-        <h3>Drawing set</h3>
-        {listErr && <p className="status fail dw-note" role="alert">✕ {listErr}</p>}
-        <ul data-testid="dw-sheets">
-          {dr.sheets.map((s: Json) => {
-            const i = info(s.kind);
-            const warn: string[] = [...(i?.warnings ?? []), ...(i?.missing_tags?.length ? [`Template fields without a value: ${i.missing_tags.join(", ")}`] : [])];
-            return <li key={s.kind} className={`${s.kind === kind ? "on" : ""} ${s.include ? "" : "off"}`}>
-              <input type="checkbox" checked={!!s.include} onChange={(e) => setSheet(s.kind, { include: e.target.checked })}
-                aria-label={`Include ${i?.title ?? kindWord(s.kind, c.project)} in the set`} title="Include in the set" />
-              <button className="dw-pick" onClick={() => setKind(s.kind)} aria-pressed={s.kind === kind}>
-                <span className="dw-no">{i?.number ?? (s.number || "…")}</span>
-                <span className="dw-ti">{i?.title ?? (s.title || kindWord(s.kind, c.project))}</span>
-                <span className="dw-meta">{i ? <>{pagesOf(s.kind).length > 1 && `${pagesOf(s.kind).length} sheets · `}{i.size} {i.orientation}{i.scale ? ` · ${i.scale_text}` : " · no scale"} · Rev {i.rev}</> : "…"}{!s.include && " · not in the set"}</span>
-                {warn.length > 0 && <span className="dw-warn"><i aria-hidden="true">!</i>{warn.join(" · ")}</span>}
-              </button>
-            </li>;
-          })}
-        </ul>
-        <p className="muted dw-note">Tick the drawings that go into the set. Numbers, titles and scales shown are the ones the drawing uses (automatic unless set).</p>
-      </div>
-      <div className="dw-main">
-        <ExportBar project={c.project} kind={kind} number={cur?.number ?? ""} nSet={nSet} />
-        <div className="card">
-          <div className="row dw-head">
-            <h3 style={{ margin: 0 }}>{cur ? `${cur.number} · ${cur.title}` : kindWord(kind, c.project)}</h3>
-            {cur && <span className="muted">{cur.size} {cur.orientation} · {Math.round(cur.width_mm)} × {Math.round(cur.height_mm)} mm · scale {cur.scale ? cur.scale_text : "none (table)"} · title block: {tplName(cur.template)}</span>}
-          </div>
-          {pvErr && <p className="status fail dw-note" role="alert">✕ The preview could not be drawn: {pvErr}</p>}
-          {pagesOf(kind).length > 1 && <div className="seg dw-pages" role="tablist" aria-label="Sheets of this drawing">
-            {pagesOf(kind).map((p, j) => <button key={j} role="tab" aria-selected={j === page} className={j === page ? "on" : ""} onClick={() => setPage(j)}>{p.number}</button>)}</div>}
-          {pv && pv.kind === kind && pv.page === page ? <div className={`dw-pv ${loading ? "busy" : ""}`}>
-            <SheetView svg={pv.svg} label={`Preview of ${pv.info?.title ?? kindWord(kind, c.project)}`} />
-            {loading && <div className="dw-loading" role="status"><span className="spin" />Loading…</div>}
-          </div> : !pvErr && <div className="dw-stage dw-empty" role="status"><span className="spin" />Loading…</div>}
-          {(pv?.info?.warnings?.length ?? 0) > 0 && pv.kind === kind && <ul className="dw-warns">{pv.info.warnings.map((w: string) => <li key={w} className="status attention">! {w}</li>)}</ul>}
-        </div>
-        <div className="card dw-settings">
-          <h3>Sheet settings <span className="muted">· {kindWord(kind, c.project)}</span></h3>
-          <div className="geo-form">
-            <label><span>Sheet size</span>
-              <select className="inp" value={sh.size} onChange={(e) => setSheet(kind, { size: e.target.value })} disabled={usesTemplate} aria-label="Sheet size">
-                <option value="auto">Automatic{cur && !usesTemplate ? ` (now ${cur.size})` : ""}</option>
-                {SIZES.map((z) => <option key={z} value={z}>{z}</option>)}</select>
-              <small className="muted">{usesTemplate ? "Set by the template" : "Automatic: the smallest of A3–A0 the views fit at a usual scale"}</small></label>
-            <label><span>Orientation</span>
-              <select className="inp" value={sh.orientation} onChange={(e) => setSheet(kind, { orientation: e.target.value })} disabled={usesTemplate} aria-label="Orientation">
-                <option value="landscape">Landscape</option><option value="portrait">Portrait</option></select>
-              {usesTemplate && <small className="muted">Set by the template</small>}</label>
-            <label><span>Scale</span>
-              <select className="inp" value={sh.scale ?? ""} disabled={isTable} aria-label="Scale" onChange={(e) => setSheet(kind, { scale: e.target.value === "" ? null : parseFloat(e.target.value) })}>
-                <option value="">Automatic{cur?.scale && !sh.scale ? ` (now ${cur.scale_text})` : ""}</option>
-                {[...SCALES, ...(sh.scale && !SCALES.includes(sh.scale) ? [sh.scale] : [])].map((s) => <option key={s} value={s}>{scaleWord(s)}</option>)}</select>
-              <small className="muted">{isTable ? "Table sheet: no scale" : "ISO 5455 scales; automatic picks the largest that fits"}</small></label>
-            <label><span>Drawing number</span>
-              <TextField value={sh.number} onCommit={(v) => setSheet(kind, { number: v.trim() })} placeholder={`automatic: ${cur && !sh.number ? cur.number : `${dr.number_prefix}-…`}`} aria-label="Drawing number" /></label>
-            <label><span>Title</span>
-              <TextField value={sh.title} onCommit={(v) => setSheet(kind, { title: v })} placeholder={`automatic: ${kindWord(kind, c.project)}`} aria-label="Drawing title" /></label>
-            <label><span>Status</span>
-              <TextField value={sh.status} onCommit={(v) => setSheet(kind, { status: v })} placeholder={`automatic: ${dr.preliminary_mark ? "Preliminary" : "For information"}`} aria-label="Drawing status" /></label>
-            <label><span>Title block / template</span>
-              <select className="inp" value={sh.template} aria-label="Title block / template" onChange={(e) => setSheet(kind, { template: e.target.value })}>
-                <option value="">Project default ({tplName(dr.template || "builtin")})</option>
-                {templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.id !== "builtin" ? ` · ${t.size} ${t.orientation}` : ""}</option>)}</select>
-              <small className="muted">Templates are added in the Title block &amp; templates tab</small></label>
-          </div>
-          <h3 className="dw-sub">Revisions</h3>
-          <div className="scroll"><table className="t dw-revs" data-testid="dw-revisions">
-            <thead><tr><th>Rev</th><th>Date</th><th>Description</th><th>By</th><th><span className="sr">Delete</span></th></tr></thead>
-            <tbody>{revs.map((r, i) => <tr key={i}>
-              <td><TextField className="inp dw-rev" value={r.rev} onCommit={(v) => setRev(i, { rev: v.trim() })} aria-label={`Revision ${i + 1}: letter`} /></td>
-              <td><TextField className="inp dw-date" value={r.date} onCommit={(v) => setRev(i, { date: v.trim() })} placeholder="today" aria-label={`Revision ${i + 1}: date`} /></td>
-              <td><TextField className="inp dw-desc" value={r.description} onCommit={(v) => setRev(i, { description: v })} aria-label={`Revision ${i + 1}: description`} /></td>
-              <td><TextField className="inp dw-by" value={r.by} onCommit={(v) => setRev(i, { by: v })} aria-label={`Revision ${i + 1}: by`} /></td>
-              <td><button className="btn tiny" onClick={() => setSheet(kind, { revisions: revs.filter((_, j) => j !== i) })} aria-label={`Delete revision ${r.rev || i + 1}`}>Delete</button></td>
-            </tr>)}
-              {!revs.length && <tr><td colSpan={5} className="muted">No revisions: the title block shows revision “-”.</td></tr>}</tbody>
-          </table></div>
-          <div className="row" style={{ marginTop: 8, marginBottom: 0 }}>
-            <button className="btn" onClick={addRev}>Add revision</button>
-            <span className="muted dw-hint">The last row is the current revision; the title block lists the last five. A blank date prints today’s date.</span>
-          </div>
-        </div>
-      </div>
-    </div>
+  const left = <InputsPanel page="drawingset" title="Drawing set">
+    <Fold id="sheets" title="Drawings" help="c3-sheets" meta={<span>{nSet} of {dr.sheets.length} in the set</span>}>
+      {listErr && <p className="kc3msg bad" role="alert">× {listErr}</p>}
+      <ul className="kc3sheets" data-testid="dw-sheets">
+        {dr.sheets.map((s: Json) => {
+          const i = info(s.kind);
+          const warn: string[] = [...(i?.warnings ?? []), ...(i?.missing_tags?.length ? [`Template fields without a value: ${i.missing_tags.join(", ")}`] : [])];
+          return <li key={s.kind} className={`${s.kind === kind ? "on" : ""} ${s.include ? "" : "off"}`}>
+            <input type="checkbox" checked={!!s.include} onChange={(e) => setSheet(s.kind, { include: e.target.checked })}
+              aria-label={`Include ${i?.title ?? kindWord(s.kind, c.project)} in the set`} title="Include in the set" />
+            <button className="dw-pick" onClick={() => setKind(s.kind)} aria-pressed={s.kind === kind}>
+              <span className="no">{i?.number ?? (s.number || "…")}</span>
+              <span className="ti">{i?.title ?? (s.title || kindWord(s.kind, c.project))}</span>
+              <span className="meta">{i ? <>{pagesOf(s.kind).length > 1 && `${pagesOf(s.kind).length} sheets · `}{i.size} {i.orientation}{i.scale ? ` · ${i.scale_text}` : " · no scale"} · Rev {i.rev}</> : "…"}{!s.include && " · not in the set"}</span>
+              {warn.length > 0 && <span className="warn">▲ {warn.join(" · ")}</span>}
+            </button>
+          </li>;
+        })}
+      </ul>
+      <p className="kc3msg">Tick the drawings that go into the set. Numbers, titles and scales shown are the ones the drawing uses (automatic unless set).</p>
+    </Fold>
+    <Fold id="sheet" title={<>Sheet settings · {kindWord(kind, c.project)}</>} help="c3-sheet">
+      {usesTemplate ? <Field label="Sheet size" value={cur?.size ?? sh.size} hint="Set by the template" />
+        : <Field label="Sheet size" value={sh.size} options={[["auto", `Automatic${cur ? ` (now ${cur.size})` : ""}`], ...SIZES.map((z) => [z, z] as [string, string])]}
+          hint="Automatic: the smallest of A3–A0 the views fit at a usual scale" onChange={(v) => setSheet(kind, { size: v })} />}
+      {usesTemplate ? <Field label="Orientation" value={cur?.orientation ?? sh.orientation} hint="Set by the template" />
+        : <Field label="Orientation" value={sh.orientation} options={[["landscape", "Landscape"], ["portrait", "Portrait"]]} onChange={(v) => setSheet(kind, { orientation: v })} />}
+      {isTable ? <Field label="Scale" value="none" hint="Table sheet: no scale" />
+        : <Field label="Scale" value={sh.scale == null ? "" : String(sh.scale)} options={[["", `Automatic${cur?.scale && !sh.scale ? ` (now ${cur.scale_text})` : ""}`],
+          ...[...SCALES, ...(sh.scale && !SCALES.includes(sh.scale) ? [sh.scale] : [])].map((x) => [String(x), scaleWord(x)] as [string, string])]}
+          hint="ISO 5455 scales; automatic picks the largest that fits" onChange={(v) => setSheet(kind, { scale: v === "" ? null : parseFloat(v) })} />}
+      <BlurText label="Drawing number" value={sh.number} placeholder={`automatic: ${cur && !sh.number ? cur.number : `${dr.number_prefix}-…`}`} onCommit={(v) => setSheet(kind, { number: v.trim() })} />
+      <BlurText label="Title" value={sh.title} placeholder={`automatic: ${kindWord(kind, c.project)}`} onCommit={(v) => setSheet(kind, { title: v })} />
+      <BlurText label="Status" value={sh.status} placeholder={`automatic: ${dr.preliminary_mark ? "Preliminary" : "For information"}`} onCommit={(v) => setSheet(kind, { status: v })} />
+      <Field label="Title block / template" value={sh.template} options={[["", `Project default (${tplName(dr.template || "builtin")})`],
+        ...templates.map((t) => [t.id, `${t.name}${t.id !== "builtin" ? ` · ${t.size} ${t.orientation}` : ""}`] as [string, string])]}
+        hint="Templates are added in the Title block & templates tab" onChange={(v) => setSheet(kind, { template: v })} />
+    </Fold>
+    <Fold id="revs" title="Revisions" help="c3-revs" meta={<span>{revs.length ? `Rev ${revs[revs.length - 1].rev}` : "none"}</span>}>
+      <div className="ktsc"><table className="krt kc3grid" data-testid="dw-revisions">
+        <thead><tr><th className="l">Rev</th><th className="l">Date</th><th className="l">Description</th><th className="l">By</th><th><span className="sr">Delete</span></th></tr></thead>
+        <tbody>{revs.map((r, i) => <tr key={i}>
+          <td><TextField style={{ width: 34 }} value={r.rev} onCommit={(v) => setRev(i, { rev: v.trim() })} aria-label={`Revision ${i + 1}: letter`} /></td>
+          <td><TextField style={{ width: 84 }} value={r.date} onCommit={(v) => setRev(i, { date: v.trim() })} placeholder="today" aria-label={`Revision ${i + 1}: date`} /></td>
+          <td><TextField value={r.description} onCommit={(v) => setRev(i, { description: v })} aria-label={`Revision ${i + 1}: description`} /></td>
+          <td><TextField style={{ width: 48 }} value={r.by} onCommit={(v) => setRev(i, { by: v })} aria-label={`Revision ${i + 1}: by`} /></td>
+          <td><button className="kbtn" onClick={() => setSheet(kind, { revisions: revs.filter((_, j) => j !== i) })} aria-label={`Delete revision ${r.rev || i + 1}`}>×</button></td>
+        </tr>)}
+          {!revs.length && <tr><td colSpan={5} className="l mut">No revisions: the title block shows revision “-”.</td></tr>}</tbody>
+      </table></div>
+      <div className="kc3acts"><button className="kbtn" onClick={addRev}>ADD REVISION</button>
+        <span className="hint">The last row is the current revision; the title block lists the last five. A blank date prints today’s date.</span></div>
+    </Fold>
+  </InputsPanel>;
+
+  const right = <>
+    {c.stale && <p className="kc3msg">▲ The inputs changed since the last run: the drawings are made from the current inputs.</p>}
+    <ExportBar project={c.project} kind={kind} number={cur?.number ?? ""} nSet={nSet} />
+    <Panel title={cur ? `${cur.number} · ${cur.title}` : kindWord(kind, c.project)}
+      sub={cur ? `${cur.size} ${cur.orientation} · ${Math.round(cur.width_mm)} × ${Math.round(cur.height_mm)} mm · scale ${cur.scale ? cur.scale_text : "none (table)"} · title block: ${tplName(cur.template)}` : undefined}
+      tools={pagesOf(kind).length > 1 ? <Seg label="Sheets of this drawing" value={String(page)} items={pagesOf(kind).map((p, j) => [String(j), p.number] as [string, string])} onChange={(v) => setPage(+v)} /> : undefined}>
+      {pvErr && <p className="kc3msg bad" role="alert">× The preview could not be drawn: {pvErr}</p>}
+      {pv && pv.kind === kind && pv.page === page ? <div className={`kc3pv ${loading ? "busy" : ""}`}>
+        <SheetView svg={pv.svg} label={`Preview of ${pv.info?.title ?? kindWord(kind, c.project)}`} />
+        {loading && <div className="dw-loading kc3busy" role="status"><i className="kspin" />Loading…</div>}
+      </div> : !pvErr && <Skeleton caption="Drawing the sheet…" rows={3} />}
+      {(pv?.info?.warnings?.length ?? 0) > 0 && pv.kind === kind && <ul className="kc3ol">{pv.info.warnings.map((w: string) => <li key={w}><StatusMark s="attention" word={w} /></li>)}</ul>}
+    </Panel>
   </>;
+  return <SplitLayout page="drawingset" left={left} right={right} />;
 }
 
 // ------------------------------------------------------------------ Title block & templates tab
@@ -365,21 +345,21 @@ function MappingEditor({ t, onSaved }: { t: Json; onSaved: (m: Json) => void }) 
     try { onSaved(await api.drawingTemplatePatch(t.id, { mapping: { ...t.mapping, [tag]: field } })); setErr(""); }
     catch (e) { setErr((e as Error).message); }
   };
-  if (!tags.length) return <p className="muted dw-note">This template has no fields: it only adds the frame. Add block attributes or texts like {"{{DWG_NO}}"} to fill it.</p>;
-  return <div className="dw-map">
-    <table className="t"><thead><tr><th>Tag in the template</th><th>Filled with</th><th>State</th></tr></thead>
+  if (!tags.length) return <p className="kc3msg">This template has no fields: it only adds the frame. Add block attributes or texts like {"{{DWG_NO}}"} to fill it.</p>;
+  return <div className="kc3map">
+    <table className="krt kc3grid"><thead><tr><th className="l">Tag in the template</th><th className="l">Filled with</th><th className="l">State</th></tr></thead>
       <tbody>{tags.map((tag) => {
         const f = t.mapping[tag];
         const ok = FIELDS.includes(f);
-        return <tr key={tag} className={ok ? "" : "attention"}>
-          <td className="mono">{tag}</td>
-          <td><select className="inp" value={ok ? f : ""} onChange={(e) => set(tag, e.target.value)} aria-label={`Field for tag ${tag}`}>
+        return <tr key={tag}>
+          <td className="l mono">{tag}</td>
+          <td className="l"><select className="kc3sel" value={ok ? f : ""} onChange={(e) => set(tag, e.target.value)} aria-label={`Field for tag ${tag}`}>
             <option value="">Not mapped (left blank)</option>
             {FIELDS.map((x) => <option key={x} value={x}>{FIELD_WORD[x]}</option>)}</select></td>
-          <td>{ok ? <span className="status pass">✓ Mapped</span> : <span className="status attention">! Unknown tag</span>}</td>
+          <td className="l">{ok ? <StatusMark s="pass" word="Mapped" /> : <StatusMark s="attention" word="Unknown tag" />}</td>
         </tr>;
       })}</tbody></table>
-    {err && <p className="status fail dw-note" role="alert">✕ {err}</p>}
+    {err && <p className="kc3msg bad" role="alert">× {err}</p>}
   </div>;
 }
 
@@ -392,16 +372,15 @@ function DwgConverter() {
     try { const x = await api.dwgSetPath(path); setS(x); setMsg(x.available ? "Saved: the converter was found." : "Saved, but no converter was found at that path."); }
     catch (e) { setMsg((e as Error).message); }
   };
-  return <div className="card" data-testid="dw-dwg">
-    <h3>DWG converter (ODA File Converter)</h3>
-    {s && (s.available ? <p className="status pass">✓ Found: <span className="mono dw-pathtxt">{s.path}</span></p>
-      : <p className="status attention">! Not found: DWG export is not available. DXF and PDF work without it.</p>)}
-    {s && <p className="muted dw-note">{s.help}</p>}
-    <div className="row dw-path">
-      <input className="inp" value={path} onChange={(e) => setPath(e.target.value)} placeholder="Path to ODAFileConverter.exe" aria-label="Path to ODAFileConverter.exe" />
-      <button className="btn" onClick={save}>Save</button></div>
-    {msg && <p className="muted dw-note" role="status">{msg}</p>}
-  </div>;
+  return <section className="kpanel" data-testid="dw-dwg"><div className="tb"><h3>DWG converter (ODA File Converter)</h3></div><div className="bd">
+    {s && (s.available ? <p className="kc3msg"><StatusMark s="pass" word="Found:" /> <span className="mono">{s.path}</span></p>
+      : <p className="kc3msg"><StatusMark s="attention" word="Not found: DWG export is not available. DXF and PDF work without it." /></p>)}
+    {s && <p className="kc3msg">{s.help}</p>}
+    <div className="kc3path">
+      <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="Path to ODAFileConverter.exe" aria-label="Path to ODAFileConverter.exe" />
+      <button className="kbtn" onClick={save}>SAVE</button></div>
+    {msg && <p className="kc3msg" role="status">{msg}</p>}
+  </div></section>;
 }
 
 export function TitleBlock({ c }: { c: Ctx }) {
@@ -438,65 +417,51 @@ export function TitleBlock({ c }: { c: Ctx }) {
       changed();
     } catch (e) { setMsg({ text: (e as Error).message, error: true }); }
   };
-  const text = (key: string, label: string, hint?: string) => <label key={key}><span>{label}</span>
-    <TextField value={dr[key] ?? ""} onCommit={(v) => setD({ [key]: v })} aria-label={label} />{hint && <small className="muted">{hint}</small>}</label>;
+  const text = (key: string, label: string, hint?: string) => <BlurText key={key} label={label} value={dr[key] ?? ""} hint={hint} onCommit={(v) => setD({ [key]: v })} />;
   const def = dr.template || "builtin";
 
-  return <>
-    <div className="card" data-testid="dw-titleblock">
-      <h3>Title block data</h3>
-      <p className="muted dw-lede">Printed in the title block of every drawing of this project. The project name comes from the project.</p>
-      <div className="geo-form">
+  const left = <InputsPanel page="titleblock" title="Title block">
+    <div data-testid="dw-titleblock">
+      <Fold id="data" title="Title block data" help="c3-titleblock">
+        <p className="kc3msg" style={{ marginTop: 0 }}>Printed in the title block of every drawing of this project. The project name comes from the project.</p>
         {text("company", "Company")}{text("client", "Client")}{text("project_no", "Project number")}{text("equipment_tag", "Equipment tag", "e.g. K-101")}
         {text("drawn_by", "Drawn by")}{text("checked_by", "Checked by")}{text("approved_by", "Approved by")}
-        {text("number_prefix", "Drawing number prefix", `Numbers become ${dr.number_prefix || "CF"}-GA-001, ${dr.number_prefix || "CF"}-XS-001 …`)}
-        <label><span>Projection</span>
-          <select className="inp" value={dr.projection} onChange={(e) => setD({ projection: e.target.value })}>
-            <option value="first">First angle (ISO)</option><option value="third">Third angle</option></select>
-          <small className="muted">{dr.projection === "first" ? "First angle (ISO, Europe): the view from the left is drawn on the right of the front view." : "Third angle (US): the view from the left is drawn on the left of the front view."}</small></label>
-        <label><span>DWG version</span>
-          <select className="inp" value={dr.dwg_version} onChange={(e) => setD({ dwg_version: e.target.value })}>
-            {DWG_VERSIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          <small className="muted">For DWG export; older versions open in older CAD programs</small></label>
-        <div className="dw-check"><span>Preliminary mark</span>
-          <label><input type="checkbox" checked={!!dr.preliminary_mark} onChange={(e) => setD({ preliminary_mark: e.target.checked })} />
-            “Preliminary – not for construction”</label>
-          <small className="muted">Printed across the top of every drawing until you untick it</small></div>
-      </div>
+        {text("number_prefix", "Number prefix", `Numbers become ${dr.number_prefix || "CF"}-GA-001, ${dr.number_prefix || "CF"}-XS-001 …`)}
+      </Fold>
+      <Fold id="style" title="Projection and output" help="c3-titleblock">
+        <Field label="Projection" value={dr.projection} options={[["first", "First angle (ISO)"], ["third", "Third angle"]]} onChange={(v) => setD({ projection: v })}
+          hint={dr.projection === "first" ? "First angle (ISO, Europe): the view from the left is drawn on the right of the front view." : "Third angle (US): the view from the left is drawn on the left of the front view."} />
+        <Field label="DWG version" value={dr.dwg_version} options={DWG_VERSIONS} onChange={(v) => setD({ dwg_version: v })} hint="For DWG export; older versions open in older CAD programs" />
+        <Field label="Preliminary mark" value={!!dr.preliminary_mark} onChange={(v) => setD({ preliminary_mark: v })}
+          hint="“Preliminary – not for construction” across the top of every drawing until you untick it" />
+      </Fold>
     </div>
+  </InputsPanel>;
 
-    <div className="card" style={{ marginTop: 14 }} data-testid="dw-templates">
-      <h3>Templates</h3>
-      <p className="dw-explain">A template is a DXF file holding your frame and title block. Its fields are block attributes or texts like {"{{DWG_NO}}"} and {"{{PROJECT}}"},
-        filled from the project; you map unknown tags once. The drawings keep clear of the title-block area.</p>
-      <div className="row">
-        <label className={`btn primary ${busy ? "disabled" : ""}`}>{busy ? "Reading…" : "Add template (DXF)"}
-          <input type="file" accept=".dxf" hidden disabled={busy} data-testid="dw-tpl-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} /></label>
-        <span className="muted dw-hint">Saved in the app’s data folder and available to every project.</span>
-      </div>
-      {msg && <p className={`dw-note ${msg.error ? "status fail" : "status pass"}`} role={msg.error ? "alert" : "status"}>{msg.error ? "✕ " : "✓ "}{msg.text}</p>}
-      <div className="scroll"><table className="t dw-tpls">
-        <thead><tr><th>Name</th><th>Sheet</th><th>Fields</th><th>Not mapped</th><th>Project default</th><th><span className="sr">Actions</span></th></tr></thead>
-        <tbody>{templates.map((t) => {
-          const builtin = t.id === "builtin";
-          const unk: string[] = t.unknown ?? [];
-          return [<tr key={t.id} className={unk.length ? "attention" : ""} data-name={t.name}>
-            <td>{builtin ? t.name : <TextField className="inp dw-name" value={t.name} onCommit={(v) => rename(t, v)} aria-label={`Name of template ${t.name}`} />}
-              {!builtin && t.added && <div className="muted dw-added">added {t.added}</div>}</td>
-            <td>{builtin ? "A4–A0, either way" : `${t.size} ${t.orientation} · ${Math.round(t.width_mm)} × ${Math.round(t.height_mm)} mm`}</td>
-            <td className="n">{builtin ? "ISO 7200" : (t.tags ?? []).length}</td>
-            <td>{builtin ? "–" : unk.length ? <span className="status attention">! {unk.join(", ")}</span> : <span className="status pass">✓ none</span>}</td>
-            <td>{def === t.id ? <span className="status pass">✓ Project default</span>
-              : <button className="btn tiny" onClick={() => setD({ template: t.id })}>Use as project default</button>}</td>
-            <td className="dw-acts">{!builtin && <>
-              <button className="btn tiny" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>{open === t.id ? "Close mapping" : "Edit mapping"}</button>
-              <button className="btn tiny" onClick={() => remove(t)}>Delete</button></>}</td>
-          </tr>,
-          open === t.id && !builtin ? <tr key={`${t.id}:map`} className="dw-maprow"><td colSpan={6}>
-            <MappingEditor t={t} onSaved={() => changed()} /></td></tr> : null];
-        })}</tbody>
-      </table></div>
-    </div>
-    <div style={{ marginTop: 14 }}><DwgConverter /></div>
+  const right = <>
+    <ResultTable testid="dw-templates" title="Templates" sub="Saved in the app’s data folder and available to every project" rows={templates}
+      tools={<label className={`kbtn pri ${busy ? "disabled" : ""}`}>{busy ? "READING…" : "ADD TEMPLATE (DXF)"}
+        <input type="file" accept=".dxf" hidden disabled={busy} data-testid="dw-tpl-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} /></label>}
+      mark={(t) => ((t.unknown ?? []).length ? "att" : "ok")}
+      cols={[
+        { key: "n", label: "Name", text: true, get: (t) => (t.id === "builtin" ? t.name : <span data-name={t.name}><TextField value={t.name} onCommit={(v) => rename(t, v)} aria-label={`Name of template ${t.name}`} />
+          {t.added && <small className="mut"> added {t.added}</small>}</span>), csv: (t) => t.name },
+        { key: "s", label: "Sheet", text: true, get: (t) => (t.id === "builtin" ? "A4–A0, either way" : `${t.size} ${t.orientation} · ${Math.round(t.width_mm)} × ${Math.round(t.height_mm)} mm`) },
+        { key: "f", label: "Fields", text: true, get: (t) => (t.id === "builtin" ? "ISO 7200" : String((t.tags ?? []).length)) },
+        { key: "u", label: "Not mapped", text: true, get: (t) => (t.id === "builtin" ? "–" : (t.unknown ?? []).length ? <StatusMark s="attention" word={t.unknown.join(", ")} /> : <StatusMark s="pass" word="none" />),
+          csv: (t) => (t.unknown ?? []).join(" ") },
+        { key: "d", label: "Project default", text: true, get: (t) => (def === t.id ? <StatusMark s="pass" word="Project default" />
+          : <button className="kbtn" onClick={() => setD({ template: t.id })}>USE AS DEFAULT</button>), csv: (t) => (def === t.id ? "yes" : "") },
+        { key: "a", label: "", text: true, get: (t) => (t.id === "builtin" ? "" : <span className="kc3tools">
+          <button className="kbtn" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>{open === t.id ? "CLOSE MAPPING" : "EDIT MAPPING"}</button>
+          <button className="kbtn" onClick={() => remove(t)}>DELETE</button></span>), csv: () => "" },
+      ]}
+      foot={<span>A template is a DXF file holding your frame and title block. Its fields are block attributes or texts like {"{{DWG_NO}}"} and {"{{PROJECT}}"},
+        filled from the project; you map unknown tags once. The drawings keep clear of the title-block area.</span>} />
+    {msg && <p className={`kc3msg ${msg.error ? "bad" : ""}`} role={msg.error ? "alert" : "status"}>{msg.error ? "× " : "✓ "}{msg.text}</p>}
+    {(() => { const t = templates.find((x) => x.id === open && x.id !== "builtin"); return t ? <Panel title={`Field mapping · ${t.name}`} tools={<button className="kbtn" onClick={() => setOpen(null)}>CLOSE</button>}>
+      <MappingEditor t={t} onSaved={() => changed()} /></Panel> : null; })()}
+    <DwgConverter />
   </>;
+  return <SplitLayout page="titleblock" left={left} right={right} />;
 }

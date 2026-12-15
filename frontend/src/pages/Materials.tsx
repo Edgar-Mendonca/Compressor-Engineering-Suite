@@ -1,15 +1,18 @@
-import { Fragment, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, fmt, type Json } from "../api";
-import { Plot, SERIES } from "../components/Plot";
-import { SchemaForm } from "../components/SchemaForm";
+import { Register } from "../components/Calc";
 import { safeName, saveFrom } from "../files";
-import { Register, Val } from "../components/Calc";
-import { Checks, checksFor, Kpis, ModulePage, splitUnit, Toc, Trace } from "./common";
+import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout,
+  useKit, usePageTab, type Mark } from "../kit/kit";
+import { SchemaFields } from "../kit/schema";
+import { show } from "../kit/units";
+import { checksFor, splitUnit } from "./common";
+import { Chart, ChecksTable, HowTab, ncol, pc, tcol, tidy } from "./kc2";
 
-// Material assessment: per-location sour/wet service, SSC domains, corrosion acceptance,
-// automatic selection, weld overlay, SOP and contaminants. Results from materials/assessment.py.
+// Material assessment (0.7.3 page kit): per-location sour/wet service, SSC domains, corrosion acceptance, automatic selection, weld overlay,
+// SOP and contaminants. Results from materials/assessment.py.
 
-type Ctx = { schema: Json; project: Json; setProject: (p: Json) => void; results: Json };
+type Ctx = { schema: Json; project: Json; setProject: (p: Json) => void; results: Json; running?: boolean };
 
 const VERDICT: Record<string, [string, string]> = { outside: ["fail", "Outside limits"], evidence: ["attention", "Evidence needed"],
   within: ["pass", "Within limits"] };
@@ -18,13 +21,10 @@ const LIMITS: [string, string][] = [["min_temp_c", "Min T °C"], ["max_temp_c", 
   ["measured_hardness_hrc", "Meas. HRC"], ["max_wet_ph2s_bar", "Wet pH₂S bar"], ["max_pco2_bar", "pCO₂ bar"], ["min_ph", "Min pH"],
   ["max_chloride_ppm", "Cl⁻ ppm"], ["corrosion_allowance_mm", "CA mm"]];
 const OVR: [string, string, number][] = [["P_bara", "Pressure bara", 2], ["T_c", "Temperature °C", 1], ["h2o_pct", "H₂O %", 3], ["co2_pct", "CO₂ %", 2], ["h2s_pct", "H₂S %", 1]];
-const tidy = (s: unknown) => String(s ?? "").replace(/degC/g, "°C").replace(/<=/g, "≤").replace(/>=/g, "≥");
 const statusOf = (c: Json) => (c?.acceptance?.status === "fail" ? "outside" : c?.status ?? "evidence");
-
-function Pill({ s }: { s: string }) {
-  const cls = ["pass", "within", "compliant", "ok"].includes(s) ? "pass" : s === "fail" || s === "outside" ? "fail" : s === "review" ? "review" : "attention";
-  return <span className={`pill ${cls}`}>{s}</span>;
-}
+const vMark = (c: Json): Mark => ({ outside: "fail", evidence: "att", within: "ok" } as Record<string, Mark>)[statusOf(c)];
+const sMark = (s: string): Mark => (["pass", "within", "compliant", "ok"].includes(s) ? "ok" : s === "fail" || s === "outside" ? "fail" : s === "review" ? "rev" : "att");
+const unitFix = (u: string) => (u === "bara" ? "bar(a)" : u);
 
 /** Schematic half-section of a straight-through casing; each part coloured by its verdict, click for details. */
 function CrossSection({ comps, n, sel, setSel, mode }: { comps: Json[]; n: number; sel: string; setSel: (s: string) => void; mode: string }) {
@@ -42,7 +42,7 @@ function CrossSection({ comps, n, sel, setSel, mode }: { comps: Json[]; n: numbe
   const x0 = 250, x1 = 690, w = (x1 - x0) / N;
   const overlay = new Set<string>(comps.filter((c) => c.selection?.overlay).map((c) => c.component));
   return (
-    <svg viewBox="0 0 1000 360" className="xsec" role="img" aria-label="Compressor cross-section">
+    <svg viewBox="0 0 1000 360" className="xsec" role="img" aria-label="Compressor cross-section" style={{ border: 0 }}>
       <line x1="20" y1="335" x2="980" y2="335" stroke="#5B6878" strokeDasharray="14 5 3 5" strokeWidth="1" />
       {part("Shaft", <rect key="s" x="30" y="300" width="940" height="32" />)}
       {part("Casing", <path key="c" d="M150 40 H850 V82 H820 V8 H760 V82 H262 V8 H202 V82 H150 Z" />)}
@@ -66,16 +66,12 @@ function CrossSection({ comps, n, sel, setSel, mode }: { comps: Json[]; n: numbe
     </svg>
   );
 }
-
-/** Table header cell with the unit on its own line ("Loss over 25 y mm" → "Loss over 25 y" / "mm"). */
-function H({ h, n }: { h: string; n?: boolean }) {
-  const [name, unit] = splitUnit(h);
-  return <th className={n ? "n" : ""}>{name}{unit && <span className="u">{unit}</span>}</th>;
-}
+const Sw = ({ c, l }: { c: string; l: string }) => <span className="li" style={{ ["--c" as string]: c }}><i className="dot" style={{ borderRadius: 2 }} />{l}</span>;
+const List = ({ items, cls }: { items: string[]; cls?: string }) => <ul style={{ margin: "2px 0 8px", paddingLeft: 18 }}>{items.map((t) => <li key={t} className={cls}>{t}</li>)}</ul>;
 
 export function MaterialsPage(c: Ctx) {
+  const { sys } = useKit();
   const [db, setDb] = useState<Json>(null);
-  const [open, setOpen] = useState<number | null>(null);
   const [sel, setSel] = useState("First impeller");
   const [mode, setMode] = useState("verdict");
   const [busy, setBusy] = useState(false);
@@ -105,205 +101,176 @@ export function MaterialsPage(c: Ctx) {
     finally { setBusy(false); }
   };
   const checks = checksFor(c.results, ["materials"]);
+  const tabs = [{ id: "results", label: "Components" }, { id: "service", label: "Service conditions", n: cond.length || "" }, { id: "overlay", label: "Overlay & SOP" },
+    { id: "db", label: "Database" }, { id: "checks", label: "Checks", n: checks.length || "" }, { id: "how", label: "How it is calculated" }];
+  const [tab, setTab] = usePageTab("materials", tabs);
 
   const dp = res?.charts?.dew_point, ssc = res?.charts?.ssc;
-  const picked = comps.find((x) => x.component === sel);
+  const pi = comps.findIndex((x) => x.component === sel);
+  const picked = comps[pi];
+  const rec = pi >= 0 ? records[pi] : null;
   const maxDomain = cond.reduce((a, x) => Math.max(a, x.domain_index ?? 0), 0);
-  const need = <p className="muted">Run the analysis to see the assessment. The inputs are in the Inputs tab.</p>;
   const accFails = comps.filter((x) => x.acceptance?.status === "fail").length;
+  const nm = (m: Mark) => comps.filter((x) => vMark(x) === m).length;
 
-  const results = () => !res ? need : <>
-    <Kpis items={[["Wet locations", cond.filter((x) => x.wet).map((x) => x.location).join(", ") || "none"],
-      ["Highest SSC domain", cond.some((x) => x.sour) ? `Domain ${maxDomain}` : "not sour"],
-      ["Corrosion acceptance", accFails ? `${accFails} fail` : "all within", "", accFails ? "fail" : "pass"],
-      ["Evidence needed", String(res.counts.evidence), "components without a verified record", res.counts.evidence ? "attention" : "pass"],
-      ["Outside limits", String(res.counts.outside), "", res.counts.outside ? "fail" : "pass"],
-      ["Weld overlay", res.weld_overlay?.required ? `required · ${res.weld_overlay.alloy}` : "not required"],
-      ["SOP trip setpoint", res.sop?.trip_setpoint_c != null ? `${fmt(res.sop.trip_setpoint_c, 1)} °C` : "–"]]} />
-    <div className="card">
-      <h3>Components: automatic selection, corrosion acceptance and evidence</h3>
-      <div className="scroll"><table className="t">
-        <thead><tr><H h="Component" /><H h="Service" /><H h="Proposed material" /><H h="Overlay" /><H h="NACE" /><H h="Max hardness HRC" n />
-          <H h="Min T °C" n /><H h="Corrosion rate / limit mm/y" n /><H h="Loss / limit mm" n /><H h="Verdict" /></tr></thead>
-        <tbody>{comps.map((x, i) => {
-          const [cls, txt] = VERDICT[statusOf(x)] ?? VERDICT.evidence;
-          const s = x.selection ?? {};
-          return (<Fragment key={x.component}>
-            <tr className={`click ${cls === "fail" ? "fail" : ""}`} onClick={() => setOpen(open === i ? null : i)}>
-              <td><b>{x.component}</b></td>
-              <td><span className={`pill ${x.wet ? "fail" : "muted"}`}>{x.wet ? "Wet" : "Dry"}</span> {x.domain}</td>
-              <td>{s.designation ?? x.material}</td><td>{s.overlay ?? "–"}</td><td><Pill s={s.nace ?? "review"} /></td>
-              <td className="n">{s.max_hrc ?? "–"}</td><td className="n">{s.min_temp_c ?? "–"}</td>
-              <td className="n" style={{ whiteSpace: "nowrap" }}>{fmt(x.cr_mm_y, 3)} / {fmt(x.limit_cr, 3)}</td><td className="n" style={{ whiteSpace: "nowrap" }}>{fmt(x.loss_mm, 2)} / {fmt(x.limit_total, 1)}</td>
-              <td><span className={`badge ${cls}`}>{txt}</span></td>
-            </tr>
-            {open === i && <tr><td colSpan={10}><div className="detail">
-              <div><div className="label"><b>Why this material</b></div><ul>{(s.rationale ?? []).map((t: string) => <li key={t}>{t}</li>)}</ul>
-                {s.alternatives?.length > 0 && <><div className="label"><b>Alternatives</b></div><ul>{s.alternatives.map((t: string) => <li key={t}>{t}</li>)}</ul></>}
-                {s.nace_note && <p className="muted small">{s.nace_note}</p>}</div>
-              <div><div className="label"><b>Checks</b></div><div className="verdict">
-                {x.failures.map((t: string) => <div key={t} className="status fail">✕ {t}</div>)}
-                {x.missing.map((t: string) => <div key={t} className="status attention">○ {t}</div>)}
-                {x.checks.map((t: string) => <div key={t} className="status pass">✓ {t}</div>)}</div></div>
-              <div><div className="label"><b>Record (your documented limits)</b></div>
-                <div className="form">
-                  <label>Material<select value={records[i]?.material} onChange={(e) => setRec(i, "material", e.target.value)}>
-                    {(db?.materials ?? [{ key: records[i]?.material }]).map((m: Json) => <option key={m.key}>{m.key}</option>)}</select></label>
-                  <label>Evidence reference<input value={records[i]?.evidence_reference ?? ""} placeholder="doc / cert ref" onChange={(e) => setRec(i, "evidence_reference", e.target.value)} /></label>
-                  <label className="check"><input type="checkbox" checked={!!records[i]?.verified} onChange={(e) => setRec(i, "verified", e.target.checked)} />Verified</label>
-                  {LIMITS.map(([k, l]) => <label key={k}>{l}<input type="number" step="any" value={records[i]?.[k] ?? ""} onChange={(e) => setRec(i, k, nval(e.target.value))} /></label>)}
-                </div></div>
-            </div></td></tr>}
-          </Fragment>);
-        })}</tbody>
-      </table></div>
-      <p className="muted small">Click a row for the rationale, checks and the record editor. Edit records from qualified documents, then re-run.</p>
-    </div>
-    <div className="grid" style={{ marginTop: 14 }}>
-      <div className="card"><h3>Cross-section: click a part</h3>
-        <div className="chips" style={{ marginBottom: 6 }}>{[["verdict", "Colour by verdict"], ["environment", "Colour by wet / dry"]].map(([k, l]) =>
-          <button key={k} className={`chip ${mode === k ? "on" : ""}`} onClick={() => setMode(k)}>{l}</button>)}</div>
+  const header = <PageHeader crumb={["Mechanical"]} title="Material assessment" help="c2-materials" tabs={tabs} tab={tab} onTab={setTab}
+    tools={<button className="kbtn" disabled={!res || busy} onClick={report} title="Material selection report (PDF)">
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v7M3 4l3-3 3 3M1.5 8v2.5h9V8" stroke="currentColor" fill="none" strokeWidth="1.2" /></svg>{busy ? "PREPARING…" : "REPORT PDF"}</button>} />;
+
+  const inputs = (
+    <InputsPanel page="materials">
+      {picked && rec && <Fold id="rec" title={`Record · ${picked.component}`} help="c2-ma-rec" meta={foldMeta(vMark(picked) === "ok" ? 1 : 0, vMark(picked) === "att" ? 1 : 0, vMark(picked) === "fail" ? 1 : 0)}>
+        <Field label="Component" value={picked.component} options={comps.map((x) => [x.component, x.component])} onChange={(v) => setSel(String(v))} />
+        <Field label="Material" value={rec.material ?? ""} options={(db?.materials ?? [{ key: rec.material }]).map((m: Json) => [m.key, m.key])} onChange={(v) => setRec(pi, "material", v)} />
+        <Field label="Evidence reference" value={rec.evidence_reference ?? ""} kind="text" placeholder="doc / cert ref" onChange={(v) => setRec(pi, "evidence_reference", v)} />
+        <Field label="Verified" value={!!rec.verified} kind="bool" onChange={(v) => setRec(pi, "verified", v)}
+          state={rec.verified ? undefined : "attention"} msg={rec.verified ? undefined : "Not verified: the component needs evidence."} />
+        <div className="kfsub">Documented limits</div>
+        {LIMITS.map(([k, l]) => { const [name, u] = splitUnit(l); return <Field key={k} label={name} value={rec[k] ?? null} unit={u === "HRC" ? "-" : u || "-"} nd={k.includes("ph2s") || k.includes("pco2") ? 3 : u === "mm" ? 2 : 1}
+          nullable placeholder="–" hint={u === "HRC" ? "HRC" : undefined} onChange={(v) => setRec(pi, k, v)} />; })}
+      </Fold>}
+      <Fold id="crit" title="Acceptance criteria" help="c2-ma-crit" meta={<span>{res ? `blade ${fmt(res.blade_thickness_mm, 1)} mm` : ""}</span>}>
+        {res && <p>Blade thickness used: {fmt(res.blade_thickness_mm, 1)} mm ({res.blade_thickness_basis}).</p>}
+        {ma.acceptance_criteria.map((k: Json, i: number) => {
+          const upd = (f: string, v: Json) => setMA({ ...ma, acceptance_criteria: ma.acceptance_criteria.map((q: Json, j: number) => (j === i ? { ...q, [f]: v } : q)) });
+          const cls = `${k.component_class}${k.component_class === "impeller" ? ` > ${k.blade_min_mm ?? 0}${k.blade_max_mm ? ` ≤ ${k.blade_max_mm}` : ""} mm` : ""}`;
+          return <div key={i}><div className="kfsub" style={{ textTransform: "none", letterSpacing: 0, fontFamily: "var(--sans)", fontSize: 11 }}>{cls}</div>
+            <Field label="Max corrosion rate" value={k.max_cr_mm_y} unit="mm/y" nd={3} onChange={(v) => upd("max_cr_mm_y", v)} />
+            <Field label="Max total loss" value={k.max_total_mm} unit="mm" nd={2} onChange={(v) => upd("max_total_mm", v)} /></div>;
+        })}
+      </Fold>
+      <Fold id="in" title="Assessment inputs" help="c2-ma-in">
+        <SchemaFields schema={c.schema} def="MaterialAssessment" value={ma} onChange={setMA} skip={["records", "weld_overlay", "sop", "contaminants"]} />
+      </Fold>
+      <Fold id="weld" title="Weld overlay" help="c2-ma-weld" open={false}><SchemaFields schema={c.schema} def="WeldOverlay" value={ma.weld_overlay} onChange={(v) => setMA({ ...ma, weld_overlay: v })} /></Fold>
+      <Fold id="sop" title="Settle-out (SOP) and standstill" help="c2-ma-sop" open={false}><SchemaFields schema={c.schema} def="SOPSettings" value={ma.sop} onChange={(v) => setMA({ ...ma, sop: v })} /></Fold>
+      <Fold id="cont" title="Contaminants" help="c2-ma-cont" open={false}><SchemaFields schema={c.schema} def="Contaminants" value={ma.contaminants} onChange={(v) => setMA({ ...ma, contaminants: v })} /></Fold>
+    </InputsPanel>
+  );
+
+  if (!res) return <KitPage id="materials">{header}<CheckBar items={checks} />
+    <SplitLayout page="materials" left={inputs} right={c.running ? <Skeleton caption="Running the analysis · material assessment" />
+      : <EmptyState text="This page shows the sour and wet service at every location, the material selection and the corrosion acceptance of every component once the analysis has run." />} /></KitPage>;
+
+  const results = <>
+    <KpiStrip items={[{ label: "Wet locations", value: String(cond.filter((x) => x.wet).length), sub: cond.filter((x) => x.wet).map((x) => x.location).join(", ") || "none" },
+      { label: "Highest SSC domain", value: cond.some((x) => x.sour) ? `Domain ${maxDomain}` : "not sour" },
+      { label: "Corrosion acceptance", value: accFails ? `${accFails} fail` : "all within", state: accFails ? "fail" : "ok" },
+      { label: "Evidence needed", value: String(res.counts.evidence), sub: "components without a verified record", state: res.counts.evidence ? "att" : "ok" },
+      { label: "Outside limits", value: String(res.counts.outside), state: res.counts.outside ? "fail" : "ok" },
+      { label: "Weld overlay", value: res.weld_overlay?.required ? `required · ${res.weld_overlay.alloy}` : "not required" },
+      { label: "SOP trip setpoint", value: res.sop?.trip_setpoint_c ?? "–", unit: "°C", nd: 1 }]} />
+    <ResultTable title="Components" sub="Automatic selection, corrosion acceptance and evidence · click a row" testid="ma-components" rows={comps} mark={vMark}
+      sel={(x) => x.component === sel} onRow={(x) => setSel(x.component)} tools={<span className="mut" style={{ fontSize: 11 }}>{foldMeta(nm("ok"), nm("att"), nm("fail"))}</span>}
+      cols={[tcol("c", "Component", (x) => x.component), tcol("s", "Service", (x) => `${x.wet ? "Wet" : "Dry"} ${x.domain}`, { cls: (x) => (x.wet ? "x" : "mut") }),
+        tcol("m", "Proposed material", (x) => x.selection?.designation ?? x.material), tcol("o", "Overlay", (x) => x.selection?.overlay ?? "–"),
+        tcol("n", "NACE", (x) => x.selection?.nace ?? "review"), ncol("h", "Max HRC", (x) => x.selection?.max_hrc ?? "–", "-", 0),
+        ncol("t", "Min T", (x) => x.selection?.min_temp_c ?? "–", "°C", 0), { key: "cr", label: "Corrosion rate / limit", unit: "mm/y", text: false, get: (x) => `${fmt(x.cr_mm_y, 3)} / ${fmt(x.limit_cr, 3)}` },
+        { key: "ls", label: "Loss / limit", unit: "mm", text: false, get: (x) => `${show(x.loss_mm, "mm", sys, 2)[0]} / ${show(x.limit_total, "mm", sys, 1)[0]}` },
+        tcol("v", "Verdict", (x) => (VERDICT[statusOf(x)] ?? VERDICT.evidence)[1])]}
+      foot={<span>Edit the record of the selected component (inputs, first group) from qualified documents, then run again.</span>} />
+    <div className="krow">
+      <Panel title="Cross-section" sub="Click a part" style={{ flex: "1.3 1 0" }}
+        tools={<Seg value={mode} items={[["verdict", "Verdict"], ["environment", "Wet / dry"]]} onChange={setMode} label="Colour by" />}>
         <div className="darkable"><CrossSection comps={comps} n={n} sel={sel} setSel={setSel} mode={mode} /></div>
-        <div className="legend">{mode === "verdict" ? <>
-          <span className="sw" style={{ background: "#7CC69B" }} />Within <span className="sw" style={{ background: "#F2C46D" }} />Evidence needed
-          <span className="sw" style={{ background: "#E57368" }} />Outside / acceptance fail</> : <>
-          <span className="sw" style={{ background: "#4C9BEA" }} />Wet <span className="sw" style={{ background: "#C9CED3" }} />Dry</>}
-          <span className="sw" style={{ background: "#B5D334" }} />Weld overlay</div>
-      </div>
-      <div className="card accent">{picked ? <>
-        <h3>{picked.component}</h3>
-        <div className="pname">{picked.selection?.designation ?? picked.material}</div>
-        <p className="muted">{picked.location} · {picked.wet ? "wet" : "dry"} · {picked.domain} · surface {picked.surface}</p>
-        <table className="t"><tbody>
-          {[["NACE", picked.selection?.nace], ["Max hardness", picked.selection?.max_hrc != null ? `${picked.selection.max_hrc} HRC` : "–"],
-            ["Min temperature", `${picked.selection?.min_temp_c ?? "–"} °C (MDMT ${picked.selection?.mdmt_c ?? res.mdmt_c} °C)`],
-            ["Corrosion rate", `${fmt(picked.cr_mm_y, 3)} mm/y (limit ${fmt(picked.limit_cr, 3)} mm/y)`],
-            ["Loss over life", `${fmt(picked.loss_mm, 2)} mm (limit ${fmt(picked.limit_total, 1)} mm)`],
-            ["Verdict", (VERDICT[statusOf(picked)] ?? VERDICT.evidence)[1]]].map(([k, v]) => <tr key={k}><td className="muted">{k}</td><td>{v}</td></tr>)}
-        </tbody></table>
-        <ul>{(picked.selection?.rationale ?? []).map((t: string) => <li key={t}>{t}</li>)}</ul>
-      </> : <p className="muted">Click a part of the section.</p>}</div>
+        <div className="klgd" style={{ justifyContent: "flex-start", marginTop: 6 }}>{mode === "verdict" ? <><Sw c="#7CC69B" l="Within" /><Sw c="#F2C46D" l="Evidence needed" /><Sw c="#E57368" l="Outside / acceptance fail" /></>
+          : <><Sw c="#4C9BEA" l="Wet" /><Sw c="#C9CED3" l="Dry" /></>}<Sw c="#B5D334" l="Weld overlay" /></div>
+      </Panel>
+      <Panel title={picked ? picked.component : "Component"} sub={picked ? picked.selection?.designation ?? picked.material : undefined}>
+        {picked ? <>
+          <p className="muted" style={{ margin: "0 0 6px" }}>{picked.location} · {picked.wet ? "wet" : "dry"} · {picked.domain} · surface {picked.surface}</p>
+          <table className="krt" style={{ marginBottom: 8 }}><tbody>
+            {[["NACE", picked.selection?.nace ?? "–"], ["Max hardness", picked.selection?.max_hrc != null ? `${picked.selection.max_hrc} HRC` : "–"],
+              ["Min temperature", `${picked.selection?.min_temp_c ?? "–"} °C (MDMT ${picked.selection?.mdmt_c ?? res.mdmt_c} °C)`],
+              ["Corrosion rate", `${fmt(picked.cr_mm_y, 3)} mm/y (limit ${fmt(picked.limit_cr, 3)} mm/y)`],
+              ["Loss over life", `${fmt(picked.loss_mm, 2)} mm (limit ${fmt(picked.limit_total, 1)} mm)`],
+              ["Verdict", (VERDICT[statusOf(picked)] ?? VERDICT.evidence)[1]]].map(([k, v]) => <tr key={k}><td className="l mut">{k}</td><td className="l">{v}</td></tr>)}
+          </tbody></table>
+          <b>Why this material</b><List items={picked.selection?.rationale ?? []} />
+          {picked.selection?.alternatives?.length > 0 && <><b>Alternatives</b><List items={picked.selection.alternatives} /></>}
+          {picked.selection?.nace_note && <p className="muted" style={{ fontSize: 11 }}>{picked.selection.nace_note}</p>}
+          <b>Checks</b>
+          <ul className="klist" style={{ listStyle: "none", padding: 0, margin: "4px 0 0" }}>
+            {picked.failures.map((t: string) => <li key={t} style={{ display: "flex", gap: 6 }}><span className="kmg fail">×</span>{t}</li>)}
+            {picked.missing.map((t: string) => <li key={t} style={{ display: "flex", gap: 6 }}><span className="kmg att">!</span>{t}</li>)}
+            {picked.checks.map((t: string) => <li key={t} style={{ display: "flex", gap: 6 }}><span className="kmg ok">✓</span>{t}</li>)}</ul>
+        </> : <p className="muted">Click a part of the section or a row of the table.</p>}
+      </Panel>
     </div>
   </>;
 
-  const service = () => !res ? need : <>
-    <div className="card">
-      <h3>Service conditions by location</h3>
-      <p className="muted small" style={{ marginTop: -6 }}>Type a value in the first five columns to override the process value (e.g. vendor or measured data).</p>
-      <div className="scroll"><table className="t">
-        <thead><tr><H h="Location" />{OVR.map(([, l]) => <H key={l} h={l} />)}<H h="pH₂S bar" n /><H h="pCO₂ bar" n /><H h="pH" n />
-          <H h="Severity" /><H h="Moisture" /><H h="Water dew point °C" n /><H h="Corrosion rate mm/y" n /><H h={`Loss over ${res.design_life_years} y mm`} n /></tr></thead>
-        <tbody>{cond.map((x, i) => (
-          <tr key={x.location} className={x.sop ? "soprow" : ""}>
-            <td><b>{x.location}</b>{x.source === "override" && <span className="pill blue" style={{ marginLeft: 6 }}>override</span>}</td>
-            {OVR.map(([k, l, nd]) => <td key={k}><input className="inp cell" type="number" step="any" value={ovr(x.location)[k] ?? ""} aria-label={`${x.location} ${l}`}
-              placeholder={fmt(x[k], nd)} onChange={(e) => setOvr(x.location, k, nval(e.target.value))} /></td>)}
-            <td className="n"><Val label="pH₂S bar" row={i}>{fmt(x.ph2s_bar, 3)}</Val></td><td className="n"><Val label="pCO₂ bar" row={i}>{fmt(x.pco2_bar, 3)}</Val></td>
-            <td className="n"><Val label="pH" row={i}>{fmt(x.ph, 2)}</Val></td>
-            <td><span className="dom" style={{ background: DOMAIN_FILL[x.domain] ?? "#999", whiteSpace: "nowrap" }}>{x.sour ? `Domain ${x.domain_index}` : "Non-sour"}</span></td>
-            <td><span className={`pill ${x.wet ? "fail" : "muted"}`}>{x.moisture}</span></td>
-            <td className="n"><Val label="Dew °C" row={i}>{fmt(x.water_dew_point_c, 1)}</Val></td>
-            <td className="n"><Val label="CR mm/y" row={i}>{fmt(x.cr_mm_y, 3)}</Val></td>
-            <td className="n"><Val label={`Loss ${res.design_life_years} y mm`} row={i}>{fmt(x.cumulative_loss_mm, 2)}</Val></td>
-          </tr>))}</tbody>
-      </table></div>
-      <p className="muted small">Blank inputs use the compressor results. Carbon-steel corrosion rate from de Waard–Milliams × {ma.corrosion_factor} with the
-        O₂ factor; SOP rows {ma.sop.protected ? "are protected by the dew-point trip and not counted in component loss" : "count towards component loss"}.</p>
-    </div>
-    {dp && ssc && <div className="grid" style={{ marginTop: 14 }}>
-      <div className="card"><h3>Water partial pressure vs temperature</h3>
-        <Plot height={380} data={[
-          { x: dp.saturation.map((q: number[]) => q[0]), y: dp.saturation.map((q: number[]) => q[1]), mode: "lines", name: "Water saturation", line: { color: "#0C1A2B" } },
-          { x: dp.margin.map((q: number[]) => q[0]), y: dp.margin.map((q: number[]) => q[1]), mode: "lines", name: `Margin curve (+${dp.margin_c} °C)`, line: { color: SERIES[5], dash: "dash" } },
-          ...[["Wet", (q: Json) => q.wet && !q.sop, "#C0392B", "circle"], ["Dry", (q: Json) => !q.wet && !q.sop, SERIES[0], "circle"], ["SOP", (q: Json) => q.sop, SERIES[4], "square"]].map(
-            ([name, f, col, sym]) => {
-              const pts = dp.points.filter(f as (q: Json) => boolean);
-              return { x: pts.map((q: Json) => q.x), y: pts.map((q: Json) => q.y), text: pts.map((q: Json) => q.location), mode: "markers+text", name, marker: { color: col, symbol: sym, size: 9 } };
-            })]}
-          layout={{ xaxis: { title: "Temperature (°C)", range: [0, 200] }, yaxis: { title: "H₂O partial pressure (bar)", type: dp.y_type } }} />
-        <p className="muted small">{dp.note}</p></div>
-      <div className="card"><h3>SSC severity domains (pH vs pH₂S)</h3>
-        <Plot height={380} data={[
-          ...ssc.boundaries.map((b: Json) => ({ x: b.points.map((q: number[]) => q[0]), y: b.points.map((q: number[]) => q[1]), mode: "lines", name: b.name, line: { color: "#2C65B0" }, showlegend: false })),
-          ...[["Locations", (q: Json) => !q.sop, "#C0392B", "circle"], ["SOP", (q: Json) => q.sop, SERIES[4], "square"]].map(([name, f, col, sym]) => {
-            const pts = ssc.points.filter(f as (q: Json) => boolean);
-            return { x: pts.map((q: Json) => Math.max(q.x, ssc.x_range[0])), y: pts.map((q: Json) => q.y), mode: "markers", name, marker: { color: col, symbol: sym, size: 8 } };
+  const service = <div className="kscroll">
+    <ResultTable title="Service conditions by location" sub="Type a value in the first five columns to override the process value (vendor or measured data)" rows={cond} testid="ma-service"
+      mark={(x) => (x.wet ? "att" : undefined)}
+      cols={[tcol("l", "Location", (x) => <>{x.location}{x.source === "override" && <span className="mut"> · override</span>}{x.sop && <span className="mut"> · SOP</span>}</>, { csv: (x) => x.location }),
+        ...OVR.map(([k, l, nd]): ReturnType<typeof tcol> => { const [name, u] = splitUnit(l); return tcol(k, name, (x) => <input value={ovr(x.location)[k] ?? ""} aria-label={`${x.location} ${l}`}
+          placeholder={fmt(x[k], nd)} onChange={(e) => setOvr(x.location, k, nval(e.target.value))} />, { unit: unitFix(u), csv: (x) => String(ovr(x.location)[k] ?? x[k] ?? "") }); }),
+        ncol("ph2s", "pH₂S", (x) => x.ph2s_bar, "bar", 3, { calc: "pH₂S bar" }), ncol("pco2", "pCO₂", (x) => x.pco2_bar, "bar", 3, { calc: "pCO₂ bar" }), ncol("ph", "pH", (x) => x.ph, "-", 2, { calc: "pH" }),
+        tcol("sev", "Severity", (x) => <span className="dom" style={{ background: DOMAIN_FILL[x.domain] ?? "#999", whiteSpace: "nowrap" }}>{x.sour ? `Domain ${x.domain_index}` : "Non-sour"}</span>, { csv: (x) => (x.sour ? `Domain ${x.domain_index}` : "Non-sour") }),
+        tcol("mo", "Moisture", (x) => x.moisture, { cls: (x) => (x.wet ? "x" : "mut") }),
+        ncol("dew", "Water dew point", (x) => x.water_dew_point_c, "°C", 1, { calc: "Dew °C" }), ncol("cr", "Corrosion rate", (x) => x.cr_mm_y, "mm/y", 3, { calc: "CR mm/y" }),
+        ncol("loss", `Loss over ${res.design_life_years} y`, (x) => x.cumulative_loss_mm, "mm", 2, { calc: `Loss ${res.design_life_years} y mm` })]}
+      foot={<span>Blank inputs use the compressor results. Carbon-steel corrosion rate from de Waard–Milliams × {ma.corrosion_factor} with the O₂ factor; SOP rows {ma.sop.protected
+        ? "are protected by the dew-point trip and not counted in component loss" : "count towards component loss"}.</span>} />
+    {dp && ssc && <div className="krow">
+      <Chart title="Water partial pressure against temperature" sub={dp.note} height={360} data={[
+        { x: dp.saturation.map((q: number[]) => q[0]), y: dp.saturation.map((q: number[]) => q[1]), mode: "lines", name: "Water saturation", line: { color: "#0C1A2B" } },
+        { x: dp.margin.map((q: number[]) => q[0]), y: dp.margin.map((q: number[]) => q[1]), mode: "lines", name: `Margin curve (+${dp.margin_c} °C)`, line: { color: pc(5), dash: "dash" } },
+        ...([["Wet", (q: Json) => q.wet && !q.sop, "#C0392B", "circle"], ["Dry", (q: Json) => !q.wet && !q.sop, pc(0), "circle"], ["SOP", (q: Json) => q.sop, pc(4), "square"]] as [string, (q: Json) => boolean, string, string][]).map(
+          ([name, f, col, sym]) => {
+            const pts = dp.points.filter(f);
+            return { x: pts.map((q: Json) => q.x), y: pts.map((q: Json) => q.y), text: pts.map((q: Json) => q.location), mode: "markers+text", name, marker: { color: col, symbol: sym, size: 9 } };
           })]}
-          layout={{ xaxis: { title: "pH₂S (bar)", type: "log", range: [Math.log10(ssc.x_range[0]), Math.log10(ssc.x_range[1])] },
-            yaxis: { title: "pH", range: ssc.y_range },
-            shapes: [...ssc.regions.map((r: Json) => ({ type: "polygon", points: r.polygon, fillcolor: DOMAIN_FILL[r.domain], opacity: 0.16 })),
-              { type: "line", x0: ssc.sour_threshold_bar, x1: ssc.sour_threshold_bar, yref: "paper", y0: 0, y1: 1, line: { color: "#2C65B0", width: 1.6 } }],
-            annotations: [...ssc.regions.map((r: Json) => ({ x: r.label_at[0], y: r.label_at[1], text: `Domain ${r.label}`, color: "#7A1F14", bold: true, align: "center" })),
-              { x: ssc.sour_threshold_bar, y: ssc.y_range?.[1], text: "sour threshold", color: "#2C65B0", align: "left" }] }} />
-        <p className="muted small">{ssc.note}</p></div>
+        layout={{ xaxis: { title: "Temperature T [°C]", range: [0, 200] }, yaxis: { title: "H₂O partial pressure [bar]", type: dp.y_type } }} />
+      <Chart title="SSC severity domains" sub={ssc.note} height={360} data={[
+        ...ssc.boundaries.map((b: Json) => ({ x: b.points.map((q: number[]) => q[0]), y: b.points.map((q: number[]) => q[1]), mode: "lines", name: b.name, line: { color: "#2C65B0" }, showlegend: false })),
+        ...([["Locations", (q: Json) => !q.sop, "#C0392B", "circle"], ["SOP", (q: Json) => q.sop, pc(4), "square"]] as [string, (q: Json) => boolean, string, string][]).map(([name, f, col, sym]) => {
+          const pts = ssc.points.filter(f);
+          return { x: pts.map((q: Json) => Math.max(q.x, ssc.x_range[0])), y: pts.map((q: Json) => q.y), mode: "markers", name, marker: { color: col, symbol: sym, size: 8 } };
+        })]}
+        layout={{ xaxis: { title: "pH₂S [bar]", type: "log", range: [Math.log10(ssc.x_range[0]), Math.log10(ssc.x_range[1])] },
+          yaxis: { title: "pH [–]", range: ssc.y_range },
+          shapes: [...ssc.regions.map((r: Json) => ({ type: "polygon", points: r.polygon, fillcolor: DOMAIN_FILL[r.domain], opacity: 0.16 })),
+            { type: "line", x0: ssc.sour_threshold_bar, x1: ssc.sour_threshold_bar, yref: "paper", y0: 0, y1: 1, line: { color: "#2C65B0", width: 1.6 } }],
+          annotations: [...ssc.regions.map((r: Json) => ({ x: r.label_at[0], y: r.label_at[1], text: `Domain ${r.label}`, color: "#7A1F14", bold: true, align: "center" })),
+            { x: ssc.sour_threshold_bar, y: ssc.y_range?.[1], text: "sour threshold", color: "#2C65B0", align: "left" }] }} />
     </div>}
-  </>;
+  </div>;
 
-  const overlay = () => !res ? need : <div className="grid">
-    <div className="card"><h3>Weld overlay <Pill s={res.weld_overlay.status} /></h3>
-      <p>{res.weld_overlay.statement}</p>
-      <table className="t"><thead><tr><th>Check</th><th>Criterion</th><th>Value</th><th>Status</th></tr></thead>
-        <tbody>{res.weld_overlay.checks.map((k: Json) => <tr key={k.check} className={k.status === "fail" ? "fail" : ""}><td>{k.check}{k.note && <div className="muted small">{k.note}</div>}</td>
-          <td>{tidy(k.criterion)}</td><td>{tidy(k.value ?? "–")}</td><td><Pill s={k.status} /></td></tr>)}</tbody></table>
-      <div className="label" style={{ marginTop: 12 }}><b>Process steps</b></div>
-      <ol>{res.weld_overlay.process_steps.map((t: string) => <li key={t}>{t}</li>)}</ol>
-    </div>
-    <div className="card"><h3>Settle-out (SOP) and standstill <Pill s={res.sop.status} /></h3>
-      <Kpis items={[["SOP pressure", `${fmt(res.sop.pressure_bara, 2)} bara`], ["SOP water dew point", `${fmt(res.sop.dew_point_c, 1)} °C`],
-        ["SOP trip setpoint", `${fmt(res.sop.trip_setpoint_c, 1)} °C`], ["Max pressurised standstill", `${res.sop.standstill_hours_max} h`]]} />
-      <ul>{res.sop.statements.map((t: string) => <li key={t}>{t}</li>)}</ul>
-    </div>
-    <div className="card"><h3>Contaminants</h3>
-      <table className="t"><thead><tr><th>Item</th><th>Value</th><th>Limit</th><th>Status</th><th>Note</th></tr></thead>
-        <tbody>{res.contaminants.map((k: Json) => <tr key={k.item} className={k.status === "fail" ? "fail" : ""}><td><b>{k.item}</b></td><td>{tidy(k.value ?? "–")}</td><td>{tidy(k.limit)}</td>
-          <td><Pill s={k.status} /></td><td className="muted">{k.note}</td></tr>)}</tbody></table>
+  const wo = res.weld_overlay, sop = res.sop;
+  const overlay = <div className="kscroll">
+    <ResultTable title="Weld overlay" sub={`${wo.status} · ${wo.statement}`} rows={wo.checks} mark={(k) => sMark(k.status)}
+      cols={[tcol("c", "Check", (k) => <>{k.check}{k.note && <span className="mut" style={{ display: "block", fontSize: 11 }}>{k.note}</span>}</>, { cls: () => "wrap", csv: (k) => k.check }),
+        tcol("cr", "Criterion", (k) => tidy(k.criterion)), tcol("v", "Value", (k) => tidy(k.value ?? "–")), tcol("s", "Status", (k) => k.status)]}
+      foot={<span><b>Process steps:</b> {wo.process_steps.map((t: string, i: number) => `${i + 1}. ${t}`).join("  ")}</span>} />
+    <div className="krow">
+      <Panel title="Settle-out (SOP) and standstill" sub={sop.status}>
+        <KpiStrip items={[{ label: "SOP pressure", value: sop.pressure_bara, unit: "bar(a)", nd: 2 }, { label: "SOP water dew point", value: sop.dew_point_c, unit: "°C", nd: 1 },
+          { label: "SOP trip setpoint", value: sop.trip_setpoint_c, unit: "°C", nd: 1 }, { label: "Max pressurised standstill", value: sop.standstill_hours_max, unit: "h", nd: 0 }]} />
+        <List items={sop.statements} />
+      </Panel>
+      <ResultTable title="Contaminants" rows={res.contaminants} mark={(k) => sMark(k.status)}
+        cols={[tcol("i", "Item", (k) => k.item), tcol("v", "Value", (k) => tidy(k.value ?? "–")), tcol("l", "Limit", (k) => tidy(k.limit)), tcol("s", "Status", (k) => k.status),
+          tcol("n", "Note", (k) => k.note, { cls: () => "mut wrap" })]} />
     </div>
   </div>;
 
-  const inputs = () => <>
-    <Toc items={[["ma-crit", "Acceptance criteria"], ["ma-in", "Assessment inputs"], ["ma-weld", "Weld overlay"], ["ma-sop", "SOP & standstill"],
-      ["ma-cont", "Contaminants"], ...(db ? [["ma-db", "Material database"] as [string, string]] : [])]} />
-    <div className="card" id="ma-crit"><h3>Corrosion acceptance criteria{res ? ` (blade thickness used: ${fmt(res.blade_thickness_mm, 1)} mm, ${res.blade_thickness_basis})` : ""}</h3>
-      <table className="t"><thead><tr><H h="Component class" /><H h="Blade thickness mm" /><H h="Max corrosion rate mm/y" /><H h="Max total loss mm" /></tr></thead>
-        <tbody>{ma.acceptance_criteria.map((k: Json, i: number) => {
-          const upd = (f: string, v: number | null) => setMA({ ...ma, acceptance_criteria: ma.acceptance_criteria.map((q: Json, j: number) => (j === i ? { ...q, [f]: v } : q)) });
-          return <tr key={i}><td>{k.component_class}</td>
-            <td>{k.component_class === "impeller" ? `> ${k.blade_min_mm ?? 0}${k.blade_max_mm ? ` ≤ ${k.blade_max_mm}` : ""}` : "–"}</td>
-            <td><input className="inp cell" type="number" step="any" value={k.max_cr_mm_y} aria-label={`${k.component_class} max corrosion rate mm/y`} onChange={(e) => upd("max_cr_mm_y", nval(e.target.value))} /></td>
-            <td><input className="inp cell" type="number" step="any" value={k.max_total_mm} aria-label={`${k.component_class} max total loss mm`} onChange={(e) => upd("max_total_mm", nval(e.target.value))} /></td></tr>;
-        })}</tbody></table></div>
-    <div className="card" id="ma-in" style={{ marginTop: 14 }}><h3>Assessment inputs</h3>
-      <SchemaForm schema={c.schema} def="MaterialAssessment" value={ma} onChange={setMA} skip={["records", "weld_overlay", "sop", "contaminants"]} /></div>
-    <div className="card" id="ma-weld" style={{ marginTop: 14 }}><h3>Weld overlay</h3>
-      <SchemaForm schema={c.schema} def="WeldOverlay" value={ma.weld_overlay} onChange={(v) => setMA({ ...ma, weld_overlay: v })} /></div>
-    <div className="card" id="ma-sop" style={{ marginTop: 14 }}><h3>Settle-out (SOP) and standstill</h3>
-      <SchemaForm schema={c.schema} def="SOPSettings" value={ma.sop} onChange={(v) => setMA({ ...ma, sop: v })} /></div>
-    <div className="card" id="ma-cont" style={{ marginTop: 14 }}><h3>Contaminants</h3>
-      <SchemaForm schema={c.schema} def="Contaminants" value={ma.contaminants} onChange={(v) => setMA({ ...ma, contaminants: v })} /></div>
-    {db && <details className="card" id="ma-db" style={{ marginTop: 14 }}><summary>Material database — {db._notice}</summary>
-      <div className="scroll"><table className="t"><thead><tr>{["Material", "Family", "Yield Sy MPa", "Tensile Su MPa", "Min T °C", "Max T °C", "Sour max hardness HRC", "Corrosion"].map((h, j) =>
-        <H key={h} h={h} n={j >= 2 && j <= 6} />)}</tr></thead>
-        <tbody>{db.materials.map((m: Json) => <tr key={m.key}><td>{m.key}</td><td>{String(m.family).replace(/_/g, " ")}</td><td className="n">{m.yield_mpa}</td>
-          <td className="n">{m.uts_mpa}</td><td className="n">{m.min_temp_c}</td><td className="n">{m.max_temp_c}</td><td className="n">{m.sour_max_hrc ?? "–"}</td>
-          <td>{m.corrosion}</td></tr>)}</tbody></table></div></details>}
-  </>;
+  const dbTab = <div className="kscroll">{db ? <ResultTable title="Material database" sub={db._notice} rows={db.materials}
+    cols={[tcol("k", "Material", (m) => m.key), tcol("f", "Family", (m) => String(m.family).replace(/_/g, " ")), ncol("y", "Yield", (m) => m.yield_mpa, "MPa", 0, { sym: "Sy" }),
+      ncol("u", "Tensile", (m) => m.uts_mpa, "MPa", 0, { sym: "Su" }), ncol("tn", "Min T", (m) => m.min_temp_c, "°C", 0), ncol("tx", "Max T", (m) => m.max_temp_c, "°C", 0),
+      ncol("h", "Sour max hardness", (m) => m.sour_max_hrc ?? "–", "-", 0, { sym: "HRC" }), tcol("c", "Corrosion", (m) => m.corrosion, { cls: () => "wrap" })]} />
+    : <Skeleton caption="Loading the material database" />}</div>;
 
   return (
-    <>
-      {res?.trace && <Register traces={[res.trace]} />}
-      <ModulePage title="Material assessment" checks={checks}
-        lead={<>Sour and wet service at every location of the compressor: partial pressures, water dew point, condensed-water pH, SSC severity
-          domain and corrosion rate, checked against the acceptance criteria per component, with an automatic material selection. A material
-          only passes with a recorded, verified service basis.</>}
-        extra={<button className="btn primary" disabled={!res || busy} onClick={report}>{busy ? "Preparing…" : "Material selection report (PDF)"}</button>}
-        tabs={[
-          { id: "results", label: "Results", body: results },
-          { id: "service", label: "Service conditions", badge: cond.length || "", body: service },
-          { id: "overlay", label: "Overlay, SOP & contaminants", body: overlay },
-          { id: "inputs", label: "Inputs", body: inputs },
-          { id: "checks", label: "Checks", badge: checks.length || "", body: () => <Checks items={checks} /> },
-          { id: "how", label: "How it is calculated", body: () => res?.trace ? <Trace trace={res.trace} /> : need },
-        ]} />
-    </>
+    <KitPage id="materials">
+      {res.trace && <Register traces={[res.trace]} />}
+      {header}
+      <CheckBar items={checks} onShow={(i) => { const m = comps.find((x) => String(i.check).includes(x.component)); if (m) { setSel(m.component); setTab("results"); return true; } }} />
+      {tab === "results" ? <SplitLayout page="materials" left={inputs} right={results} />
+        : tab === "service" ? service : tab === "overlay" ? overlay : tab === "db" ? dbTab
+          : tab === "checks" ? <div className="kscroll"><ChecksTable items={checks} sub="Materials, from the verification checklist" /></div>
+            : <HowTab traces={[res.trace]} />}
+    </KitPage>
   );
 }
+

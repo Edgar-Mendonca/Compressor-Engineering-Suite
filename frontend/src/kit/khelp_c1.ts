@@ -1,0 +1,58 @@
+// 0.7.3 group c1: help cards of the pages moved to the kit (Import, Case book, All cases, Thermo, Datasheet, CFD-lite, Optimise,
+// Verify) and of their panels. Added to the one help table (HELP) when the kit loads, as khelp.ts is.
+import { HELP, type Topic } from "../shell/help";
+
+export const C1_HELP: Record<string, Topic> = {
+  // page help ("?" next to the title)
+  import: { t: "Datasheet import", what: "Reads the operating cases, gas analyses, vendor values and construction data of a client datasheet (PDF or Excel). Every value keeps the page and position it came from.",
+    how: ["Name the client (optional: it remembers how this client's rows are labelled) and choose the file. Nothing leaves this PC.",
+      "Check each value against the source on the right: click a value to see where it was read, or a box on the page.", "Fix units and missing values (red cells), then press Use these cases: they go to the Case book."] },
+  cases: { t: "Case book", what: "Every bundle (rotor), operating case and section of the project with its own gas, the vendor values and the machine of each bundle.",
+    how: ["Edit the cases in the conditions table; gauge pressures use the site barometer.", "Pick the section in the inputs and press Use for the analysis: the analysis then runs the bundle and that section's curves.",
+      "All cases runs every case of every section in one go."] },
+  allcases: { t: "All cases", what: "Every bundle × section × case of the case book run with its own gas on the bundle's machine. Each case runs at one bundle speed: the section that needs the highest speed sets it.",
+    how: ["Pick the section in the inputs; Curves shows the design case map with every case, or one case on its own map.", "Vendor comparison lists CentriForge against the vendor values within their limits.",
+      "Report downloads the Word, PDF or Excel report of all cases."] },
+  thermo: { t: "Thermodynamics", what: "Real-gas properties on the selected equation of state, phase behaviour and the compression of every operating case (numerical polytropic path, Schultz method for comparison).",
+    how: ["Gas and property model are set on the Gas page.", "Click a case to pick it (the top bar shows the same case).", "Property charts: pick the property in the inputs; the phase envelope takes about 10 s."] },
+  datasheet: { t: "Performance datasheet", what: "The performance datasheet of one case of the case book: specified values, the CentriForge result and up to four vendor columns, with checks of each vendor value.",
+    how: ["Pick the section and case in the inputs.", "Type vendor values in the units shown (SI / US switch); text such as “later” is kept.", "Add your own lines or hide standard ones; Export makes the report of every case."],
+    tip: "CentriForge layout – covers the data of the API 617 datasheet; it is not the API form." },
+  cfd: { t: "CFD-lite", what: "Fast flow solvers for one stage at its design point: hub-to-shroud field by streamline curvature, blade-to-blade loading, vaneless diffuser with rotating stall and volute, return-vane cascade, and a CFD case export.",
+    how: ["Pick the impeller in the inputs; the stage design comes from the last run.", "Seconds, not hours: confirm with 3D CFD before relying on it."] },
+  optimize: { t: "Optimisation", what: "Parametric studies, sensitivity analysis and constrained optimisation with the full workflow in the loop (fast level).",
+    how: ["Pick the metrics to report, then a variable and its values; Run page runs the study of the tab shown.", "Optimise maximises one metric within bounds, keeping the minimum oil film above the acceptance criterion."] },
+  verify: { t: "Verification", what: "Every module's checks against the version-controlled acceptance criteria, with value, limit and reference, grouped by the page that holds them. Groups with failures or attention come first and are open.",
+    how: ["Filter by status or text in the inputs.", "Open <page> goes to the page that fixes the check.", "“Review” items are outside the software's scope and need qualified engineering review."] },
+  // panels
+  "c1-imp-file": { t: "Datasheet", what: "The file read, how many values were found and the client whose row labels are remembered.",
+    how: ["Choose another file to read it instead; the review starts again.", "Rows a client labels in its own way can be taught on Rows not recognised."] },
+  "c1-imp-bundle": { t: "Bundle and barometer", what: "The bundle shown in the tables and the site barometer that makes gauge pressures absolute (1.01325 bar(a) at sea level)." },
+  "c1-imp-sel": { t: "Selected value", what: "Where the value picked in a table was read: the label on the datasheet and the value with its unit. Values typed in or missing were not read." },
+  "c1-cb-analysis": { t: "In the analysis", what: "Which bundle and section the analysis uses: every impeller of the bundle sits on one shaft; the curves are those of the section picked.",
+    how: ["Use for the analysis writes the cases and the gas of that section to the Gas page; press Run all afterwards."] },
+  "c1-cb-bundle": { t: "Bundle", what: "The bundle (rotor) edited on this page, its name and the site barometer. Each bundle has its own cases, sections and machine." },
+  "c1-cb-sections": { t: "Sections", what: "The sections of the bundle (between side streams or intercoolers). Each case has a column per section with its own conditions and gas." },
+  "c1-ac-section": { t: "Bundle and section", what: "The section shown in the tables and curves, with the impellers it got and its head coefficient (fits 0.30–0.70)." },
+  "c1-ac-machine": { t: "Bundle machine", what: "The machine all sections of the bundle share: configuration, impeller diameter, tip speed and rated speed, and the case it was sized or rated on." },
+  "c1-ac-curves": { t: "Curves", what: "The map shown: the design case map with every case of the section on it, or one case on its own map (own gas and suction conditions)." },
+  "c1-ac-vendor": { t: "Vendor comparison", what: "CentriForge against the vendor values of the datasheet, per value, with the limit of each (per cent of the vendor value, or points for efficiency and turndown)." },
+  "c1-ds-case": { t: "Case", what: "The bundle, section and case the datasheet shows. The CentriForge column comes from the run of all cases." },
+  "c1-ds-vendors": { t: "Vendors", what: "Up to four vendor columns next to CentriForge. The first starts with the vendor values read from the client datasheet.", how: ["Rename a vendor in its field; remove deletes its values in every case."] },
+  "c1-ds-lines": { t: "Lines", what: "Lines of your own (the same for every case) and the standard lines that are hidden.", how: ["Give the line a label, its SI unit and a group, then Add line.", "Hide is on each standard line; Show brings it back."] },
+  "c1-thermo-gas": { t: "Gas and property model", what: "The gas of the project and the equation of state every module uses. Edit them on the Gas page." },
+  "c1-thermo-state": { t: "Suction state", what: "The real-gas state at the design case's suction: compressibility, density, cp/cv, the isentropic exponent, speed of sound, hydrocarbon dew point and the H₂S partial pressure." },
+  "c1-thermo-chart": { t: "Property chart", what: "One property against temperature on five isobars, and the phase envelope (dew and bubble points) with the compression path of every case." },
+  "c1-cfd-imp": { t: "Impeller", what: "The impeller whose stage is solved, with its main dimensions from the impeller design." },
+  "c1-cfd-inlet": { t: "Inlet conditions used", what: "The stage design point CFD-lite starts from: mass flow, inlet total pressure and temperature, density and the gas properties. They come from the analysis run." },
+  "c1-cfd-field": { t: "Meridional field", what: "The quantity coloured in the hub-to-shroud field: relative Mach number, velocities, static pressure and temperature, or the relative flow angle." },
+  "c1-opt-metrics": { t: "Metrics to report", what: "The results each study reports: efficiency, power, speed, rotordynamic stability, bearing loss and oil film, torsional mode, surge margin and others." },
+  "c1-opt-param": { t: "Parametric study", what: "Runs the workflow once per value of one variable and plots every metric picked against it." },
+  "c1-opt-sens": { t: "Sensitivity", what: "The % change of each metric per % change of the bearing and aero variables around the current design." },
+  "c1-opt-opt": { t: "Optimise one variable", what: "Maximises the objective within the bounds of one variable (up to 12 workflow runs), keeping the minimum oil film at or above the acceptance criterion." },
+  "c1-ver-filter": { t: "Filter", what: "Shows the checks of one status, or those whose check, limit, reference or note contains the text." },
+  "c1-ver-groups": { t: "Pages", what: "The pages that hold checks, with their counts. Click one to open its group." },
+};
+
+// after the module graph has loaded (shell/help and the kit import each other through the shell)
+queueMicrotask(() => Object.assign(HELP, C1_HELP));
