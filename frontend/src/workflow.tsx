@@ -1,7 +1,6 @@
-// 0.6.2: the stage-by-stage workflow – stage bar with states, scope switcher (bundle › section › case), Back / Next,
+// 0.6.2: the stage-by-stage workflow – stage states, Back / Next,
 // the provisional banner and the "Fix machine" decision. The Drawings page (0.6.3 geometry) is in pages/drawings.tsx.
-import { useState } from "react";
-import { api, fmt, type Json } from "./api";
+import { fmt, type Json } from "./api";
 import { GROUPS, MODULES } from "./modules";
 import { useRunAllHeld, nextTab } from "./pages/allcases";
 import { bookChecks, hasCompleteCase, importAttention } from "./pages/casebook";
@@ -108,20 +107,6 @@ function StateWord({ state }: { state: StageState }) {
   return <span className={`wf-s ${state}`}><i aria-hidden="true">{STATE_ICON[state]}</i>{STATE_WORD[state]}</span>;
 }
 
-/** Compact stage bar under the top bar: one button per stage with its state as a word and an icon. Never wraps. */
-export function StageBar({ stages, page, open }: { stages: Record<string, StageInfo>; page: string; open: (id: string) => void }) {
-  const cur = stageOfPage(page)?.id;
-  return (
-    <nav className="wf-bar" aria-label="Workflow stages" data-testid="stage-bar">
-      {STAGES.map((g, i) => { const st = stages[g.id]?.state ?? "todo"; return (
-        <span key={g.id} className="wf-item">{i > 0 && <span className="wf-sep" aria-hidden="true">›</span>}
-          <button className={`wf-st ${st} ${cur === g.id ? "on" : ""}`} aria-current={cur === g.id ? "step" : undefined}
-            title={`${g.n} ${g.label}: ${STATE_WORD[st]}${stages[g.id]?.note ? ` – ${stages[g.id].note}` : ""}`} onClick={() => open(modsOf(g.id)[0].id)}>
-            <span className="wf-n">{g.n}</span>{g.label}<StateWord state={st} /></button></span>); })}
-    </nav>
-  );
-}
-
 /** Back / Next at the foot of a stage page: the previous and next page in the workflow order. */
 export function StageFoot({ page, open }: { page: string; open: (id: string) => void }) {
   const i = FLOW.indexOf(page);
@@ -166,47 +151,6 @@ export function AnalysisBanner({ results }: { results: Json }) {
       <span className="wf-s attention"><i aria-hidden="true">!</i>Attention</span>
       <span><b>Analysis: between-bearing methods – not valid for this machine type.</b> {note}</span>
     </div>
-  );
-}
-
-/** Bundle › Section › Case in the top bar (projects with a case book). Changing the bundle or section hands it to the analysis and runs it. */
-export function ScopeSwitcher({ project, setProject, run, caseIdx, setCaseIdx, caseNames }: { project: Json; setProject: (p: Json) => void;
-  run: (p: Json) => Promise<void>; caseIdx: number; setCaseIdx: (n: number) => void; caseNames: string[] }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const book = project.case_book;
-  const on = !!book.bundle_analysis;
-  const bi = Math.min(book.active_bundle ?? 0, book.bundles.length - 1);
-  const b = book.bundles[bi];
-  const si = Math.min(book.active_section ?? 0, b.section_names.length - 1);
-  const apply = async (nb: number, ns: number) => {
-    setBusy(true); setErr("");
-    try {
-      const r = await api.casebookApply(project, nb, ns);
-      const p = { ...r.project, case_book: { ...r.project.case_book, active_case: 0 } };
-      setProject(p); setCaseIdx(0); run(p);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
-  const ci = Math.min(caseIdx, Math.max(0, caseNames.length - 1));
-  return (
-    <span className="scope" data-testid="scope">
-      <label className="small muted">Bundle{" "}
-        <select className="inp" value={on ? bi : ""} disabled={busy} aria-label="Bundle" onChange={(e) => apply(Number(e.target.value), 0)}>
-          {!on && <option value="" disabled>Pick…</option>}
-          {book.bundles.map((x: Json, i: number) => <option key={i} value={i}>{x.name}</option>)}</select></label>
-      <span className="scope-sep" aria-hidden="true">›</span>
-      <label className="small muted">Section{" "}
-        <select className="inp" value={on ? si : ""} disabled={busy || !on} aria-label="Section" onChange={(e) => apply(bi, Number(e.target.value))}>
-          {!on && <option value="" disabled>–</option>}
-          {b.section_names.map((n: string, i: number) => <option key={i} value={i}>{n}</option>)}</select></label>
-      <span className="scope-sep" aria-hidden="true">›</span>
-      <label className="small muted">Case{" "}
-        <select className="inp" value={ci} disabled={busy || !caseNames.length} aria-label="Operating case"
-          onChange={(e) => { const i = Number(e.target.value); setCaseIdx(i); if (on) setProject({ ...project, case_book: { ...book, active_case: i } }); }}>
-          {caseNames.map((n, i) => <option key={i} value={i}>{n}</option>)}</select></label>
-      {busy && <span className="muted small"><span className="spin" />Applying…</span>}
-      {err && <span className="status fail small" title={err}>Not applied: {err.slice(0, 80)}</span>}
-    </span>
   );
 }
 

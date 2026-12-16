@@ -2,9 +2,9 @@
 // Lube oil pages, on top of the 0.7.2 page kit (kit/kit.tsx).
 import type { ReactNode } from "react";
 import type { Json } from "../api";
-import { ChartFrame, markOf, ResultTable, type Col, type KItem, type Legend } from "../kit/kit";
+import { ChartFrame, markOf, ResultTable, type Col, type Legend } from "../kit/kit";
 import "../kit/khelp_c2";
-import { splitUnit, Trace, type Kpi } from "./common";
+import { Trace } from "./common";
 
 /** Okabe–Ito based series colours (the kit's --c1…). */
 export const PAL = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#7B4FA8", "#56B4E9", "#5B6878", "#CC79A7"];
@@ -47,12 +47,6 @@ export function HowTab({ traces, note }: { traces: Json[]; note?: ReactNode }) {
   return <div className="kscroll content-06">{note && <p className="muted">{note}</p>}{traces.filter(Boolean).map((t, i) => <Trace key={i} trace={t} />)}</div>;
 }
 
-/** A 0.6 key number [label, text, sub, status] as a kit KPI: "Rotor mass" "1 480 kg" -> value and unit apart. */
-export function kpiOf([l, v, s, st]: Kpi): KItem {
-  const [name, unit] = splitUnit(l);
-  const m = unit ? null : /^(−?-?[\d.,  ]+(?:e[+-]?\d+)?)\s+(\S.*)$/.exec(v);
-  return { label: name, value: m ? m[1] : v, unit: unit || (m ? m[2] : undefined), sub: s, calc: l, state: st === "pass" ? "ok" : st === "fail" ? "fail" : st === "attention" ? "att" : undefined };
-}
 /** Pass / fail word. */
 export const pfw = (p: boolean | null | undefined, yes = "pass", no = "fail") => (p == null ? "–" : p ? yes : no);
 /** Mark of a row with a boolean pass field. */

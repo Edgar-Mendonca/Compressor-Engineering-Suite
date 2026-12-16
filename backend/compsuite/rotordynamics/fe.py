@@ -79,13 +79,17 @@ class RotorModel:
             n = max(1, math.ceil((b - a) / self.max_element_length - 1e-9))
             nodes.extend(np.linspace(a, b, n + 1)[1:].tolist())
         self.nodes = np.array(nodes)
+        self._node_index: dict[float, int] = {}
 
     @property
     def ndof(self) -> int:
         return 4 * len(self.nodes)
 
     def node_at(self, z: float) -> int:
-        return int(np.argmin(np.abs(self.nodes - z)))
+        i = self._node_index.get(z)
+        if i is None:
+            i = self._node_index[z] = int(np.argmin(np.abs(self.nodes - z)))
+        return i
 
     def section_at(self, zm: float) -> Section:
         for s in self.sections:
@@ -154,9 +158,15 @@ class RotorModel:
         for sp in list(self.supports) + list(extra or []):
             c = sp.coefficients(omega)
             i = 4 * self.node_at(sp.z)
-            ij = [i, i + 2]
-            K[np.ix_(ij, ij)] += [[c["kxx"], c["kxy"]], [c["kyx"], c["kyy"]]]
-            C[np.ix_(ij, ij)] += [[c["cxx"], c["cxy"]], [c["cyx"], c["cyy"]]]
+            j = i + 2
+            K[i, i] += c["kxx"]
+            K[i, j] += c["kxy"]
+            K[j, i] += c["kyx"]
+            K[j, j] += c["kyy"]
+            C[i, i] += c["cxx"]
+            C[i, j] += c["cxy"]
+            C[j, i] += c["cyx"]
+            C[j, j] += c["cyy"]
         return K, C
 
     def reduction_basis(self, omega_ref: float, n_modes: int = 40, structural: tuple | None = None) -> np.ndarray:
@@ -311,7 +321,7 @@ def undamped_modes(model: RotorModel, k_bearing: float, n_modes: int = 4, struct
 
 def static_deflection(model: RotorModel, omega: float = 0.0) -> dict:
     """Gravity sag on the bearing direct stiffnesses at speed omega."""
-    M, Ks, _ = model.assemble_structural()
+    _, Ks, _ = model.assemble_structural()
     Kb, _ = model.support_matrices(omega)
     K = Ks + Kb
     # Remove cross-coupling for a static solve (gravity sag uses direct terms).
@@ -324,39 +334,68 @@ def static_deflection(model: RotorModel, omega: float = 0.0) -> dict:
 def unbalance_response(model: RotorModel, speeds_rad: np.ndarray, unbalances: list[dict], probes: list[float],
                        extra: list[Support] | None = None, structural: tuple | None = None,
                        basis: np.ndarray | None = None) -> dict:
-    """Steady synchronous response. unbalance: {'z': m, 'me': kg m, 'phase_deg': deg}."""
+    """Steady synchronous response. unbalance: {'z': m, 'me': kg m, 'phase_deg': deg}.
+
+    At each speed w: [K_s + K_b(w) - w^2 M + i w (C_b(w) + w G)] q = w^2 F_u (F_u: unbalance me e^{i phase},
+    y component lagging x by 90 deg). With ``basis`` the system is reduced (q = Phi q_r) and all speeds are solved
+    as one stacked complex system; the support terms are added as Phi_s^T K_s(w) Phi_s on the support DOFs only."""
     M, Ks, Gm = structural or model.assemble_structural()
-    if basis is not None:
+    speeds_rad = np.asarray(speeds_rad, dtype=float)
+    F0 = np.zeros(model.ndof, dtype=complex)
+    for u in unbalances:
+        i = 4 * model.node_at(u["z"])
+        f = u["me"] * np.exp(1j * math.radians(u.get("phase_deg", 0.0)))
+        F0[i] += f
+        F0[i + 2] += -1j * f
+    w = speeds_rad
+    if basis is None:
+        qs = []
+        for wi in w:
+            Kb, Cb = model.support_matrices(float(wi), extra)
+            D = Ks + Kb - wi**2 * M + 1j * wi * (Cb + wi * Gm)
+            qs.append(linalg.solve(D, wi**2 * F0))
+        Q = np.array(qs).T if qs else np.zeros((model.ndof, 0), dtype=complex)
+    else:
         Mr, Ksr, Gr = basis.T @ M @ basis, basis.T @ Ks @ basis, basis.T @ Gm @ basis
-    resp = {p: {"major_um": [], "x_amp_um": [], "x_phase_deg": [], "y_amp_um": [], "y_phase_deg": []} for p in probes}
-    shapes = []
-    for w in speeds_rad:
-        Kb, Cb = model.support_matrices(float(w), extra)
-        F = np.zeros(model.ndof, dtype=complex)
-        for u in unbalances:
-            i = 4 * model.node_at(u["z"])
-            f = u["me"] * w**2 * np.exp(1j * math.radians(u.get("phase_deg", 0.0)))
-            F[i] += f
-            F[i + 2] += -1j * f
-        if basis is None:
-            D = Ks + Kb - w**2 * M + 1j * w * (Cb + w * Gm)
-            q = linalg.solve(D, F)
-        else:
-            D = Ksr + basis.T @ Kb @ basis - w**2 * Mr + 1j * w * (basis.T @ Cb @ basis + w * Gr)
-            q = basis @ linalg.solve(D, basis.T @ F)
-        x, y = q[0::4], q[2::4]
-        maj = _major_axis(x, y)
-        shapes.append((maj * 1e6).tolist())
-        for p in probes:
-            k = model.node_at(p)
-            resp[p]["major_um"].append(float(maj[k] * 1e6))
-            resp[p]["x_amp_um"].append(float(abs(x[k]) * 1e6))
-            resp[p]["x_phase_deg"].append(float(np.degrees(np.angle(x[k]))))
-            resp[p]["y_amp_um"].append(float(abs(y[k]) * 1e6))
-            resp[p]["y_phase_deg"].append(float(np.degrees(np.angle(y[k]))))
+        r = basis.shape[1]
+        w2 = (w**2)[:, None]
+        # Speed-independent part plus the support terms: D(w) = Ks - w^2 M + i w^2 G + sum_s z_ab(w) phi_a phi_b^T,
+        # z_ab = k_ab + i w c_ab, phi_a = basis row of support DOF a; all speeds in one product.
+        Z, P = [], []
+        for sp in list(model.supports) + list(extra or []):
+            co = support_coefficients(sp, w)
+            i = 4 * model.node_at(sp.z)
+            phi = basis[[i, i + 2], :]                      # 2 x r rows of the support DOFs
+            for a, b, kk, cc in ((0, 0, "kxx", "cxx"), (0, 1, "kxy", "cxy"), (1, 0, "kyx", "cyx"), (1, 1, "kyy", "cyy")):
+                Z.append(co[kk] + 1j * w * co[cc])
+                P.append(np.outer(phi[a], phi[b]).ravel())
+        D = Ksr.ravel()[None] - w2 * Mr.ravel()[None] + 1j * w2 * Gr.ravel()[None]
+        if Z:
+            D = D + np.array(Z).T @ np.array(P)
+        D = D.reshape(w.size, r, r)
+        Fr = (w**2)[:, None] * (basis.T @ F0)[None, :]
+        Q = basis @ np.linalg.solve(D, Fr[..., None])[..., 0].T if w.size else np.zeros((model.ndof, 0), dtype=complex)
+    X, Y = Q[0::4], Q[2::4]
+    MAJ = _major_axis(X, Y) * 1e6
+    shapes = MAJ.T.tolist()
+    resp = {}
+    for p in probes:
+        k = model.node_at(p)
+        x, y = X[k], Y[k]
+        resp[p] = {"major_um": MAJ[k].tolist(), "x_amp_um": (np.abs(x) * 1e6).tolist(), "x_phase_deg": np.degrees(np.angle(x)).tolist(),
+                   "y_amp_um": (np.abs(y) * 1e6).tolist(), "y_phase_deg": np.degrees(np.angle(y)).tolist()}
     return {"speeds_rpm": (np.asarray(speeds_rad) * 60 / (2 * math.pi)).tolist(),
             "probes": {f"{p:.4f}": v for p, v in resp.items()}, "deflected_shapes_um": shapes,
             "z_m": model.nodes.tolist()}
+
+
+def support_coefficients(sp: Support, speeds_rad: np.ndarray) -> dict[str, np.ndarray]:
+    """Coefficients of one support at many speeds: {key: array}. Uses the support's vectorised form when it has one."""
+    batch = getattr(sp.coefficients, "batch", None)
+    if batch is not None:
+        return batch(speeds_rad)
+    rows = [sp.coefficients(float(w)) for w in speeds_rad]
+    return {k: np.array([r[k] for r in rows], dtype=float) for k in COEF_KEYS}
 
 
 def find_peaks_af(speeds_rpm: list[float], amp: list[float]) -> list[dict]:
@@ -386,10 +425,13 @@ def find_peaks_af(speeds_rpm: list[float], amp: list[float]) -> list[dict]:
 
 def constant_support(**kw) -> Callable[[float], dict]:
     c = {k: float(kw.get(k, 0.0)) for k in COEF_KEYS}
-    return lambda omega: c
+    f = lambda omega: c
+    f.batch = lambda w: {k: np.full(np.shape(w), v) for k, v in c.items()}
+    return f
 
 
 def tabulated_support(speeds_rad: np.ndarray, table: dict[str, np.ndarray]) -> Callable[[float], dict]:
     def f(omega):
         return {k: float(np.interp(omega, speeds_rad, table[k])) for k in COEF_KEYS}
+    f.batch = lambda w: {k: np.interp(w, speeds_rad, table[k]) for k in COEF_KEYS}
     return f

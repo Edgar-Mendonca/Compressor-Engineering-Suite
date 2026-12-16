@@ -20,6 +20,7 @@ from scipy.optimize import minimize_scalar
 
 from compsuite.aero.stage import wiesner_slip
 from compsuite.core.trace import record
+from compsuite.thermo.backends import stage_gas
 
 OUTLET_CM_RATIO = 0.27
 BLOCKAGE = 0.10
@@ -171,6 +172,39 @@ def axial_thrust(stage: dict, geom: dict, omega: float, m_dot: float, reaction: 
     return force - m_dot * geom["inlet_cm_m_s"]
 
 
+def static_pressures(stage: dict, geom: dict, gas) -> dict:
+    """Static pressures at the impeller eye and at the impeller exit (0.7.4), the boundary pressures of the side cavities
+    and labyrinths.
+
+    * Stage inlet P_in, T_in are taken as total values (low velocity in the inlet volute / return-channel exit).
+    * Eye: no pre-swirl, so c_1 = c_m1; static p_1 = P_in - rho_in c_1^2 / 2 (eye Mach numbers are low, the incompressible
+      dynamic pressure is within about 2 % of the isentropic value).
+    * Exit: Euler work without inlet swirl gives c_u2 = dh_0 / U_2 with dh_0 = H_st / eta (the stage total enthalpy rise,
+      disc friction and leakage work neglected); c_m2 from the outlet triangle; the static enthalpy at the exit is
+      h_2 = h_0,in + dh_0 - c_2^2/2, i.e. the fraction f = 1 - c_2^2 / (2 dh_0) of the stage rise.
+    * p_2 lies on the stage polytropic path through (T_in, P_in) and (T_out, P_out) at T_2 = T_in + f (T_out - T_in)
+      (cp constant across one stage). The impeller alone is a little more efficient than the stage, so p_2 is slightly low
+      (by roughly the diffuser loss share, 1-3 % of the stage static rise).
+    Basis: the usual impeller / diffuser split of the stage static rise (degree of reaction), e.g. Lüdtke, Process
+    Centrifugal Compressors (2004) ch. 2; Aungier, Centrifugal Compressors (2000) ch. 5.
+    """
+    P_in, P_out = stage["P_in_bara"] * 1e5, stage["P_out_bara"] * 1e5
+    T_in, T_out = stage["T_in_c"] + 273.15, stage["T_out_c"] + 273.15
+    U2 = geom["tip_speed_m_s"]
+    dh0 = stage["head"] / stage["eta"]
+    c1 = geom["inlet_cm_m_s"]
+    cm2 = geom["triangles"]["outlet"]["cm"]
+    cu2 = dh0 / U2
+    c2 = math.hypot(cm2, cu2)
+    f = 1 - c2**2 / (2 * dh0)
+    n_m = math.log(P_out / P_in) / math.log(T_out / T_in) if T_out > T_in * (1 + 1e-9) else 0.0
+    T2 = T_in + f * (T_out - T_in)
+    p2 = P_in * (T2 / T_in) ** n_m if n_m else P_in + f * (P_out - P_in)
+    p1 = P_in - 0.5 * stage["rho_in"] * c1**2
+    return {"dh0_j_kg": dh0, "c1_m_s": c1, "cu2_m_s": cu2, "cm2_m_s": cm2, "c2_m_s": c2, "static_fraction": f, "polytropic_m": n_m,
+            "p1_bara": p1 / 1e5, "p2_bara": p2 / 1e5, "T2_c": T2 - 273.15, "rho2_kg_m3": gas.density(T2, p2)}
+
+
 def impeller_set(sizing: dict, gas, shaft_d: float, material: dict, criteria, vendor: list | None = None) -> dict:
     rec = record("impeller", "Preliminary geometry, equivalent-disk mass properties, rotating-disk stress", sizing["stages"],
                  assumptions=[f"Outlet cm2/U2 = {OUTLET_CM_RATIO}, blockage {BLOCKAGE}",
@@ -183,10 +217,13 @@ def impeller_set(sizing: dict, gas, shaft_d: float, material: dict, criteria, ve
     out = []
     for st in sizing["stages"]:
         st = dict(st)
-        st["sound_in"] = gas.state(st["T_in_c"] + 273.15, st["P_in_bara"] * 1e5).sound
+        g_st = stage_gas(sizing, st, gas)          # the gas of the stage's own section (bundle: stage 2 after the knockout)
+        m_st = st.get("mass_flow_kg_s", m)         # the section's own mass flow
+        st["sound_in"] = g_st.state(st["T_in_c"] + 273.15, st["P_in_bara"] * 1e5).sound
         vd = next((x for x in (vendor or []) if int(x.get("impeller", 0)) == st["index"] + 1), None)
-        g = impeller_geometry(st, D2, U2, m, shaft_d, material, criteria.impeller_yield_fraction, vd)
-        g["thrust_n"] = axial_thrust(st, g, omega, m)
+        g = impeller_geometry(st, D2, U2, m_st, shaft_d, material, criteria.impeller_yield_fraction, vd)
+        g["thrust_n"] = axial_thrust(st, g, omega, m_st)
+        g["static"] = static_pressures(st, g, g_st)
         allow = criteria.impeller_yield_fraction * g.get("material_override", {}).get("yield_mpa", material["yield_mpa"])
         g["stress_utilisation"] = g["bore_hoop_stress_mpa"] / allow
         if g["stress_utilisation"] > 1:
@@ -202,6 +239,7 @@ def impeller_set(sizing: dict, gas, shaft_d: float, material: dict, criteria, ve
         if g["inlet_relative_mach"] > 0.9:
             rec.warn(f"Impeller {st['index'] + 1}: inlet relative Mach {g['inlet_relative_mach']:.2f} > 0.9")
         _steps(rec, len(out), g, st, m, omega, shaft_d, material, criteria.impeller_yield_fraction)
+        _static_steps(rec, len(out), g, st)
         out.append(g)
     if out:
         dh = [g["de_haller"] for g in out]
@@ -293,3 +331,27 @@ def _steps(rec, row, g, st, m, omega, shaft_d, mat, yf):
     rec.step("Bore hoop stress", r"\sigma_{bore} = \frac{3+\nu}{4}\,\rho_m\,\omega^2\left(r_o^2 + \frac{1-\nu}{3+\nu}\,r_i^2\right)",
              {r"\nu": nu, r"\rho_m": (rho_m, "kg/m³"), r"\omega": (omega, "rad/s"), "r_o": (D2 / 2 if "D2_mm" not in ven else est["D2_mm"] / 2e3, "m"), "r_i": (r_i, "m")},
              g["bore_hoop_stress_mpa"], "MPa", r"\sigma_{bore}", row, note="Uniform-thickness spinning ring at design speed")
+
+
+def _static_steps(rec, row, g, st) -> None:
+    """Calculation record of static_pressures (feeds the seal module)."""
+    s = g["static"]
+    rec.sym(**{r"\Delta h_0": ("Stage total enthalpy rise", "J/kg"), "H_{st}": ("Stage polytropic head", "J/kg"), r"\eta": ("Stage polytropic efficiency", "-"),
+               "c_2": ("Impeller exit absolute velocity", "m/s"), "f": ("Static share of the stage rise at the impeller exit", "-"),
+               "T_{in}": ("Stage inlet temperature", "K"), "T_{out}": ("Stage outlet temperature", "K"), "T_2": ("Impeller exit static temperature", "K"),
+               "P_{in}": ("Stage inlet pressure (total)", "Pa"), "P_{out}": ("Stage outlet pressure", "Pa"), "p_2": ("Impeller exit static pressure", "Pa"),
+               "p_1": ("Eye static pressure", "Pa"), r"\rho_{in}": ("Stage inlet density", "kg/m³"), "c_1": ("Eye absolute velocity (no pre-swirl)", "m/s"),
+               "n_m": ("Polytropic pressure-temperature exponent of the stage", "-")})
+    rec.step("Exit swirl velocity (Euler)", r"c_{u2} = \frac{\Delta h_0}{U_2},\quad \Delta h_0 = H_{st}/\eta",
+             {"H_{st}": (st["head"], "J/kg"), r"\eta": st["eta"], "U_2": (g["tip_speed_m_s"], "m/s")}, s["cu2_m_s"], "m/s", "c_{u2}", row,
+             note="No inlet swirl; disc friction and leakage work neglected")
+    rec.step("Static share at the impeller exit", r"f = 1 - \frac{c_2^2}{2\,\Delta h_0},\quad c_2 = \sqrt{c_{u2}^2 + c_{m2}^2}",
+             {"c_{u2}": (s["cu2_m_s"], "m/s"), "c_{m2}": (s["cm2_m_s"], "m/s"), r"\Delta h_0": (s["dh0_j_kg"], "J/kg")}, s["static_fraction"], "", "f", row,
+             note="Share of the stage static enthalpy rise reached at the impeller exit (degree of reaction)")
+    rec.step("Impeller exit static pressure", r"p_2 = P_{in}\left(\frac{T_2}{T_{in}}\right)^{n_m},\quad T_2 = T_{in} + f\,(T_{out} - T_{in}),\quad n_m = \frac{\ln(P_{out}/P_{in})}{\ln(T_{out}/T_{in})}",
+             {"P_{in}": (st["P_in_bara"] * 1e5, "Pa"), "T_{in}": (st["T_in_c"] + 273.15, "K"), "T_{out}": (st["T_out_c"] + 273.15, "K"), "f": s["static_fraction"],
+              "P_{out}": (st["P_out_bara"] * 1e5, "Pa")}, s["p2_bara"], "bara", "p_2", row,
+             note=f"On the stage polytropic path; T_2 = {s['T2_c']:.1f} °C, ρ_2 = {s['rho2_kg_m3']:.2f} kg/m³")
+    rec.step("Eye static pressure", r"p_1 = P_{in} - \tfrac12\,\rho_{in}\,c_1^2", {"P_{in}": (st["P_in_bara"] * 1e5, "Pa"), r"\rho_{in}": (st["rho_in"], "kg/m³"),
+             "c_1": (s["c1_m_s"], "m/s")}, s["p1_bara"], "bara", "p_1", row)
+

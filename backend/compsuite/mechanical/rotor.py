@@ -76,9 +76,15 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     # --- thrust balance --------------------------------------------------------
     P_s = stages[0]["P_in_bara"] * 1e5
     P_d = stages[-1]["P_out_bara"] * 1e5
+    # Piston upstream pressure as the seal module has it (0.7.4): the piston sits at the NDE end next to the last section; in-line
+    # the last impeller's back faces it (discharge), back-to-back the last section runs toward the centre and its first impeller's
+    # eye faces the piston (that section's inlet pressure).
+    k_bp = min(k for k in range(len(stages)) if stages[k]["section"] == stages[-1]["section"])
+    bp_face = "eye" if stages[k_bp].get("direction", 1) < 0 else "back"
+    P_bp = stages[k_bp]["P_in_bara"] * 1e5 if bp_face == "eye" else P_d
     gross = sum(imp["thrust_n"] * st.get("direction", 1) for imp, st in zip(impellers, stages))   # back-to-back sections push the other way
     target = project.bearings.thrust_target_residual_kn * 1e3
-    dP = P_d - P_s
+    dP = P_bp - P_s
     if gross > target and dP > 0:
         d_bp = math.sqrt(4 * (gross - target) / (math.pi * dP) + d_seal**2)
     else:
@@ -86,7 +92,9 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     btb = any(st.get("direction", 1) < 0 for st in stages)
     no_piston = btb and gross <= target          # back-to-back: no piston needed when the sections balance
     d_bp = d_imp if no_piston else max(d_bp, d_imp * 1.05)
-    F_bp = 0.0 if no_piston else dP * math.pi / 4 * (d_bp**2 - d_seal**2)
+    # The drum (or, without an enlarged piston, the shaft land at d_imp) carries dP on its annulus over the seal sleeve either way:
+    # the same pressure difference that drives its leakage in the seal module.
+    F_bp = max(dP, 0.0) * math.pi / 4 * (d_bp**2 - d_seal**2)
     residual = gross - F_bp
     swing = 0.3 * abs(gross)
     thrust_design = max(abs(residual) + swing, 5e3)
@@ -175,7 +183,7 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     if abs(residual) + swing > thrust_design + 1:
         rec.warn("Thrust swing exceeds thrust bearing capacity")
     _steps(rec, sd, sizing, shaft_mat, impeller_mat, casing_power_w, omega, torque, tau_allow, d_torsion, d_imp, d_j, d_seal, D2,
-           span, z_b1, z_b2, P_s, P_d, gross, target, d_bp, F_bp, residual, swing, thrust_design, pad_area, d_in, d_collar,
+           span, z_b1, z_b2, P_s, P_bp, gross, target, d_bp, F_bp, residual, swing, thrust_design, pad_area, d_in, d_collar,
            project.bearings.thrust_allowable_unit_load_mpa, n_bp_len, masses)
     seal_locs = [(s.label, 0.5 * (s.z0 + s.z1), s.od) for s in sections if "Seal" in s.label or "Impeller" in s.label
                  or "Balance" in s.label]
@@ -188,6 +196,7 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
         "seal_diameter_m": d_seal, "coupling_diameter_m": d_cpl, "coupling_hub_z_m": 0.06,
         "torsion_min_diameter_m": d_torsion, "casing_torque_nm": torque,
         "balance_piston_diameter_m": d_bp, "thrust": {"gross_impeller_n": gross, "balance_piston_n": F_bp,
+                                                      "piston_p_up_pa": P_bp, "piston_p_down_pa": P_s, "piston_face": bp_face,
                                                       "residual_n": residual, "design_swing_n": swing,
                                                       "thrust_bearing_load_n": thrust_design,
                                                       "pad_area_m2": pad_area, "collar_diameter_m": d_collar},
@@ -235,7 +244,8 @@ def _steps(rec, sd, sizing, shaft_mat, imp_mat, P, omega, T, tau_a, d_t, d, d_j,
     else:
         rec.step("Balance piston diameter", r"d_{bp} = 1.05\,d", {"d": (d, "m")}, d_bp * 1e3, "mm", "d_{bp}", note="Smallest piston that clears the shaft", ui="Balance piston")
     rec.step("Balance piston force", r"F_{bp} = \Delta p\,\frac{\pi}{4}\,(d_{bp}^2 - d_s^2)", {r"\Delta p": (dp, "Pa"), "d_{bp}": (d_bp, "m"), "d_s": (d_s, "m")},
-             F_bp / 1e3, "kN", "F_{bp}", row=0, ui="Piston kN")
+             F_bp / 1e3, "kN", "F_{bp}", row=0, ui="Piston kN",
+             note="Δp from the pressure next to the piston (discharge in-line; the inlet of the last section back-to-back) to the balance line at suction")
     rec.step("Residual thrust", r"F_r = F_g - F_{bp}", {"F_g": (F_g, "N"), "F_{bp}": (F_bp, "N")}, F_r / 1e3, "kN", "F_r")
     rec.step("Residual thrust", r"F_r = F_g - F_{bp}", {"F_g": (F_g, "N"), "F_{bp}": (F_bp, "N")}, F_r / 1e3, "kN", "F_r", row=0, ui="Residual kN")
     rec.step("Thrust swing", r"F_{sw} = 0.3\,|F_g|", {"F_g": (F_g, "N")}, F_sw / 1e3, "kN", "F_{sw}")

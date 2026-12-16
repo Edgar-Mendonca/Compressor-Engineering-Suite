@@ -72,9 +72,6 @@ export function TagsPanel({ project, setProject, groups = GROUPS, keys }: { proj
 const WORDS: Record<string, string> = { pass: "Pass", fail: "Fail", attention: "Check", review: "Review" };
 /** Status as a word (Pass / Fail / Check / Review), never as a raw code or colour alone. */
 export const statusWord = (s: string) => WORDS[s] ?? String(s ?? "–");
-export const StatusWord = ({ s }: { s: string }) => <span className={`status ${s}`}>{statusWord(s)}</span>;
-/** Test status mapped to a Kpi status ("review" shows as "Check"). */
-export const kpiStatus = (s: string): "pass" | "fail" | "attention" | "" => (s === "pass" ? "pass" : s === "fail" ? "fail" : s === "attention" || s === "review" ? "attention" : "");
 /** Backend criterion text in plain symbols: ≤ ≥ ± µm °C ×. */
 export const tidy = (s: unknown) => String(s ?? "").replace(/degC/g, "°C").replace(/<=/g, "≤").replace(/>=/g, "≥").replace(/\+-/g, "±").replace(/\bum\b/g, "µm")
   .replace(/Nm3\/h/g, "Nm³/h").replace(/(\d) C\b/g, "$1 °C").replace(/ x /g, " × ").replace(/->/g, "→").replace(/\bsqrt\b/g, "√");
@@ -105,12 +102,6 @@ const CSS = `
 @media (max-width:1100px){.tpage .mrt-side,.mrtpage .mrt-side{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:900px){.tpage .mrt-live-row{grid-template-columns:minmax(0,1fr)}}`;
 export const TestPageStyle = () => <style>{CSS}</style>;
-
-/** Sub-section selector inside a tab (instead of stacking every table). */
-export function SubTabs({ items, value, onChange }: { items: [string, string][]; value: string; onChange: (k: string) => void }) {
-  return <div className="seg" role="tablist" style={{ marginBottom: 12, flexWrap: "nowrap", overflowX: "auto", maxWidth: "100%" }}>{items.map(([k, l]) =>
-    <button key={k} role="tab" aria-selected={value === k} className={value === k ? "on" : ""} onClick={() => onChange(k)}>{l}</button>)}</div>;
-}
 
 /** Rasterise an on-screen SVG (light theme, computed styles inlined) to a PNG data URL for the PDF reports. */
 export async function svgToPng(svg: SVGSVGElement | null, width = 3200): Promise<string | undefined> {

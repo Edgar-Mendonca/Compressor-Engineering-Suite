@@ -148,6 +148,16 @@ def cfd_report(project, res: dict, imp: dict, images: dict | None = None) -> byt
         d.page("6  Checks and CFD export")
         d.table(["Check", "Value", "Status"], [(c["check"], c["value"] if isinstance(c["value"], str) else (f"{c['value']:.3f}" if c["value"] is not None else "-"), c["status"])
                                               for c in res["checks"]], [0.07, 0.62, 0.8], 7.5, 70)
+        gs = res.get("grid_convergence")
+        if gs:
+            d.heading("Grid convergence (Celik et al. 2008: three grids, Richardson extrapolation, Fs 1.25)")
+            d.table(["Output", "x1", "x1.5", "x2.25", "p", "Extrapolated", "GCI fine %"],
+                    [(o["label"], f"{o['coarse']:.4g}", f"{o['medium']:.4g}", f"{o['fine']:.4g}", f"{o['order']:.2f}", f"{o['extrapolated']:.4g}",
+                      f"{o['gci_pct']:.2f}" + (" (osc.)" if o["oscillating"] else "")) for o in gs["outputs"]],
+                    [0.07, 0.4, 0.5, 0.6, 0.7, 0.78, 0.9], 7.2, 60)
+            grids = ", ".join(f"{lv['grid'][0]} x {lv['grid'][1]}" for lv in gs["levels"])
+            d.line(f"Grids (stations x streamlines) {grids}; r21 {gs['r21']:.3f}, r32 {gs['r32']:.3f}. "
+                   f"Results shown in this report are from the x1 grid. Largest GCI {gs['max_gci_pct']:.2f} % ({gs['governing']}), limit {gs['limit_pct']:.0f} %.", 7, "#5b6878")
         d.heading("CFD export (download from the app)")
         for x in ("hub.curve, shroud.curve: meridional contour (x y z, mm)", "profile.curve: mid-span camber line (x y z, mm)",
                   "boundary_conditions.txt: inlet total pressure and temperature, mass flow (wheel and passage), speed, gas properties, walls, periodicity",

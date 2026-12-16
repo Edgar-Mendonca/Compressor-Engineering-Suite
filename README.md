@@ -321,10 +321,12 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.7.1** ✅ | A detailed machine | Real parts (impellers with blades, diaphragms with return vanes, labyrinths, bearings, gas seals, casing, flanged nozzles), rotor–stator clearance checks, reworked cross-section, rotor, stator drawings, new assembly and impeller drawings, detailed 3D |
 | **0.7.2** ✅ | Setup steps and a fresh look | Step-by-step setup panel, several projects open at once, recovery, Getting Started and Glossary; new page building blocks, Seals & clearances view, project targets |
 | **0.7.3** ✅ | One report style | All remaining pages in the new look; print preview for every view and the whole project, Save as PDF; title block, check summary and formulas with numbers on every page |
-| 0.7.4 | Links to Datum apps | Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc |
-| 0.7.5 | AI Link | Claude reads and changes the open project (MCP) |
-| 0.7.6 | FEA on Datum Mesh | Impeller and disc stress solved by Datum Mesh; our solver kept as a cross-check |
-| 0.7.7 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
+| **0.7.4** ✅ | Faster, fixed layout, gas per case | Full runs about 7× faster; layout fixed on laptop screens; gas and mass flow per case and section; anti-surge recycle; envelope over all cases; seal layout and flow direction; CFD-lite grid study |
+| 0.7.5 | Construction data and vendor comparison | Impeller, shaft, piston, casing and seal data from the datasheet; vendor vs CentriForge per case; sour service, MAWP and MDMT checks |
+| 0.7.6 | Links to Datum apps | Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc |
+| 0.7.7 | AI Link | Claude reads and changes the open project (MCP) |
+| 0.7.8 | FEA on Datum Mesh | Impeller and disc stress solved by Datum Mesh; our solver kept as a cross-check |
+| 0.7.9 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 

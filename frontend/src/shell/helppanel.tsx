@@ -10,7 +10,6 @@ import { viewTitle } from "./viewtitle";
 
 export type HelpTab = "gs" | "gl";
 const [panel, setPanel] = createSignal<{ tab: HelpTab; q: string } | null>(null);
-export const helpPanel = panel;
 /** Open the panel on Getting started, or on the Glossary searched for `q`. */
 export const openHelpPanel = (tab: HelpTab, q = "") => setPanel({ tab, q });
 export const closeHelpPanel = () => setPanel(null);

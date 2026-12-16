@@ -17,6 +17,7 @@ from compsuite.drawings.sheet import Layout, Pen, Table, View, clamp_round
 TITLES = {"gad": "General arrangement", "section": "Cross-section", "rotor": "Rotor", "stator": "Stator (diaphragms and flow path)",
           "assembly": "Rotor-stator assembly", "impeller": "Impeller", "nozzles": "Nozzle schedule"}
 PAGE_TITLES = {"rotor": ["Rotor assembly", "Shaft"]}
+TITLES_TYPES = {"stator": "Stator (suction cover, volute)", "assembly": "Rotor-stator assembly"}     # overhung and integrally geared
 CODES = {"gad": "GA-001", "section": "XS-001", "rotor": "RT-001", "stator": "ST-001", "assembly": "AS-001", "impeller": "IM-001",
          "nozzles": "NZ-001"}
 
@@ -40,6 +41,7 @@ class M:
         self.speed = res["sizing"]["speed_rpm"]
         if pinion:                                             # one pinion of an integrally geared machine
             g["outline"] = pinion["outline"]
+            g["_gas_path"] = pinion.get("_gas_path")
             g["stages"] = [s for s in g["stages"] if s.get("pinion") == pinion["pinion"]]
             g["rotor_model"] = pinion["rotor_model"]
             self.speed = pinion["speed_rpm"]
@@ -303,16 +305,39 @@ def pages(m: M, kind: str) -> list:
         return [lambda m, first, page: D.impeller_sheet(m, first, page)] * len(D.impeller_groups(m))
     if kind == "nozzles":
         return one(nozzles)
-    if kind == "assembly":
-        return [_per_pinion(D.assembly)] * len(m.g["pinions"]) if mt == "integrally_geared" else one(D.assembly)
+    if kind == "assembly" and mt == "between_bearing":
+        return one(D.assembly)
     if mt == "between_bearing":
         return {"gad": one(gad), "section": one(D.section), "rotor": one(D.rotor_assembly) + one(D.shaft_drawing),
                 "stator": one(D.stator_bb)}[kind]
+    from compsuite.drawings import geared_detail as G
     from compsuite.drawings import views_types as VT
+    if mt == "overhung":
+        return {"gad": one(VT.oh_gad), "section": one(D.section), "rotor": one(D.rotor_assembly) + one(D.shaft_drawing),
+                "stator": one(G.stator), "assembly": one(G.assembly)}[kind]
+    pin = lambda fn: [_per_pinion(fn)] * len(m.g["pinions"])                                # noqa: E731
+    if kind == "gad":
+        return one(VT.ig_gad)
+    if kind == "section":                     # gearbox arrangement, then one longitudinal section per pinion
+        return one(G.gearbox) + [lambda m, first, page: D.section(M(m.p, m.res, m.g["pinions"][page - 1]), first)] * len(m.g["pinions"])
+    if kind == "rotor":                       # per pinion: rotor assembly, shaft
+        return [lambda m, first, page: (D.rotor_assembly if page % 2 == 0 else D.shaft_drawing)(M(m.p, m.res, m.g["pinions"][page // 2]), first)] \
+            * (2 * len(m.g["pinions"]))
+    return pin({"stator": G.stator, "assembly": G.assembly}[kind])
+
+
+def page_titles(m: M, kind: str) -> list | None:
+    """Titles of the pages of one drawing kind where they differ from the drawing title (None: the drawing title)."""
+    mt = m.g.get("machine_type", "between_bearing")
+    if kind == "rotor" and mt != "integrally_geared":
+        return PAGE_TITLES["rotor"]
+    if mt != "integrally_geared":
+        return None
+    pins = [p["pinion"] for p in m.g["pinions"]]
     if kind == "section":
-        return one(D.sections_by_rotor)
-    if kind == "rotor" and mt == "overhung":
-        return one(D.rotor_assembly) + one(D.shaft_drawing)
+        return ["Gearbox arrangement"] + [f"Pinion {k} cross-section" for k in pins]
     if kind == "rotor":
-        return one(VT.ig_rotor) + [lambda m, first, page: D.shaft_drawing(M(m.p, m.res, m.g["pinions"][page - 1]), first)] * len(m.g["pinions"])
-    return one(VT.BUILD[mt][kind])
+        return [t for k in pins for t in (f"Pinion {k} rotor assembly", f"Pinion {k} shaft")]
+    if kind in ("stator", "assembly"):
+        return [f"Pinion {k} {'stator' if kind == 'stator' else 'rotor-stator assembly'}" for k in pins]
+    return None

@@ -8,7 +8,7 @@ import { Register } from "../components/Calc";
 import { safeName, saveBlob } from "../files";
 import { AnalysisBanner, ProvisionalBanner } from "../workflow";
 import { DrawingSet, TitleBlock } from "./drawingset";
-import { checksFor, pageTab, Trace, type Ctx } from "./common";
+import { checksFor, Trace, useAskedTab, type Ctx } from "./common";
 import { CheckBar, EmptyState, Field, Fold, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Skeleton, SplitLayout, kfmt, usePageTab } from "../kit/kit";
 import { KvTable, StatusMark } from "./kc3";
 
@@ -394,7 +394,8 @@ export function DrawingsPage(c: Ctx) {
   const model = useMemo(() => (gv?.outline?.length ? buildModel(gv) : null), [gv]);
   const tabs = [{ id: "drawings", label: "Drawings" }, { id: "section", label: "Cross-section & inputs" }, { id: "model3d", label: "3D model" },
     { id: "dims", label: "Dimensions & masses" }, { id: "titleblock", label: "Title block & templates" }, { id: "how", label: "How it is calculated" }];
-  if (pageTab.next === "inputs" || pageTab.next === "checks") pageTab.next = "section";   // Setup opens the geometry inputs
+  const ask = useAskedTab();
+  if (ask.next === "inputs" || ask.next === "checks") ask.next = "section";   // Setup opens the geometry inputs
   const [tab, setTab] = usePageTab("drawings", tabs);
   const gChecks: Json[] = g?.checks ?? [];
   const fromList = checksFor(c.results, ["drawings"]);

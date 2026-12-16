@@ -3,6 +3,17 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.4 - 2026-12-16
+- **Much faster**: a full run of a large two-bundle project takes about 8 s instead of about 60 s – vectorised bearing film forces with a coefficient cache, one stacked solve for the unbalance response, a faster impeller FEA and a closed-form equation of state; pages load on demand (start-up code 1064 kB → 403 kB) and print previews build several pages at once. Results are unchanged (checked against the 0.7.3 values)
+- **Layout fixed**: panels no longer overlap or squash on laptop screens; charts keep their height, headers wrap, footers stay at the bottom – checked on every view at 1366×768
+- **Gas per case and per section**: each operating case can carry its own gas; in a bundle every section uses its own gas and mass flow (after a knockout or side stream); a maximum case without a composition takes the gas of the closest molecular weight; bundle summaries in the Case book
+- **Anti-surge recycle**: a case left of the control line runs on the control line with the recycle flow, the machine flow and the power at that flow; control margin per section from the bundle, the vendor's recycle cases or the design basis; one loop per section or one around the bundle
+- **Envelope over all cases**: materials use the hottest, coldest, highest-pressure and sourest case; seal leakage and the balance piston are checked for the worst case, which is named
+- **Seals**: the seal layout follows the rotor (no interstage seal behind the last impeller of a section, division wall on back-to-back rotors, none on overhung or integrally geared rotors); side-cavity pressures from the core rotation; flow direction worked out, and reversed flows reported
+- **CFD-lite**: real-gas sound speed, mass and convergence checks, wall roughness input, and a grid study (GCI on three grids) on the first and last impeller of each section; runs in every full run
+- **Drawings**: parts refitted after the analysis; an overhung / integrally geared detail drawing; the bull gear and pinions are sized from the pitch-line speed and the volute spacing
+- Removed old unused pages and styles; fixed chart titles and the page tab of print previews
+
 ## 0.7.3 - 2026-12-15
 - **Every page in the new look**: Import, Case book, All cases, Thermo, Datasheet, CFD-lite, Optimise, Verify, Materials, Impeller FEA, Rotor, Bearings, Lateral, Torsional, Transients, Lube oil, Drawings, 3D model, Report, Shop tests, Run test and PTC 10 now use the 0.7.2 building blocks – header with run status, the page's own check bar, inputs left and results right, and a "How it is calculated" tab
 - **One report style – print preview** (File › Print, Ctrl+P, or Print preview on the Report page): the current view or the whole project on A4/A3 sheets, each with our title block and logo; a check summary with a utilisation bar per check; results tables and vector charts that never break across sheets; every calculation step as formula, the same formula with the numbers, and the result

@@ -197,7 +197,7 @@ export function BearingsSealsPage(c: Ctx) {
       { label: "Highest babbitt temperature", value: tb[1].babbitt_temperature_est_c, unit: "°C", nd: 0, state: tb[1].babbitt_temperature_est_c > bab ? "att" : "ok", sub: `${tb[0]} · screening · ≤ ${bab} °C` },
       { label: "Bearing power loss", value: rated.reduce((a, x) => a + x[1].power_loss_kw, 0), unit: "kW", nd: 1, sub: "journal bearings, total at MCS" },
       { label: "Residual thrust", value: k.rotor.thrust.residual_n / 1e3, unit: "kN", nd: 1, sub: `design load ${f(k.rotor.thrust.thrust_bearing_load_n / 1e3, 1)} kN` },
-      { label: "Balance piston leakage", value: seals.balance_piston.leakage_pct, unit: "%", nd: 2, state: st(seals.balance_piston.leakage_pct <= bpMax), sub: `limit ≤ ${bpMax} %` },
+      ...(seals.balance_piston.present !== false ? [{ label: "Balance piston leakage", value: seals.balance_piston.leakage_pct, unit: "%", nd: 2, state: st(seals.balance_piston.leakage_pct <= bpMax), sub: `limit ≤ ${bpMax} %` }] : []),
       ...(cond ? [{ label: "Superheat margin", value: cond.superheat_margin_c, unit: "Δ°C", nd: 1, state: st(!cond.heater_required), sub: cond.heater_required ? "seal gas heater required" : "no seal gas heater needed" }] : [])]} />
     <Chart title={`${co.label} coefficients against speed`} sub={`${bn} · direct xx, yy and cross-coupled xy, yx`} height={300}
         tools={<><Seg value={bn} items={names.map((n) => [n, n] as [string, string])} onChange={(v) => setBSel(names.indexOf(v))} label="Bearing" />
@@ -221,7 +221,8 @@ export function BearingsSealsPage(c: Ctx) {
     <ResultTable title="Labyrinths and aerodynamic cross-coupling" rows={seals.labyrinths} cols={colsOf([["Stage", (x) => String(x.stage)], ["Eye Ø mm", (x) => x.eye_diameter_mm, 0],
       ["Clearance mm", (x) => x.eye_clearance_mm, 3], ["Eye leak %", (x) => x.eye_leakage_pct, 2], ["Interstage kg/s", (x) => x.interstage_leakage_kg_s, 3],
       ["Wachel q MN/m", (x) => x.wachel_q_n_m / 1e6, 3]])}
-      foot={<span>Balance piston Ø {f(seals.balance_piston.diameter_mm, 0)} mm · leakage {f(seals.balance_piston.leakage_pct, 2)} % ·
+      foot={<span>{seals.balance_piston.present === false ? "No balance piston (impellers on shaft ends)" : <>Balance piston Ø {f(seals.balance_piston.diameter_mm, 0)} mm · leakage {f(seals.balance_piston.leakage_pct, 2)} %</>} ·
+        interstage seals only behind impellers followed by another of the same section ·
         total cross-coupling Qa {f(seals.total_wachel_q_n_m / 1e6, 2)} MN/m. Every seal with its clearance is on Seals &amp; clearances.</span>} />
     <ResultTable title="Shaft-end seals" sub={String(seals.end_seals.type).replace(/_/g, " ")} rows={cond ? [
       ["Seal pressure", seals.end_seals.seal_pressure_bara, "bar(a)", 2], ["Primary leakage per seal", seals.end_seals.primary_leakage_nm3_h_per_seal, "Nm³/h", 1],

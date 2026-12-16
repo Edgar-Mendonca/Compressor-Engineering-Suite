@@ -156,7 +156,9 @@ def _between_bearing(project, res: dict) -> dict:
         mid = 0.5 * (z0_in + z1_in)
         z0_in, z1_in = mid - g.casing_length_mm / 2 + t_head, mid + g.casing_length_mm / 2 - t_head
     z0, z1 = z0_in - t_head, z1_in + t_head
-    pH2 = (project.gas.components.get("H2", 0.0) / max(sum(project.gas.components.values()), 1e-9)) * p_des
+    # the highest hydrogen fraction of any case's gas (each case may carry its own) at the casing design pressure
+    y_h2 = max(g.components.get("H2", 0.0) / max(sum(g.components.values()), 1e-9) for g in [project.gas] + [c.gas for c in project.cases if c.gas])
+    pH2 = y_h2 * p_des
     ctype = g.casing_type
     if ctype == "auto":
         radial = bool(con and "radial" in (con.casing_split or ""))

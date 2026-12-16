@@ -89,12 +89,15 @@ def blocks(project: Project, run: dict) -> list[tuple]:
         mc = s["machine"]
         out.append(("p", f"Machine sized on {mc['design_case']}: {mc['stages']} impellers, {DS.show(mc['impeller_diameter_mm'], 'mm', u)} {DS.unit_label('mm', u)} impeller, "
                          f"{mc['speed_rpm']:,.0f} rpm design speed, tip speed {DS.show(mc['tip_speed_m_s'], 'm/s', u)} {DS.unit_label('m/s', u)}."))
-        heads = ["Case", "MW", f"Ps {DS.unit_label('bara', u)}", f"Ts {DS.unit_label('°C', u)}", f"Pd {DS.unit_label('bara', u)}", f"Flow {DS.unit_label('kg/h', u)}",
+        heads = ["Case", "MW", "k1", "Z1", f"Ps {DS.unit_label('bara', u)}", f"Ts {DS.unit_label('°C', u)}", f"Pd {DS.unit_label('bara', u)}", f"Flow {DS.unit_label('kg/h', u)}",
                  "Speed %", f"Head {DS.unit_label('kJ/kg', u)}", "ηp %", f"Power {DS.unit_label('kW', u)}", f"Td {DS.unit_label('°C', u)}", "Turndown %", "Status"]
-        out.append(("table", heads, [[c["case"], _n(c["mw"], 2), DS.show(c["suction_bara"], "bara", u), DS.show(c["suction_c"], "°C", u),
+        out.append(("table", heads, [[c["case"], _n(c["mw"], 2), _n(c.get("k1"), 3), _n(c.get("z1"), 3), DS.show(c["suction_bara"], "bara", u), DS.show(c["suction_c"], "°C", u),
                                       DS.show(c["discharge_req_bara"], "bara", u), DS.show(c["mass_flow_kg_h"], "kg/h", u), _n(c["speed_pct"]),
                                       DS.show(c["head_kj_kg"], "kJ/kg", u), _n(c["eta_p_pct"]), DS.show(c["power_kw"], "kW", u), DS.show(c["discharge_c"], "°C", u),
                                       _n(c["turndown_pct"]), "pass" if c["feasible"] else "fail"] for c in s["cases"]]))
+        for c in s["cases"]:
+            if c.get("gas_note"):
+                out.append(("p", f"{c['case']}: {c['gas_note']}."))
         cmp = [[c["case"], x["item"], DS.show(x["ours"], x["unit"], u), DS.show(x["vendor"], x["unit"], u),
                 "-" if x["diff"] is None else f"{x['diff']:+.1f} {x['diff_unit']}", f"±{x['limit']:g}", x["status"]] for c in s["cases"] for x in c["compare"]]
         if cmp:

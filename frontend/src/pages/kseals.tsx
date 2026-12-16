@@ -1,7 +1,7 @@
 // 0.7.2: Seals & clearances (view Seals, under Mechanical), built like mock-up 03-seals from the real results: the seal module
 // (labyrinth, balance piston and dry gas seal leakage, cross-coupling, seal gas conditioning) and the 0.7.1 geometry model's
 // clearance table (res.geometry.clearances) and parts (the rotor–stator section).
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { fmt, type Json } from "../api";
 import { Register } from "../components/Calc";
 import { cas, checksFor, sub, Trace, type Ctx } from "./common";
@@ -13,7 +13,7 @@ import { TargetFields } from "./kbasis";
 
 export type Seal = {
   id: string; name: string; type: string; part?: string; d?: number; teeth?: number; cDesign?: number; cMin?: number; cCold?: number;
-  pUp?: number; pDown?: number; leak?: number; share?: number; goes: string; path: "eye" | "inter" | "bp" | "end" | "dgs" | "sep"; status?: string;
+  pUp?: number; pDown?: number; leak?: number; share?: number; goes: string; path: "eye" | "inter" | "sec" | "bp" | "end" | "dgs" | "sep"; status?: string;
   leakText?: string; temp?: number;
 };
 
@@ -24,8 +24,12 @@ export function sealList(r: Json, k: Json): Seal[] {
   const se = k.seals;
   const m = se.leakage?.mass_flow_kg_s ?? r.sizing?.mass_flow_kg_s ?? 1;
   const rows: Json[] = r.geometry?.clearances ?? [];
-  const parts: Json[] = r.geometry?.parts ?? [];
-  const row = (loc: string) => rows.find((x) => x.location === loc);
+  // Integrally geared: every pinion has its own parts (tagged with the pinion) and its own clearance rows under the same names
+  // (listed pinion by pinion), so this casing takes its own parts and the n-th row of a repeated name.
+  const pin: number | undefined = k.pinion ?? undefined;
+  const parts: Json[] = (r.geometry?.parts ?? []).filter((p: Json) => pin == null || p.pinion == null || p.pinion === pin);
+  const nth = pin == null ? 0 : Math.max(0, (r.casings ?? []).filter((c: Json) => c.pinion != null).findIndex((c: Json) => c.pinion === pin));
+  const row = (loc: string) => { const m = rows.filter((x) => x.location === loc); return m[nth] ?? m[0]; };
   const part = (loc: string) => parts.find((p) => p.name === loc)?.id;
   const out: Seal[] = [];
   const add = (s: Omit<Seal, "id">) => out.push({ ...s, id: `S${out.length + 1}` });
@@ -33,29 +37,44 @@ export function sealList(r: Json, k: Json): Seal[] {
   se.labyrinths.forEach((l: Json) => {
     const n = l.stage;
     add({ name: `Eye seal ${n}`, type: "Labyrinth, stator teeth", teeth: l.teeth, d: l.eye_diameter_mm, cDesign: l.eye_clearance_mm, ...geo(`Eye labyrinth ${n}`),
-      pUp: l.eye_p_up_bara, pDown: l.eye_p_down_bara, leak: l.eye_leakage_kg_s, share: 100 * l.eye_leakage_kg_s / m, goes: "Recirculates in the stage", path: "eye", temp: l.gas_temperature_c });
+      pUp: l.eye_p_up_bara, pDown: l.eye_p_down_bara, leak: l.eye_leakage_kg_s, share: 100 * l.eye_leakage_kg_s / m,
+      goes: l.eye_reversed ? "Eye into the cover cavity (reversed)" : "Recirculates in the stage", path: "eye", temp: l.gas_temperature_c });
   });
-  se.labyrinths.forEach((l: Json) => {
+  // 0.7.4: an interstage (diaphragm shaft) seal only where one exists — not behind the last impeller of a section, none on
+  // overhung or integrally geared wheels. Its gas usually runs from the next eye back into the disc cavity (reversed).
+  se.labyrinths.filter((l: Json) => l.interstage_leakage_kg_s != null).forEach((l: Json) => {
     const n = l.stage;
-    const drawn = !!row(`Interstage labyrinth ${n}`);   // the last stage of a section faces the balance piston / end wall: no shaft seal in the geometry
-    add({ name: `Interstage ${n}`, type: drawn ? "Shaft labyrinth" : "Shaft labyrinth (seal module only, not in the geometry)", teeth: l.teeth, d: l.interstage_diameter_mm, cDesign: l.interstage_clearance_mm, ...geo(`Interstage labyrinth ${n}`),
-      pUp: l.interstage_p_up_bara, pDown: l.interstage_p_down_bara, leak: l.interstage_leakage_kg_s, share: 100 * l.interstage_leakage_kg_s / m, goes: "Bypasses a stage", path: "inter", temp: l.gas_temperature_c });
+    add({ name: `Interstage ${n}`, type: "Shaft labyrinth", teeth: l.teeth, d: l.interstage_diameter_mm, cDesign: l.interstage_clearance_mm, ...geo(`Interstage labyrinth ${n}`),
+      pUp: l.interstage_p_up_bara, pDown: l.interstage_p_down_bara, leak: l.interstage_leakage_kg_s, share: 100 * l.interstage_leakage_kg_s / m,
+      goes: l.interstage_reversed ? `From eye ${l.next_stage} round diffuser ${n} (reversed)` : `Bypasses the stator of stage ${n}`, path: "inter",
+      temp: l.interstage_reversed ? undefined : l.gas_temperature_c });
+  });
+  (se.section_seals ?? []).forEach((x: Json) => {
+    add({ name: x.name, type: x.geometry_name ? "Labyrinth, between sections" : "Labyrinth, between sections (not drawn in the geometry model)", teeth: x.teeth, d: x.diameter_mm,
+      cDesign: x.clearance_mm, ...(x.geometry_name ? geo(x.geometry_name) : {}), pUp: x.p_up_bara, pDown: x.p_down_bara, leak: x.leakage_kg_s, share: x.leakage_pct,
+      goes: x.goes, path: "sec", temp: x.gas_temperature_c });
   });
   const bp = se.balance_piston;
-  add({ name: "Balance piston", type: `Labyrinth, ${bp.teeth ?? ""} teeth`.replace(", teeth", ""), teeth: bp.teeth, d: bp.diameter_mm, cDesign: bp.clearance_mm, ...geo("Balance piston labyrinth"),
-    pUp: bp.p_up_bara, pDown: bp.p_down_bara, leak: bp.mass_flow_kg_s, share: bp.leakage_pct, goes: "Back to suction", path: "bp", temp: bp.gas_temperature_c });
+  if (bp.present !== false)
+    add({ name: "Balance piston", type: `Labyrinth, ${bp.teeth ?? ""} teeth`.replace(", teeth", ""), teeth: bp.teeth, d: bp.diameter_mm, cDesign: bp.clearance_mm, ...geo("Balance piston labyrinth"),
+      pUp: bp.p_up_bara, pDown: bp.p_down_bara, leak: bp.mass_flow_kg_s, share: bp.leakage_pct, goes: "Back to suction", path: "bp", temp: bp.gas_temperature_c });
   const e = se.end_seals ?? {};
-  for (const side of ["DE", "NDE"]) {
+  // End seals as the geometry model has them: DE and NDE between bearings, DE only overhung, left / right on a pinion.
+  const sideOf = (n: string) => /^(?:Process-side labyrinth|Shaft end labyrinth|Dry gas seal|Separation seal) (\S+)/.exec(n)?.[1];
+  const sides = [...new Set(parts.map((p) => sideOf(p.name)).filter((x): x is string => !!x))];
+  for (const side of sides.length ? sides : ["DE", "NDE"]) {
     if (e.type?.startsWith("dry_gas")) {
       add({ name: `Process-side labyrinth ${side}`, type: "Labyrinth, seal gas inward", ...geo(`Process-side labyrinth ${side}`), pUp: undefined, pDown: e.seal_pressure_bara,
         leak: e.process_labyrinth_flow_kg_s_per_seal, share: 100 * (e.process_labyrinth_flow_kg_s_per_seal ?? 0) / m, goes: "Seal gas into the process", path: "end" });
-      add({ name: `Dry gas seal ${side}`, type: `${END[e.type] ?? e.type}, primary`, part: part(`Dry gas seal ${side} (tandem)`) ?? parts.find((p) => p.id === `dgs-${side}`)?.id,
+      add({ name: `Dry gas seal ${side}`, type: `${END[e.type] ?? e.type}, primary`, part: parts.find((p) => p.name.startsWith(`Dry gas seal ${side} (`))?.id ?? parts.find((p) => p.id === `dgs-${side}`)?.id,
         pUp: e.seal_pressure_bara, pDown: undefined, leak: undefined, leakText: `${fmt(e.primary_leakage_nm3_h_per_seal, 2)} Nm³/h`, goes: "Primary vent to flare", path: "dgs" });
       add({ name: `Separation seal ${side}`, type: "Seal ring (barrier gas)", ...geo(`Separation seal ${side}`), goes: "Separation gas to vent", path: "sep" });
-    } else add({ name: `Shaft-end seal ${side}`, type: END[e.type] ?? String(e.type ?? "–"), goes: "–", path: "end" });
+    } else add({ name: `Shaft-end seal ${side}`, type: END[e.type] ?? String(e.type ?? "–"), ...geo(`Shaft end labyrinth ${side}`), goes: "–", path: "end" });
   }
   return out;
 }
+/** Keeps a block at its content height inside a flex column (.kscroll shrinks its children, which clipped the tables to one row). */
+const Keep = ({ children }: { children: ReactNode }) => <div style={{ flex: "none", minWidth: 0 }}>{children}</div>;
 const sealMark = (s: Seal): Mark => (s.status === "fail" ? "fail" : s.cDesign != null && s.cMin != null && s.cDesign < s.cMin ? "fail" : s.status ? "ok" : undefined);
 
 /** The upper half of the meridional section from the geometry model's parts, to scale; seals clickable. */
@@ -142,14 +161,15 @@ export function SealsPage(c: Ctx) {
 
   const paths = [
     { n: "Eye seals", ids: seals.filter((x) => x.path === "eye"), goes: "Recirculates in the stage" },
-    { n: "Interstage seals", ids: seals.filter((x) => x.path === "inter"), goes: "Bypasses a stage" },
+    { n: "Interstage seals", ids: seals.filter((x) => x.path === "inter"), goes: lk?.reversed?.some((q: string) => q.startsWith("Interstage")) ? "Next eye → disc cavity → diffuser (reversed)" : "Bypasses a stator" },
+    ...seals.filter((x) => x.path === "sec").map((x) => ({ n: x.name, ids: [x], goes: x.goes })),
     { n: "Balance piston", ids: seals.filter((x) => x.path === "bp"), goes: "Back to suction" },
-  ].map((p) => ({ ...p, leak: p.ids.reduce((a, x) => a + (x.leak ?? 0), 0) })).map((p) => ({ ...p, share: 100 * p.leak / m, range: p.ids.length > 1 ? `${p.ids[0].id}–${p.ids[p.ids.length - 1].id}` : p.ids[0]?.id ?? "" }));
+  ].filter((p) => p.ids.length).map((p) => ({ ...p, leak: p.ids.reduce((a, x) => a + (x.leak ?? 0), 0) })).map((p) => ({ ...p, share: 100 * p.leak / m, range: p.ids.length > 1 ? `${p.ids[0].id}–${p.ids[p.ids.length - 1].id}` : p.ids[0]?.id ?? "" }));
   const maxShare = Math.max(...paths.map((p) => p.share), 0.001);
   const leakPanel = (
     <ResultTable testid="seal-leakage" title={`Leakage at ${c.project.cases?.find((x: Json) => x.is_design)?.name ?? "the design case"}`} sub={`ṁ = ${show(m, "kg/s", sys, 2).join(" ")}`}
       rows={[...paths, ...(end.type?.startsWith("dry_gas") ? [{ n: "Dry gas seals", range: "DE + NDE", leakText: `${fmt(end.primary_vent_total_nm3_h, 1)} Nm³/h`, goes: "Primary vent to flare" }] : [])]}
-      mark={(p) => (p.n === "Eye seals" || p.n === "Interstage seals" ? leakMark : p.n === "Balance piston" ? markOf(checksFor(r, ["seals"]).find((i) => i.check.startsWith("Balance piston"))?.status) : "ok")}
+      mark={(p) => (p.n === "Eye seals" || p.n === "Interstage seals" ? leakMark : p.n === "Balance piston" || p.n === "Division wall" ? markOf(checksFor(r, ["seals"]).find((i) => i.check.startsWith(p.n))?.status) : "ok")}
       cols={[{ key: "n", label: "Path", get: (p) => `${p.n}${p.range ? ` ${p.range}` : ""}`, text: true },
         { key: "m", label: "ṁ", sym: "L", get: (p) => (p.leak != null ? p.leak * 1e3 : p.leakText), unit: "g/s", nd: 0 },
         { key: "s", label: "Share", get: (p) => (p.share != null ? p.share : "–"), unit: "%", nd: 2 },
@@ -163,7 +183,7 @@ export function SealsPage(c: Ctx) {
       {s && <Fold id="sel" title={`Selected seal · ${s.id} ${s.name}`} help="k-seal" meta={foldMeta(sealMark(s) === "ok" ? 1 : 0, sealMark(s) === "att" ? 1 : 0, sealMark(s) === "fail" ? 1 : 0)}>
         <Field label="Seal" value={s.id} options={seals.map((x) => [x.id, `${x.id} · ${x.name}`])} onChange={(v) => setSel(String(v))} />
         <Field label="Type" value={s.type} kind="text" calc wide />
-        <Field label="Seal diameter" sym="D" value={s.d ?? null} unit="mm" nd={1} calc hint={s.path === "eye" ? "1.05 × impeller eye" : s.path === "inter" ? "Impeller hub" : "Geometry model"} />
+        <Field label="Seal diameter" sym="D" value={s.d ?? null} unit="mm" nd={1} calc hint={s.path === "eye" ? "1.05 × impeller eye" : s.path === "inter" ? "Impeller hub land" : s.path === "sec" ? "Sleeve / hub land, as drawn" : "Geometry model"} />
         {s.teeth != null && <Field label="Teeth" sym="z" value={s.teeth} unit="-" nd={0} calc hint="Seals group below" />}
         <Field label="Radial clearance" sym="c" value={s.cDesign ?? null} unit="mm" nd={3} calc hint={sd.labyrinth_clearance_mm ? "Set in the Seals group" : "Design rule (0.0025 D + 0.1 mm) / 2"}
           state={sealMark(s) === "fail" ? "error" : undefined} msg={sealMark(s) === "fail" ? "Measured clearance differs from the design value or is below the minimum." : undefined} />
@@ -197,36 +217,37 @@ export function SealsPage(c: Ctx) {
   const kpis = <KpiStrip items={[
     { label: "Eye + interstage leakage", value: lk?.eye_interstage_kg_s, unit: "kg/s", nd: 2, state: leakMark === "ok" ? undefined : leakMark === "att" ? "att" : "fail" },
     { label: "Worst stage, share of flow", value: lk?.eye_interstage_pct, unit: "%", nd: 2, state: leakMark === "ok" ? "ok" : leakMark === "att" ? "att" : "fail", sub: `limit ${fmt(limit, 1)} %` },
-    { label: "Balance piston", value: se.balance_piston.leakage_pct, unit: "%", nd: 2, sub: `limit ${fmt(c.project.criteria?.seal_balance_piston_leakage_max_pct ?? 3, 1)} %` },
+    ...(se.balance_piston.present !== false ? [{ label: "Balance piston", value: se.balance_piston.leakage_pct, unit: "%", nd: 2, sub: `limit ${fmt(c.project.criteria?.seal_balance_piston_leakage_max_pct ?? 3, 1)} %` }] : []),
     { label: "Internal recirculation", value: se.internal_recirculation_kg_s, unit: "kg/s", nd: 2 },
     { label: "Cross-coupling Qa", value: se.total_wachel_q_n_m / 1e6, unit: "MN/m", nd: 2, calc: "Total Qa" }]} />;
 
   const body = () => {
     if (tab === "clr") return <SplitLayout page="seals" left={inputs} right={<>
-      {clrTable}
-      <Panel title="Rotor–stator section" sub={`${s?.id ?? ""} selected · click a seal to select it`}
+      <Keep>{clrTable}</Keep>
+      <Keep><Panel title="Rotor–stator section" sub={`${s?.id ?? ""} selected · click a seal to select it`}
         tools={<span className="klgd" style={{ marginLeft: 0 }}><span className="li" style={{ ["--c" as string]: "var(--c1)" }}><i className="sw bd" />Rotor</span>
           <span className="li" style={{ ["--c" as string]: "var(--line3)" }}><i className="sw bd" />Stator</span><span className="li" style={{ ["--c" as string]: "var(--c4)" }}><i className="sw bd" />Seals</span></span>}>
-        <div className="ksec" data-testid="seal-section"><Section r={r} seals={seals} sel={s?.id ?? ""} onSel={setSel} /></div></Panel>
-      <div className="krow"><div style={{ display: "flex", flexDirection: "column", gap: 12, flex: "0 1 46%" }}>{kpis}</div>{leakPanel}</div>
+        <div className="ksec" data-testid="seal-section"><Section r={r} seals={seals} sel={s?.id ?? ""} onSel={setSel} /></div></Panel></Keep>
+      <div className="krow" style={{ flex: "none" }}><div style={{ display: "flex", flexDirection: "column", gap: 12, flex: "0 1 46%" }}>{kpis}</div>{leakPanel}</div>
     </>} />;
-    if (tab === "leak") return <div className="kscroll">{kpis}{leakPanel}
-      <ResultTable title="Leakage per stage" sub="Eye and interstage labyrinths" rows={se.labyrinths} cols={[
+    if (tab === "leak") return <div className="kscroll"><Keep>{kpis}</Keep><Keep>{leakPanel}</Keep>
+      <Keep><ResultTable title="Leakage per stage" sub="Eye and interstage labyrinths" rows={se.labyrinths} cols={[
         { key: "s", label: "Stage", get: (l) => String(l.stage), text: true }, { key: "ed", label: "Eye seal", sym: "D", get: (l) => l.eye_diameter_mm, unit: "mm", nd: 1 },
         { key: "ec", label: "Eye", sym: "c", get: (l) => l.eye_clearance_mm, unit: "mm", nd: 3, calc: "Clearance mm" }, { key: "el", label: "Eye leakage", get: (l) => l.eye_leakage_kg_s, unit: "kg/s", nd: 3 },
         { key: "ep", label: "Eye", get: (l) => l.eye_leakage_pct, unit: "%", nd: 2, calc: "Eye leak %" }, { key: "id", label: "Interstage", sym: "D", get: (l) => l.interstage_diameter_mm, unit: "mm", nd: 1 },
         { key: "ic", label: "Interstage", sym: "c", get: (l) => l.interstage_clearance_mm, unit: "mm", nd: 3 }, { key: "il", label: "Interstage leakage", get: (l) => l.interstage_leakage_kg_s, unit: "kg/s", nd: 3, calc: "Interstage kg/s" },
         { key: "ip", label: "Interstage", get: (l) => l.interstage_leakage_pct, unit: "%", nd: 2 }]}
-        foot={<span>Eye seal upstream pressure = stage inlet + 60 % of the stage rise (shroud side); interstage from stage outlet to inlet.</span>} />
-      <ChartFrame title="Leakage by stage" sub="Share of the compressor mass flow" height={260}
+        foot={<span>Side cavities turn at K = {fmt(lk?.core_rotation ?? 0.5, 2)} ω: pressure falls inward from the impeller-exit static pressure. Eye seal: cover cavity at the seal radius to the eye static pressure.
+          Interstage: disc cavity at the hub land to the next eye{lk?.reversed?.length ? ` — reversed (next eye higher) at ${lk.reversed.join(", ")}` : ""}. The last impeller of a section has no interstage seal.</span>} /></Keep>
+      <Keep><ChartFrame title="Leakage by stage" sub="Share of the compressor mass flow" height={260}
         legend={[{ label: "Eye seal", color: "#0072B2", kind: "point" }, { label: "Interstage", color: "#D55E00", kind: "point" }]}
         data={[{ x: se.labyrinths.map((l: Json) => l.stage), y: se.labyrinths.map((l: Json) => l.eye_leakage_pct), name: "Eye seal", mode: "lines+markers", line: { color: "#0072B2" } },
           { x: se.labyrinths.map((l: Json) => l.stage), y: se.labyrinths.map((l: Json) => l.interstage_leakage_pct), name: "Interstage", mode: "lines+markers", line: { color: "#D55E00" } }]}
-        layout={{ xaxis: { title: "Stage [–]" }, yaxis: { title: "Leakage share [% of ṁ]" } }} /></div>;
+        layout={{ xaxis: { title: "Stage [–]" }, yaxis: { title: "Leakage share [% of ṁ]" } }} /></Keep></div>;
     if (tab === "rd") return <div className="kscroll">
-      <ResultTable title="Aerodynamic cross-coupling per stage" sub="Modified Wachel, Bc = 3 (API 617 Level I)" rows={se.labyrinths} cols={[
+      <Keep><ResultTable title="Aerodynamic cross-coupling per stage" sub="Modified Wachel, Bc = 3 (API 617 Level I)" rows={se.labyrinths} cols={[
         { key: "s", label: "Stage", get: (l) => String(l.stage), text: true }, { key: "q", label: "Cross-coupled stiffness", sym: "q", get: (l) => l.wachel_q_n_m / 1e6, unit: "MN/m", nd: 3, calc: "Wachel q MN/m" }]}
-        foot={<span>Total Qa = Σq + user seal cross-coupling ({fmt(sd.seal_cross_coupling_n_m / 1e6, 2)} MN/m) = {fmt(se.total_wachel_q_n_m / 1e6, 2)} MN/m; it feeds the Level I stability on Lateral.</span>} />
+        foot={<span>Total Qa = Σq + user seal cross-coupling ({fmt(sd.seal_cross_coupling_n_m / 1e6, 2)} MN/m) = {fmt(se.total_wachel_q_n_m / 1e6, 2)} MN/m; it feeds the Level I stability on Lateral.</span>} /></Keep>
       <ResultTable title="Swirl and seal settings" rows={[sd]} cols={[{ key: "p", label: "Pre-swirl ratio", get: (x) => x.pre_swirl_ratio, nd: 2 },
         { key: "b", label: "Swirl brakes, eye seals", get: (x) => (x.swirl_brakes ? "yes" : "no"), text: true }, { key: "bp", label: "Swirl brake, balance piston", get: (x) => (x.balance_piston_swirl_brake ? "yes" : "no"), text: true }]} /></div>;
     if (tab === "dgs") return <div className="kscroll">

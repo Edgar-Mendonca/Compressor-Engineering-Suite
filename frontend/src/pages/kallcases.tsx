@@ -3,9 +3,9 @@
 // cases and the datasheet helpers are allcases.tsx.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, downloadCasebookReport, fmt, type Json } from "../api";
-import { SERIES } from "../components/Plot";
+import { SERIES, type PlotNear } from "../components/Plot";
 import type { Ctx } from "./common";
-import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Skeleton, SplitLayout,
+import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Readout, Skeleton, SplitLayout,
   usePageTab, type Col, type Mark } from "../kit/kit";
 import { KActs, KBox, KBusy, KNote, textChecks } from "./kc1";
 import { EMPTY_DS, SI_UNITS, STD, VendorCell, caseLabel, nextTab, parseNum, picked, secLabel, showNum, slug, useRunAll } from "./allcases";
@@ -43,6 +43,7 @@ export function AllCasesPage(c: Nav) {
   const [sec, setSecState] = useState(picked.sec);
   const [view, setView] = useState("");          // "" = combined map of the design case, else a case name
   const [onlyDiff, setOnlyDiff] = useState(false);
+  const [chkBundle, setChkBundle] = useState("");   // "" = every bundle, else a bundle index
   const [initial] = useState(() => { const t = nextTab.allcases; nextTab.allcases = ""; return t || undefined; });
   const setSec = (i: number) => { picked.sec = i; picked.kase = ""; setSecState(i); setView(""); };
   const res = ra.res;
@@ -69,6 +70,8 @@ export function AllCasesPage(c: Nav) {
   const bu: Json = (res.bundles ?? []).find((x: Json) => x.bundle_index === s?.bundle_index);
   const bm = bu?.machine;
   const design = s.cases.find((r: Json) => r.is_design) ?? s.cases[0];
+  const allBundles: Json[] = res.bundles ?? [];
+  const firstSec = (bi: number) => Math.max(0, sections.findIndex((x) => x.bundle_index === bi));
 
   const inputs = (
     <InputsPanel page="allcases">
@@ -92,7 +95,9 @@ export function AllCasesPage(c: Nav) {
         <KActs><button className="kbtn" onClick={() => c.open("cases")}>EDIT ON CASE BOOK ›</button></KActs>
       </Fold>
       <Fold id="curves" title="Curves" help="c1-ac-curves">
-        <Field label="Map shown" value={view} options={[["", `All cases on the design case map (${design?.case ?? ""})`], ...s.cases.map((r: Json) => [r.case, `${r.case}: its own map`] as [string, string])]}
+        <Field label="Map shown" value={view} options={[["", `All cases on the design case map (${design?.case ?? ""})`],
+          ...(allBundles.length > 1 ? [["__bundles", `Every bundle side by side (${s.section})`] as [string, string]] : []),
+          ...s.cases.map((r: Json) => [r.case, `${r.case}: its own map`] as [string, string])]}
           onChange={(v) => { setView(String(v)); setTab("curves"); }} />
       </Fold>
       <Fold id="vendor" title="Vendor comparison" help="c1-ac-vendor" meta={sm.compared ? foldMeta(sm.within, sm.compared - sm.within) : <span>none</span>}>
@@ -103,7 +108,23 @@ export function AllCasesPage(c: Nav) {
   );
 
   const caseMark = (r: Json): Mark => (r.feasible ? "ok" : "fail");
-  const results = () => <>
+  const bundleTable = allBundles.length > 1 ? <ResultTable testid="ac-bundles" title="Bundles side by side" sub="each bundle is its own machine with its own cases · click to show it"
+    rows={allBundles} sel={(x) => x.bundle_index === s.bundle_index} onRow={(x) => setSec(firstSec(x.bundle_index))} csvName="bundles"
+    mark={(x) => (x.summary && x.summary.feasible === x.summary.cases && !x.summary.skipped ? "ok" : "fail")}
+    cols={[{ key: "b", label: "Bundle", get: (x) => x.bundle, text: true },
+      { key: "m", label: "Machine", get: (x) => x.machine?.configuration?.replace(`${x.bundle}: `, "") ?? (x.notes ?? []).join(" ") ?? "–", text: true, cls: () => "wrapc" },
+      { key: "n", label: "Rated speed", sym: "N", get: (x) => x.machine?.speed_rpm, unit: "rpm", nd: 0 },
+      { key: "d", label: "Impeller", sym: "D₂", get: (x) => (x.machine?.impeller_diameter_m == null ? null : x.machine.impeller_diameter_m * 1e3), unit: "mm", nd: 0 },
+      { key: "c", label: "Cases feasible", get: (x) => (x.summary ? `${x.summary.feasible} / ${x.summary.cases}` : "–"), text: true },
+      { key: "mw", label: "Molar mass", sym: "M", get: (x) => (x.summary?.mw_min == null ? "–" : `${fmt(x.summary.mw_min, 2)} – ${fmt(x.summary.mw_max, 2)}`), unit: "kg/kmol", text: true },
+      { key: "p", label: "Highest total power", sym: "P", get: (x) => x.summary?.max_power_kw, unit: "kW", nd: 0 },
+      { key: "s", label: "Highest speed", get: (x) => x.summary?.max_speed_rpm, unit: "rpm", nd: 0 },
+      { key: "v", label: "Vendor within limits", get: (x) => (x.summary?.compared ? `${x.summary.within} / ${x.summary.compared}` : "–"), text: true },
+      { key: "g", label: "Inherited gas", get: (x) => (x.summary?.inherited_gas?.length ? x.summary.inherited_gas.join(", ") : "–"), text: true, cls: () => "wrapc" }]}
+    foot={<span>Each bundle is sized or rated on its own design case and runs only its own cases. Molar mass is the range over every case and section of the bundle.
+      “Inherited gas”: cases without a gas analysis on the datasheet, run with the composition of a base case of the same bundle (see the case's note).</span>} /> : null;
+  const results = () => <div className="ac-stack" style={{ display: "flex", flexDirection: "column", gap: 12, flex: "none" }}>
+    {bundleTable}
     <KpiStrip items={[
       { label: "Cases feasible", value: `${sm.feasible} / ${sm.cases}`, sub: sm.skipped ? `${sm.skipped} not run (missing values)` : `${sm.sections} sections`,
         state: sm.feasible === sm.cases && !sm.skipped ? "ok" : "fail", calc: "" },
@@ -120,7 +141,9 @@ export function AllCasesPage(c: Nav) {
     {s?.skipped?.length ? <KNote kind="att">Not run in {secLabel(s)}: {s.skipped.map((k: Json) => `${k.case} (missing ${k.missing.join(", ")})`).join(" · ")}. Fill the missing values on the Case book.</KNote> : null}
     {s.cases.length ? <ResultTable testid="ac-cases" title={`Cases · ${secLabel(s)}`} sub={m ? `${m.stages} of ${m.impellers_total ?? m.stages} impellers · ψ ${fmt(m.psi, 2)}` : undefined}
       rows={s.cases} mark={caseMark} sel={(r) => !!r.is_design && r.feasible} csvName={`cases_${secLabel(s)}`}
-      cols={[{ key: "c", label: "Case", get: (r) => caseLabel(r), text: true }, { key: "mw", label: "Molar mass", sym: "M", get: (r) => r.mw, unit: "kg/kmol", nd: 2 },
+      cols={[{ key: "c", label: "Case", get: (r) => `${caseLabel(r)}${r.gas_note ? " · inherited gas" : ""}`, text: true },
+        { key: "mw", label: "Molar mass", sym: "M", get: (r) => r.mw, unit: "kg/kmol", nd: 2 },
+        { key: "k1", label: "Suction", sym: "k₁", get: (r) => r.k1, nd: 3 }, { key: "z1", label: "Suction", sym: "Z₁", get: (r) => r.z1, nd: 4 },
         { key: "ps", label: "Suction", sym: "p₁", get: (r) => r.suction_bara, unit: "bar(a)", nd: 2 }, { key: "ts", label: "Suction", sym: "T₁", get: (r) => r.suction_c, unit: "°C", nd: 1 },
         { key: "pd", label: "Discharge", sym: "p₂", get: (r) => r.discharge_bara ?? r.discharge_req_bara, unit: "bar(a)", nd: 2 },
         { key: "m", label: "Mass flow", sym: "ṁ", get: (r) => r.mass_flow_kg_h, unit: "kg/h", nd: 0 }, { key: "n", label: "Speed", get: (r) => r.speed_pct, unit: "%", nd: 1 },
@@ -128,17 +151,44 @@ export function AllCasesPage(c: Nav) {
         { key: "x", label: "Excess pressure", sym: "Δp", get: (r) => r.excess_bar ?? "–", unit: "bar", nd: 2 },
         { key: "h", label: "Head", sym: "Hp", get: (r) => r.head_kj_kg, unit: "kJ/kg", nd: 1 }, { key: "e", label: "", sym: "ηp", get: (r) => r.eta_p_pct, unit: "%", nd: 1 },
         { key: "p", label: "Shaft power", sym: "P", get: (r) => r.power_kw, unit: "kW", nd: 0 }, { key: "td", label: "Discharge", sym: "T₂", get: (r) => r.discharge_c, unit: "°C", nd: 1 },
-        { key: "tu", label: "Turndown", get: (r) => r.turndown_pct, unit: "%", nd: 1 }, { key: "rc", label: "Recycle", get: (r) => r.recycle_kg_h, unit: "kg/h", nd: 0 },
+        { key: "tu", label: "Turndown", get: (r) => r.turndown_pct, unit: "%", nd: 1 },
+        { key: "cl", label: "Control line", get: (r) => (r.recycle_kg_h > 1 ? r.control_margin_pct : null), unit: "%", nd: 1 },
+        { key: "rc", label: "Recycle", get: (r) => r.recycle_kg_h, unit: "kg/h", nd: 0 },
+        { key: "rv", label: "Vendor recycle", get: (r) => r.vendor?.recycle_flow_kg_h ?? null, unit: "kg/h", nd: 0 },
+        { key: "nf", label: "Net flow", get: (r) => r.net_flow_kg_h, unit: "kg/h", nd: 0 },
         { key: "s", label: "Status", get: (r) => (r.feasible ? "Feasible" : "Not feasible"), text: true }]}
-      foot={<><span>p₂ is the discharge pressure reached (the required one when the case was not solved). “Set by this section” says whether this section sets the bundle speed
+      foot={<><span>M, k₁ = cp/cv and Z₁ are those of the case's own gas at its suction (real-gas model); a case without a gas analysis inherits the composition of a
+        base case of the same bundle and says so in its note. p₂ is the discharge pressure reached (the required one when the case was not solved). “Set by this section” says whether this section sets the bundle speed
         (otherwise the speed it would need alone). Excess pressure is what a section run at the higher bundle speed throttles off. Turndown is the flow margin to surge at the case's
-        speed; recycle is the flow added by the anti-surge valve to stay on the control line. The design case is highlighted.</span>
+        speed; left of the anti-surge control line the machine runs on the line (control line: the vendor's turndown in its recycle cases, else the
+        design basis) and the recycle is the flow the valve adds: the mass flow and the power are those through the machine (net flow + recycle). Each
+        section has its own loop unless the datasheet shows one loop around the bundle. The design case is highlighted.</span>
         {s.cases.filter((r: Json) => r.notes?.length).map((r: Json) => <span key={r.case}><b>{r.case}:</b> {r.notes.join("; ")}</span>)}</>} />
       : <KNote kind="att">No case of this section could be run.</KNote>}
     {(res.notes ?? []).length > 0 && <KNote><ul style={{ margin: 0 }}>{res.notes.map((n: string) => <li key={n}>{n}</li>)}</ul></KNote>}
-  </>;
+  </div>;
 
+  const sideBySide = () => <div className="krow" data-testid="ac-bundle-maps" style={{ flexWrap: "wrap" }}>
+    {allBundles.map((bu) => {
+      const sx = sections.find((x) => x.bundle_index === bu.bundle_index && x.section_index === s.section_index)
+        ?? sections.find((x) => x.bundle_index === bu.bundle_index);
+      const d = sx?.cases.find((r: Json) => r.is_design) ?? sx?.cases[0];
+      const mp = d?.map;
+      if (!sx || !mp) return <KNote key={bu.bundle} kind="att">{bu.bundle}: no map.</KNote>;
+      const ops = sx.cases.filter((r: Json) => r.q_am3_h != null);
+      return <div key={bu.bundle} style={{ minWidth: 340 }}><ChartFrame testid={`ac-head-${bu.bundle_index}`} title={`Polytropic head · ${secLabel(sx)}`}
+        sub={`design case ${d.case} · ${fmt(sx.machine?.speed_rpm, 0)} rpm`} height={340}
+        legend={[{ label: "Speed lines", color: SERIES[0] }, { label: "Surge limit", color: SERIES[3], kind: "dash" as const }, { label: "Cases", color: SERIES[1], kind: "point" as const }]}
+        data={[...mp.lines.map((l: Json) => ({ x: l.points.map((p: Json) => p.q_am3_h), y: l.points.map((p: Json) => p.head_kj_kg), mode: "lines",
+          name: `${fmt(l.speed_frac * 100, 0)} %`, line: { color: SERIES[0], width: 1.2 } })),
+          { x: mp.surge_line.map((p: Json) => p.q_am3_h), y: mp.surge_line.map((p: Json) => p.head_kj_kg), name: "Surge limit", mode: "lines", line: { color: SERIES[3], width: 2, dash: "dash" } },
+          { x: ops.map((r: Json) => r.q_am3_h), y: ops.map((r: Json) => r.head_kj_kg), text: ops.map((r: Json) => r.case), mode: "markers", name: "Cases", marker: { color: SERIES[1], size: 8 } }]}
+        layout={{ xaxis: { title: "Actual inlet flow Q₁ [m³/h]" }, yaxis: { title: "Polytropic head Hp [kJ/kg]" } }} /></div>;
+    })}
+    <KNote>The design-case map of the same section of every bundle, each on its own machine (impellers, diameter, speed) with its own cases. Hover a point for the case.</KNote>
+  </div>;
   const curves = () => {
+    if (view === "__bundles") return sideBySide();
     const shown = view ? s.cases.find((r: Json) => r.case === view) ?? design : design;
     const mp = shown?.map;
     if (!mp) return <KNote kind="att">No map for this case.</KNote>;
@@ -150,15 +200,21 @@ export function AllCasesPage(c: Nav) {
       { x: mp.surge_line.map((p: Json) => p.q_am3_h), y: mp.surge_line.map(y), name: "Surge limit", mode: "lines", line: { color: SERIES[3], width: 2, dash: "dash" } },
       { x: mp.stonewall_line.map((p: Json) => p.q_am3_h), y: mp.stonewall_line.map(y), name: "Stonewall", mode: "lines", line: { color: SERIES[5], width: 1.6, dash: "dot" } },
     ];
-    const opTrace = (y: (r: Json) => number | null) => ({ x: ops.map((r) => r.q_am3_h), y: ops.map(y), text: ops.map((r) => r.case), mode: "markers+text",
-      textposition: "top right", name: view ? "Operating point" : "Operating cases", marker: { color: SERIES[1], size: 9 } });
+    // 0.7.4: with many cases their full names drew over each other next to the points; above four points they are numbered in the order of
+    // the Results table and the full name is in the hover readout
+    const numbered = ops.length > 4;
+    const opTrace = (y: (r: Json) => number | null) => ({ x: ops.map((r) => r.q_am3_h), y: ops.map(y), text: ops.map((r) => (numbered ? String(pts.indexOf(r) + 1) : r.case)),
+      mode: "markers+text", textposition: "top right", name: view ? "Operating point" : "Operating cases", marker: { color: SERIES[1], size: 9 } });
+    const readout = (unit: string, nd: number, label: string) => (q: PlotNear) => (q.i === lines(() => 0).length && ops[q.j]
+      ? <Readout title={`${numbered ? `${pts.indexOf(ops[q.j]) + 1} · ` : ""}${ops[q.j].case}`} rows={[["Q₁", fmt(q.x, 0), "m³/h"], [label, fmt(q.y, nd), unit]]} /> : null);
     const legend = [{ label: "Speed lines", color: SERIES[0] }, { label: "Surge limit", color: SERIES[3], kind: "dash" as const }, { label: "Stonewall", color: SERIES[5], kind: "dot" as const },
       { label: view ? "Operating point" : "Operating cases", color: SERIES[1], kind: "point" as const }];
-    const sub = view ? `${shown.case}: its own gas and suction conditions` : `speed lines of the design case ${design?.case ?? ""}`;
+    const sub = (view ? `${shown.case}: its own gas and suction conditions` : `speed lines of the design case ${design?.case ?? ""}`)
+      + (numbered ? " · points numbered as in Results" : "");
     return <>
-      <ChartFrame testid="ac-head" title={`Polytropic head · ${secLabel(s)}`} sub={sub} legend={legend} height={400}
+      <ChartFrame testid="ac-head" title={`Polytropic head · ${secLabel(s)}`} sub={sub} legend={legend} height={400} readout={readout("kJ/kg", 1, "Hp")}
         data={[...lines((p) => p.head_kj_kg), opTrace((r) => r.head_kj_kg)]} layout={{ xaxis: { title: "Actual inlet flow Q₁ [m³/h]" }, yaxis: { title: "Polytropic head Hp [kJ/kg]" } }} />
-      <ChartFrame testid="ac-eff" title={`Polytropic efficiency · ${secLabel(s)}`} sub={sub} legend={legend} height={320}
+      <ChartFrame testid="ac-eff" title={`Polytropic efficiency · ${secLabel(s)}`} sub={sub} legend={legend} height={320} readout={readout("%", 1, "ηp")}
         data={[...lines((p) => p.eta_p * 100), opTrace((r) => r.eta_p_pct)]} layout={{ xaxis: { title: "Actual inlet flow Q₁ [m³/h]" }, yaxis: { title: "Polytropic efficiency ηp [%]" } }} />
       <KNote>{view ? `The map of ${shown.case} with its own gas and suction conditions.`
         : "Speed lines of the design case. The other cases have their own gas and suction conditions, so their points sit only approximately on these lines: pick a case in Curves to see its own map."}
@@ -192,7 +248,11 @@ export function AllCasesPage(c: Nav) {
         performance datasheet of every case. The cases are run again from the current inputs so the report matches them.</p>
       <ReportButtons project={c.project} /></Panel></div>;
     const right = tab === "curves" ? curves() : tab === "vendor" ? vendor()
-      : tab === "checks" ? (checks.length ? <ResultTable testid="ac-checks" title="Checks · all sections" rows={bySeverity(checks)} cols={checkCols} mark={(i) => markOf(i.status)} csvName="all_cases_checks" />
+      : tab === "checks" ? (checks.length ? <>
+        {allBundles.length > 1 && <div style={{ maxWidth: 420 }}><Field label="Bundle" value={chkBundle} options={[["", "Every bundle"], ...allBundles.map((x) => [String(x.bundle_index), x.bundle] as [string, string])]}
+          onChange={(v) => setChkBundle(String(v))} /></div>}
+        <ResultTable testid="ac-checks" title={`Checks · ${chkBundle === "" ? "all bundles" : allBundles.find((x) => String(x.bundle_index) === chkBundle)?.bundle ?? ""}`}
+          rows={bySeverity(chkBundle === "" ? checks : checks.filter((k) => String(k.bundle_index) === chkBundle))} cols={checkCols} mark={(i) => markOf(i.status)} csvName="all_cases_checks" /></>
         : <KNote kind="ok">No checks: every case ran and agrees with the vendor values within the limits.</KNote>) : results();
     return <SplitLayout page="allcases" left={inputs} right={<>{ra.err && <KNote kind="err">{ra.err}</KNote>}{right}</>} />;
   };

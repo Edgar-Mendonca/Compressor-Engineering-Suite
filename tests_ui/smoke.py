@@ -2,7 +2,8 @@
 view from the view bar; then the File page (Home, Export, Options), Tell Me and a help card. 0.7.2: the "Restore unsaved
 projects" prompt (a recovery copy left by an earlier session), document tabs (new, switch, close with ask-to-save), the
 Setup step panel, the Help panel's glossary, and that opening every view leaves the project unchanged. 0.7.3: File › Print, the
-print preview of two views, a section switched off and Save as PDF (a PDF file through the server's headless browser). Fails on any page
+print preview of two views, a section switched off and Save as PDF (a PDF file through the server's headless browser). 0.7.4: every
+view at a 1366 x 768 window without overlapping panels, content spilling out of a squeezed panel or a clipped page title. Fails on any page
 error, console error or empty page. Needs a built frontend and Playwright with Chromium.
 
     python tests_ui/smoke.py [--dist PATH] [--port N] [--chromium PATH]
@@ -23,6 +24,32 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 def arg(name: str, default: str | None = None) -> str | None:
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+# sibling boxes of a page that intersect, and boxes whose content spills out of them (a panel squeezed below its content)
+LAYOUT_JS = r"""() => {
+  const out = [], main = document.querySelector('main') || document.body;
+  const R = (e) => e.getBoundingClientRect();
+  const shown = (e) => { const r = R(e), cs = getComputedStyle(e); return r.width >= 1 && r.height >= 1 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
+  const flow = (e) => !['absolute', 'fixed'].includes(getComputedStyle(e).position);
+  const name = (e) => { const h = e.querySelector('h3, header b, h2'); return e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0] + (h ? ' "' + h.textContent.trim().slice(0, 40) + '"' : ''); };
+  const pop = (e) => e.closest('.kxmenu, .kcpop, .ktip, [role=dialog]');
+  const boxes = [...main.querySelectorAll('.kpanel, .ktw, .kcfr, .kst, .krow, .kempty, .card, .kres > *, .kscroll > *, .krow > *')].filter((e) => !pop(e));
+  for (const p of new Set(boxes.map((e) => e.parentElement))) {
+    const k = [...p.children].filter((c) => shown(c) && flow(c));
+    for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) {
+      const a = R(k[i]), b = R(k[j]);
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2) out.push(['overlap', name(k[i]), name(k[j])]);
+    }
+  }
+  for (const e of main.querySelectorAll('.kpanel, .ktw, .kcfr, .kst, .krow, .kpanel > .bd, .kcpl')) {
+    if (!shown(e) || pop(e)) continue;
+    if (getComputedStyle(e).overflowY === 'visible' && e.scrollHeight > e.clientHeight + 3) out.push(['spill', name(e), `${e.scrollHeight - e.clientHeight}px`]);
+  }
+  const h1 = main.querySelector('.kphd h1');
+  if (h1 && h1.scrollWidth > h1.clientWidth + 2) out.push(['clipped title', h1.textContent.trim(), '']);
+  return out;
+}"""
 
 
 def serve(port: int, dist: Path):
@@ -107,6 +134,14 @@ def main() -> int:
             txt = pg.inner_text("main")
             check(f"view {label}", len(txt.strip()) >= 80, "page is empty")
         check("Views leave the project unchanged", dirty() == 0, "the unsaved mark is set")
+        # 0.7.4: at a laptop window (1366 x 768) no view has panels drawn over each other or content spilling out of a squeezed box
+        pg.set_viewport_size({"width": 1366, "height": 768})
+        for v, label in views:
+            pg.click(f"[data-testid=viewbar] button[data-view={v}]")
+            pg.wait_for_timeout(1500)
+            found = pg.evaluate(LAYOUT_JS)
+            check(f"layout 1366x768 {label}", not found, "; ".join(" ".join(x) for x in found[:4]))
+        pg.set_viewport_size({"width": 1440, "height": 900})
         # File › Print (0.7.3): the print preview of two views, a section switched off, Save as PDF
         def preview(view: str) -> tuple[int, str]:
             pg.click(f"[data-testid=viewbar] button[data-view={view}]")

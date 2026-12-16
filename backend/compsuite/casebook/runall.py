@@ -10,8 +10,9 @@ from __future__ import annotations
 import math
 
 from compsuite.aero.performance import _limit_flow, operating_point, performance_map, stack
-from compsuite.casebook.convert import missing, mw_of
-from compsuite.casebook.machine import build_machine, complete_cases, construction_checks, gas_of, section_sizing
+from compsuite.casebook.convert import case_label, effective, missing, mw_of
+from compsuite.casebook.machine import (build_machine, complete_cases, construction_checks, control_margin, gas_of, recycle_arrangement,
+                                        section_sizing)
 from compsuite.compression.process import mass_flow
 from compsuite.core.model import Project
 from compsuite.core.units import bar_to_pa, c_to_k, k_to_c
@@ -24,8 +25,9 @@ COMPARE = [("power_kw", "power_kw", "Shaft power", "kW", "pct", 4.0),
            ("speed_rpm", "speed_rpm", "Speed", "rpm", "pct", 5.0),
            ("surge_flow_m3_h", "surge_flow_am3_h", "Surge flow", "Am³/h", "pct", 10.0),
            ("turndown_pct", "turndown_pct", "Turndown", "%", "pts", 5.0),
-           ("recycle_flow_kg_h", "recycle_kg_h", "Recycle flow", "kg/h", "pct", 15.0)]
-SURGE_CONTROL = 0.10      # anti-surge control line 10 % in flow from surge
+           ("recycle_flow_kg_h", "recycle_kg_h", "Recycle flow", "kg/h", "pct", 15.0),
+           ("mass_flow_kg_h", "mass_flow_kg_h", "Machine mass flow", "kg/h", "pct", 5.0)]
+SURGE_CONTROL = 0.10      # default anti-surge control line (design basis surge_control_margin)
 
 
 def _f(v):
@@ -45,43 +47,24 @@ def compare(ours: dict, vendor: dict) -> list[dict]:
     return out
 
 
-def _solve(gas, sizing, pc, oc, db) -> tuple[dict, float | None]:
-    """Operating point; below the surge control line (variable speed) the flow is raised by recycle until the point sits
-    SURGE_CONTROL in flow from surge. Returns the point (at the compressor flow) and the recycle flow kg/h (None if none)."""
+def _solve(gas, sizing, pc, oc, db, control: float | None, m_min: float | None = None) -> tuple[dict, float | None]:
+    """Operating point of a section alone at the speed that meets its discharge pressure; left of the anti-surge control line
+    the machine runs on the line with the excess recycled (aero.performance.operating_point). Returns the point (at the machine
+    flow) and the recycle kg/h."""
     try:
-        op = operating_point(gas, sizing, pc, oc)
+        op = operating_point(gas, sizing, pc, oc, control=control, m_min=m_min)
     except Exception as e:  # noqa: BLE001 - a case the model cannot solve is reported, not fatal
         return {"feasible": False, "notes": [f"Not solved: {e}"]}, None
-    if db.driver_type == "fixed_speed_motor_gearbox" or op.get("surge_margin") is None or op["surge_margin"] >= SURGE_CONTROL - 1e-3:
-        return op, 0.0
-    m0 = op["mass_flow_kg_s"]
-    m = m0
-    for _ in range(8):
-        m = max(m0, op["mass_flow_kg_s"] * (1 - op["surge_margin"]) / (1 - SURGE_CONTROL))
-        c2 = oc.model_copy(update={"flow_value": m * 3600, "flow_unit": "kg/h"})
-        try:
-            op2 = operating_point(gas, sizing, pc, c2)
-        except Exception:  # noqa: BLE001
-            break
-        if op2.get("surge_margin") is None:
-            break
-        op = op2
-        if abs(op["surge_margin"] - SURGE_CONTROL) < 2e-3:
-            break
-    rc = (op.get("mass_flow_kg_s", m0) - m0) * 3600
-    op["notes"] = [n for n in op.get("notes", []) if "surge region" not in n] + [f"Recycle {rc:,.0f} kg/h to stay {SURGE_CONTROL * 100:.0f} % in flow from surge"]
-    sp_ok = db.min_operating_speed_pct / 100 - 1e-6 <= (op.get("speed_frac") or 0) <= db.max_continuous_speed_pct / 100 + 1e-6
-    op["feasible"] = bool(op.get("discharge_bara")) and sp_ok and op["surge_margin"] >= 0
-    return op, rc
+    return op, op.get("recycle_kg_h", 0.0)
 
 
-def _at_speed(gas, sub, db, oc, s: float) -> dict:
-    """A section run at a speed set by another section of the bundle: the excess head is throttled at the discharge; below the
-    surge control line the flow is raised by recycle."""
+def _at_speed(gas, sub, db, oc, s: float, control: float | None, m_min: float | None = None) -> dict:
+    """A section run at a speed set by another section of the bundle: the excess head is throttled at the discharge; left of the
+    anti-surge control line the flow is raised by recycle (or by the bundle's shared loop, m_min)."""
     T1, P1 = c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara)
     m = mass_flow(gas, oc)
     m_s = _limit_flow(gas, sub, db, T1, P1, s, sub["mass_flow_kg_s"], "surge")
-    m_c = max(m, m_s / (1 - SURGE_CONTROL))
+    m_c = max(m, m_min or 0.0, m_s / (1 - control) if control is not None else 0.0)
     res = stack(gas, sub, db, m_c, T1, P1, s)
     notes = []
     if not res.get("valid") or res.get("stonewall"):
@@ -92,31 +75,91 @@ def _at_speed(gas, sub, db, oc, s: float) -> dict:
     if excess > 0.005 * p2_req:
         notes.append(f"Excess pressure {excess:.2f} bar at the bundle speed, throttled at the discharge")
     if m_c > m * 1.0005:
-        notes.append(f"Recycle {(m_c - m) * 3600:,.0f} kg/h to stay {SURGE_CONTROL * 100:.0f} % in flow from surge")
+        notes.append(f"Anti-surge recycle {(m_c - m) * 3600:,.0f} kg/h: the machine passes {m_c * 3600:,.0f} kg/h "
+                     + (f"on the control line {control * 100:.1f} % from surge" if control is not None and m_c > (m_min or 0) * 1.0001
+                        else "(recycle shared with another section)") + "; power includes the recycle")
     if not in_range:
         notes.append(f"Bundle speed {s * 100:.1f} % outside the operating range {db.min_operating_speed_pct:.0f}-{db.max_continuous_speed_pct:.0f} %")
     return {"feasible": in_range and excess >= -0.005 * p2_req, "speed_frac": s, "speed_rpm": s * sub["speed_rpm"], "eta_p": res["eta"],
             "discharge_bara": res["P2"] / 1e5, "discharge_c": k_to_c(res["T2"]), "power_kw": res["power_kw"], "q_am3_h": m_c / gas.density(T1, P1) * 3600,
             "mass_flow_kg_s": m_c, "head_kj_kg": res["head"] / 1e3, "surge_margin": (m_c - m_s) / m_c, "notes": notes,
-            "recycle_kg_h": (m_c - m) * 3600, "excess_bar": max(excess, 0.0)}
+            "recycle_kg_h": (m_c - m) * 3600, "net_flow_kg_s": m, "process_surge_margin": (m - m_s) / m, "control_margin": control,
+            "surge_flow_am3_h": m_s / gas.density(T1, P1) * 3600, "excess_bar": max(excess, 0.0), "stages": res.get("stages", [])}
+
+
+def _suction_props(gas, oc) -> dict:
+    """k = cp/cv and Z of the case's own gas at its suction (real-gas model), for the case tables and the datasheet cross-check."""
+    try:
+        st = gas.state(c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara))
+        return {"k1": st.k, "z1": st.Z, "n_s1": st.n_s}
+    except Exception:  # noqa: BLE001 - a property failure leaves the columns blank
+        return {"k1": None, "z1": None, "n_s1": None}
 
 
 def _row(c, s, oc, gas, op, rc, db) -> dict:
     sp, m, sm, gp, q = (_f(op.get(k)) for k in ("speed_frac", "mass_flow_kg_s", "surge_margin", "power_kw", "q_am3_h"))
-    r = {"case": oc.name, "name": c.name, "group": c.group, "mw": gas.mw(), "mw_datasheet": s.mw, "suction_bara": oc.suction_pressure_bara,
+    r = {"case": oc.name, "name": c.name, "group": c.group, "mw": gas.mw(), "mw_datasheet": s.mw, **_suction_props(gas, oc),
+         "k1_datasheet": s.k1, "z1_datasheet": s.z1, "gas_note": oc.gas_note, "suction_bara": oc.suction_pressure_bara,
          "suction_c": oc.suction_temperature_c, "discharge_req_bara": oc.discharge_pressure_bara, "discharge_c_datasheet": s.discharge_temperature,
          "vendor": dict(s.vendor), "feasible": bool(op.get("feasible")), "notes": list(op.get("notes", [])), "speed_rpm": _f(op.get("speed_rpm")),
          "speed_pct": sp * 100 if sp else None, "eta_p_pct": (_f(op.get("eta_p")) or 0) * 100 or None, "head_kj_kg": _f(op.get("head_kj_kg")),
          "gas_power_kw": gp, "power_kw": gp * (1 + db.mechanical_loss_fraction) if gp else None, "discharge_bara": _f(op.get("discharge_bara")),
          "discharge_c": _f(op.get("discharge_c")), "q_am3_h": q, "mass_flow_kg_h": m * 3600 if m else None,
          "turndown_pct": sm * 100 if sm is not None else None, "surge_flow_am3_h": q * (1 - sm) if q and sm is not None else None,
-         "recycle_kg_h": rc, "net_flow_kg_h": m * 3600 - (rc or 0) if m else None, "excess_bar": op.get("excess_bar", 0.0)}
+         "recycle_kg_h": rc, "net_flow_kg_h": m * 3600 - (rc or 0) if m else None, "excess_bar": op.get("excess_bar", 0.0),
+         "process_turndown_pct": _f(op.get("process_surge_margin")) * 100 if _f(op.get("process_surge_margin")) is not None else None,
+         "control_margin_pct": op["control_margin"] * 100 if op.get("control_margin") is not None else None}
+    if oc.gas_note:
+        r["notes"].insert(0, oc.gas_note[0].upper() + oc.gas_note[1:])
     if s.mw and r["mw"] and abs(s.mw - r["mw"]) / s.mw > 0.01:
         r["notes"].append(f"MW from the composition {r['mw']:.2f} differs from the datasheet {s.mw:.2f}")
     return r
 
 
-def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int = 9) -> tuple[list[dict], dict]:
+def _couple(per: dict, blank: list, db, b, arr: str) -> dict:
+    """One case of a bundle: one speed for all sections (the section that needs the highest speed sets it; the others run at it,
+    throttling their excess pressure) and the anti-surge recycle. With one loop around the bundle (arr "overall") the recycle
+    the most demanding section needs flows through every section, so each section is solved again with that flow; the speed and
+    the recycle are iterated until neither changes. Updates per[si] in place (op, recycle) and returns the bundle speed."""
+    own = {si: _f(v[5].get("speed_frac")) for si, v in per.items()}
+    shared = 0.0
+    for _ in range(4):
+        if arr == "overall" and len(per) > 1:
+            need = max(max(((v[6] or 0) / 3600 for v in per.values()), default=0.0), shared)
+            if need > shared * 1.001 + 1e-9:
+                shared = need
+                for si, v in per.items():
+                    m_net = v[5].get("net_flow_kg_s")
+                    if m_net:
+                        v[5], v[6] = _solve(v[3], blank[si]["_sub"], v[4], v[2], db, v[7][0], m_net + shared)
+                own = {si: _f(v[5].get("speed_frac")) for si, v in per.items()}
+        sp = [x for x in own.values() if x]
+        s_b = max(sp) if sp else None
+        gov = next((si for si, x in own.items() if s_b and x == s_b), None)
+        changed = False
+        for si, v in per.items():
+            x = own.get(si)
+            if s_b and x and x < s_b - 2e-3 and len(per) > 1:
+                m_net = v[5].get("net_flow_kg_s")
+                m_op = _at_speed(v[3], blank[si]["_sub"], db, v[2], s_b, v[7][0], (m_net + shared) if (m_net and shared) else None)
+                if m_op.get("speed_frac"):
+                    m_op["notes"] = [f"Runs at the bundle speed {s_b * 100:.1f} % set by {b.section_names[gov]} (alone it would need {x * 100:.1f} %)"] + m_op["notes"]
+                    if arr == "overall" and (m_op.get("recycle_kg_h") or 0) / 3600 > shared * 1.001 + 1e-6:
+                        changed = True
+                v[5], v[6] = m_op, m_op.get("recycle_kg_h", v[6])
+        if not changed:
+            break
+        shared = max((v[6] or 0) / 3600 for v in per.values())
+        for si, v in per.items():          # start again from each section alone, now with the larger shared recycle
+            m_net = v[5].get("net_flow_kg_s")
+            if m_net:
+                v[5], v[6] = _solve(v[3], blank[si]["_sub"], v[4], v[2], db, v[7][0], m_net + shared)
+        own = {si: _f(v[5].get("speed_frac")) for si, v in per.items()}
+    return {"speed": s_b, "governs": gov, "own": own}
+
+
+def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int = 9, keep_stages: bool = False,
+               sizing: dict | None = None) -> tuple[list[dict], dict]:
     """All sections of a bundle on one machine at one speed per case. Returns (sections, bundle summary)."""
     book = project.case_book
     b = book.bundles[bi]
@@ -124,10 +167,10 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
              for si, n in enumerate(b.section_names)]
     for si, sec in enumerate(blank):
         for c in b.cases:
-            if c.use and si < len(c.sections) and missing(c.sections[si]):
-                sec["skipped"].append({"case": f"{c.name} {c.group}".strip(), "missing": missing(c.sections[si])})
+            if c.use and si < len(c.sections) and missing(effective(b, c, si)[0]):
+                sec["skipped"].append({"case": case_label(c), "missing": missing(effective(b, c, si)[0])})
     try:
-        sizing = build_machine(project, bi)
+        sizing = sizing or build_machine(project, bi)
     except ValueError as e:
         for sec in blank:
             sec["notes"].append(str(e))
@@ -150,24 +193,24 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
             oc_d = oc.model_copy(update={"is_design": True})
             pc = p.model_copy(deep=True)
             pc.cases = [oc_d]
-            op, rc = _solve(gas, sub, pc, oc_d, db)
-            rows.setdefault(id(c), {})[si] = (c, s, oc_d, gas, pc, op, rc)
+            ctl = control_margin(db, b, c, si)
+            op, rc = _solve(gas, sub, pc, oc_d, db, ctl[0])
+            rows.setdefault(id(c), {})[si] = [c, s, oc_d, gas, pc, op, rc, ctl]
     summary = {"bundle": b.name, "bundle_index": bi, "machine": {k: v for k, v in sizing.items() if k in ("configuration", "speed_rpm", "n_stages",
-               "stages_per_section", "impeller_diameter_m", "tip_speed_m_s")} | {"bundle": bd, "warnings": list(sizing["trace"].warnings)}, "cases": []}
+               "stages_per_section", "impeller_diameter_m", "tip_speed_m_s", "shaft_power_kw")} | {"bundle": bd, "warnings": list(sizing["trace"].warnings)}, "cases": []}
+    arr, arr_why = recycle_arrangement(b)
+    summary["recycle"] = {"arrangement": arr, "why": arr_why}
     for name, per in rows.items():
-        sp = [op.get("speed_frac") for (_c, _s, _o, _g, _p, op, _r) in per.values() if _f(op.get("speed_frac"))]
-        s_b = max(sp) if sp else None
-        gov = next((si for si, v in per.items() if s_b and _f(v[5].get("speed_frac")) == s_b), None)
+        arr_c = recycle_arrangement(b, next(iter(per.values()))[0])[0]
+        coupled = _couple(per, blank, db, b, arr_c)
+        s_b, gov = coupled["speed"], coupled["governs"]
         tot, ok = 0.0, True
-        for si, (c, s, oc, gas, pc, op, rc) in per.items():
-            own = _f(op.get("speed_frac"))
-            if s_b and own and own < s_b - 2e-3 and len(per) > 1:
-                m_op = _at_speed(gas, blank[si]["_sub"], db, oc, s_b)
-                if m_op.get("speed_frac"):
-                    m_op["notes"] = [f"Runs at the bundle speed {s_b * 100:.1f} % set by {b.section_names[gov]} (alone it would need {own * 100:.1f} %)"] + m_op["notes"]
-                op, rc = m_op, m_op.get("recycle_kg_h", rc)
+        for si, (c, s, oc, gas, pc, op, rc, ctl) in per.items():
+            own = coupled["own"].get(si)
             r = _row(c, s, oc, gas, op, rc, db)
-            r["is_design"] = c.name == bd["design_case"]
+            r["control_from"] = ctl[1]
+            r["recycle_arrangement"] = arr_c
+            r["is_design"] = case_label(c) == bd["design_case"]
             r["governs"] = si == gov
             r["own_speed_pct"] = own * 100 if own else None
             r["compare"] = compare(r, s.vendor)
@@ -177,12 +220,15 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
                     r["map"] = {"lines": mp["lines"], "surge_line": mp["surge_line"], "stonewall_line": mp["stonewall_line"]}
                 except Exception as e:  # noqa: BLE001
                     r["notes"].append(f"Map not drawn: {e}")
+            if keep_stages:
+                r["_stages"], r["_gas"] = op.get("stages", []), gas
             blank[si]["cases"].append(r)
             tot += r["power_kw"] or 0
             ok = ok and r["feasible"]
         summary["cases"].append({"case": next(iter(per.values()))[2].name, "speed_rpm": s_b * sizing["speed_rpm"] if s_b else None,
                                  "speed_pct": s_b * 100 if s_b else None, "governing_section": b.section_names[gov] if gov is not None else None,
-                                 "power_kw": tot, "feasible": ok, "sections": len(per)})
+                                 "power_kw": tot, "feasible": ok, "sections": len(per),
+                                 "recycle_kg_h": max((v[6] or 0 for v in per.values()), default=0) if arr_c == "overall" else sum(v[6] or 0 for v in per.values())})
     for sec in blank:
         sec.pop("_sub", None)
     return blank, summary
@@ -220,15 +266,27 @@ def run_all(project: Project, with_maps: bool = True, n_points: int = 9) -> dict
                "within": sum(c["status"] == "pass" for r in cases for c in r["compare"]),
                "max_power_kw": max((r["power_kw"] or 0 for r in cases), default=0),
                "max_speed_rpm": max((r["speed_rpm"] or 0 for r in cases), default=0)}
+    for ch in checks:
+        ch["bundle_index"] = next((s["bundle_index"] for s in sections if ch["where"] == f"{s['bundle']} / {s['section']}"), None)
     for bu in bundles:
         b = book.bundles[bu["bundle_index"]]
+        mine = [s for s in sections if s["bundle_index"] == bu["bundle_index"]]
+        rows = [r for s in mine for r in s["cases"]]
+        mws = [r["mw"] for r in rows if r["mw"]]
+        bu["summary"] = {"sections": len(mine), "cases": len(bu["cases"]), "rows": len(rows), "feasible": sum(c["feasible"] for c in bu["cases"]),
+                         "skipped": sum(len(s["skipped"]) for s in mine), "compared": sum(len(r["compare"]) for r in rows),
+                         "within": sum(c["status"] == "pass" for r in rows for c in r["compare"]),
+                         "max_power_kw": max((c["power_kw"] or 0 for c in bu["cases"]), default=0),
+                         "max_speed_rpm": max((c["speed_rpm"] or 0 for c in bu["cases"]), default=0),
+                         "mw_min": min(mws, default=None), "mw_max": max(mws, default=None),
+                         "inherited_gas": sorted({r["case"] for r in rows if r.get("gas_note")})}
         qmax = max((c["q_am3_h"] or 0 for s in sections if s["bundle_index"] == bu["bundle_index"] for c in s["cases"]), default=0)
         bu["checks"] = construction_checks(b, None, qmax or None)
         for x in bu["checks"]:
             if x["status"] != "pass":
-                checks.append({"status": x["status"], "where": bu["bundle"], "case": "", "text": x["text"]})
+                checks.append({"status": x["status"], "where": bu["bundle"], "case": "", "text": x["text"], "bundle_index": bu["bundle_index"]})
         for w in bu.get("machine", {}).get("warnings", []):
-            checks.append({"status": "attention", "where": bu["bundle"], "case": "", "text": w})
+            checks.append({"status": "attention", "where": bu["bundle"], "case": "", "text": w, "bundle_index": bu["bundle_index"]})
     return {"sections": sections, "bundles": bundles, "summary": summary, "checks": checks,
             "notes": ["Each bundle is one machine: all its sections on one shaft, sized or rated on the design case (highest vendor speed, else the rated, "
                       "design or guarantee case, else the first); every case runs on that machine with its own gas",

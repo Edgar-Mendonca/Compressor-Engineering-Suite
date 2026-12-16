@@ -31,6 +31,60 @@ def _status_item(cat, desc, criterion, value, status, ref, module, note=""):
             "reference": ref, "module": module, "note": note}
 
 
+def cfdlite_items(cfd: dict, tag: str = "") -> list[dict]:
+    """CFD-lite checks of one impeller (aero/cfdlite.analyse) as checklist items, module prefix "cfd" (the CFD-lite page).
+
+    Design checks that are not met stay "review" (CFD-lite is a screening tool); the solver checks (meridional convergence
+    and mass balance, cascade convergence) are "fail" / "attention" when the solution cannot be trusted, and the grid
+    convergence index is "attention" above its limit."""
+    out = []
+    for c in cfd.get("checks", []):
+        v = c["value"]
+        val = v if isinstance(v, str) else "-" if v is None else f"{v:.3g}"
+        out.append(_status_item("CFD-lite", f"{c['check']} - {tag}imp {cfd['impeller']}", c.get("criterion", "-"), val, c["status"],
+                                c.get("reference", "CFD-lite"), c.get("module", "cfd"), c.get("note", "")))
+    return out
+
+
+_RANK = {"fail": 3, "attention": 2, "review": 1, "pass": 0}
+
+
+def cfdlite_casing_items(entries: list[dict], tag: str) -> list[dict]:
+    """CFD-lite checks of all impellers of one casing folded into one row per check: the worst status, the value of the
+    worst impeller, and the impellers that are not "pass" in the note. The grid-convergence row covers the impellers
+    that had the grid study (first and last of each section in a full run)."""
+    rows: dict = {}
+    for e in entries:
+        for c in e.get("checks", []):
+            rows.setdefault(c["check"], []).append((e["impeller"], c))
+    out = []
+    for check, lst in rows.items():
+        # worst status; among equal statuses the value furthest on the wrong side of the limit ("<" limits: largest, ">": smallest)
+        top = max(_RANK.get(c["status"], 0) for _, c in lst)
+        cand = [(i, c) for i, c in lst if _RANK.get(c["status"], 0) == top]
+        crit = str(cand[0][1].get("criterion", "")).lstrip()
+        num = [(i, c) for i, c in cand if isinstance(c["value"], (int, float)) and not isinstance(c["value"], bool)]
+        if num and len(num) == len(cand) and crit[:1] in "<>":
+            imp, worst = (max if crit[0] == "<" else min)(num, key=lambda t: t[1]["value"])
+        else:
+            imp, worst = cand[0]
+        v = worst["value"]
+        val = v if isinstance(v, str) else "-" if v is None else f"{v:.3g}"
+        bad = [f"imp {i}" + ("" if isinstance(c["value"], str) or c["value"] is None else f" {c['value']:.3g}") for i, c in lst if c["status"] != "pass"]
+        imps = ", ".join(str(i) for i, _ in lst)
+        note = (f"Not met: {', '.join(bad)}" if bad else "All impellers") + f" (impellers {imps})"
+        if worst.get("note") and worst["status"] != "pass":
+            note += f"; imp {imp}: {worst['note']}"
+        nums = [c["value"] for _, c in lst if isinstance(c["value"], (int, float)) and not isinstance(c["value"], bool)]
+        if len(lst) > 1 and len(nums) == len(lst) and min(nums) != max(nums) and worst["status"] == "pass":
+            val = f"{min(nums):.3g} – {max(nums):.3g}"           # all met: the range over the impellers
+        elif len(lst) > 1:
+            val = f"{val} (imp {imp})"
+        out.append(_status_item("CFD-lite", f"CFD-lite {check} - {tag}", worst.get("criterion", "-"), val,
+                                worst["status"], worst.get("reference", "CFD-lite"), worst.get("module", "cfd"), note))
+    return out
+
+
 def _material_items(ma: dict) -> list[dict]:
     """Material assessment: corrosion acceptance, SSC/NACE, MDMT, record evidence, overlay, SOP, contaminants."""
     out, cat, mod = [], "Material assessment", "materials.assessment"
@@ -88,9 +142,11 @@ def build_checklist(project, res: dict) -> dict:
             items.append(_item("Aerodynamics", f"Operating point - {op['case']}", "Reachable on the map", "not reachable", False,
                                "Design basis", "aero.performance", "; ".join(op.get("notes", []))))
             continue
+        rc_note = (f"On the anti-surge control line with {op['recycle_kg_h']:,.0f} kg/h recycled; without recycle "
+                   f"{op['process_surge_margin']:.1%} from surge") if (op.get("recycle_kg_h") or 0) > 1 and op.get("process_surge_margin") is not None else ""
         items.append(_item("Aerodynamics", f"Surge margin - {op['case']}", f">= {cr.surge_margin_min:.0%}",
-                           f"{op['surge_margin']:.1%}", op["surge_margin"] >= cr.surge_margin_min, "Purchaser specification / API 617 4.x",
-                           "aero.performance", attention=op["surge_margin"] < cr.surge_margin_min * 1.5))
+                           f"{op['surge_margin']:.1%}", op["surge_margin"] >= cr.surge_margin_min - 1e-4, "Purchaser specification / API 617 4.x",
+                           "aero.performance", rc_note, attention=op["surge_margin"] < cr.surge_margin_min * 1.5))
         tg = getattr(project, "targets", None)
         if tg is not None:
             sm_t = tg.surge_margin_target_pct / 100
@@ -173,14 +229,29 @@ def build_checklist(project, res: dict) -> dict:
                 items.append(_item("Lateral rotordynamics", f"Level II stability log dec (rotor+bearings+seals) - {tag} {l2['label']}",
                                    f">= {lim}", f"{l2['delta_f']:.3f}", l2["delta_f"] >= lim, "API 617 6.8.6", "rotordynamics.lateral"))
         seals = cas["seals"]
-        items.append(_item("Seals", f"Balance piston leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
-                           f"{seals['balance_piston']['leakage_pct']:.2f} %",
-                           seals["balance_piston"]["leakage_pct"] <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice", "seals"))
+        wc = seals.get("worst_case") or {}       # a bundle: the leakage of every case on the machine, worst one named
+        if seals["balance_piston"].get("present", True):        # overhung and integrally geared rotors have no balance piston
+            bp_pct, bp_note = seals["balance_piston"]["leakage_pct"], ""
+            if wc and wc.get("balance_piston_pct") is not None and wc["balance_piston_pct"] > bp_pct:
+                bp_pct, bp_note = wc["balance_piston_pct"], f"Worst of {wc['cases']} cases: {wc['bp_case']} (design case {seals['balance_piston']['leakage_pct']:.2f} %)"
+            items.append(_item("Seals", f"Balance piston leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
+                               f"{bp_pct:.2f} %", bp_pct <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice", "seals", bp_note))
+        for ss in seals.get("section_seals") or []:
+            if ss["kind"] == "division_wall":      # the centre seal of a back-to-back rotor is held to the balance-piston limit
+                items.append(_item("Seals", f"Division wall leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
+                                   f"{ss['leakage_pct']:.2f} %", ss["leakage_pct"] <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice",
+                                   "seals", f"{ss['p_up_bara']:.1f} to {ss['p_down_bara']:.1f} bara; {ss['goes']}"))
         lk = seals.get("leakage")
         if lk:
+            ei, st_, note = lk["eye_interstage_pct"], lk.get("worst_stage"), ""
+            if wc and wc["eye_interstage_pct"] > ei:
+                ei, st_, note = wc["eye_interstage_pct"], wc["worst_stage"], f"; worst of {wc['cases']} cases: {wc['eye_case']} (design case {lk['eye_interstage_pct']:.2f} %)"
+            status = "fail" if ei > lk["limit_pct"] else "attention" if ei >= lk["attention_fraction"] * lk["limit_pct"] else "pass"
             items.append(_status_item("Seals", f"Eye + interstage leakage per stage - {tag}", f"<= {lk['limit_pct']:g} % of mass flow, worst stage (attention from {lk['attention_fraction']:.0%} of it)",
-                                      f"{lk['eye_interstage_pct']:.2f} %", lk["status"], "Project targets", "seals.leakage",
-                                      f"Worst: stage {lk.get('worst_stage')}; all {len(seals['labyrinths'])} stages together {lk.get('total_pct', 0):.2f} % ({lk['eye_interstage_kg_s']:.3f} kg/s)"))
+                                      f"{ei:.2f} %", status, "Project targets", "seals.leakage",
+                                      f"Worst: stage {st_}; all {len(seals['labyrinths'])} stages together {lk.get('total_pct', 0):.2f} % ({lk['eye_interstage_kg_s']:.3f} kg/s){note}"
+                                      + (f"; interstage flow reversed at {', '.join(r.split()[-1] for r in lk['reversed'] if r.startswith('Interstage'))}"
+                                         if any(r.startswith("Interstage") for r in lk.get("reversed") or []) else "")))
         cond = seals["end_seals"].get("conditioning")
         if cond and cond.get("superheat_margin_c") is not None:
             items.append(_item("Seals", f"Seal gas superheat above dew point - {tag}", f">= {project.seals.seal_gas_superheat_margin_c} degC",
@@ -236,6 +307,12 @@ def build_checklist(project, res: dict) -> dict:
                 "Material certification, hardness and SSC qualification per ISO 15156",
                 "Datasheet completeness and purchaser specification review"):
         items.append(_item("Review", txt, "Qualified engineering review", "not evaluated by software", None, "-", "-"))
+    if res.get("cfdlite"):                          # CFD-lite of every impeller (full run): one row per check and casing
+        by_cas: dict = {}
+        for e in res["cfdlite"]:
+            by_cas.setdefault((e["casing"], e.get("tag", "")), []).append(e)
+        for (_, tag), es in by_cas.items():
+            items += cfdlite_casing_items(es, tag)
     for c in (res.get("geometry") or {}).get("checks", []):
         items.append(_status_item("Geometry", c["item"], "-", c["text"], c["status"], "ASME VIII-1 / B16.5 / API 617", "drawings"))
     counts = {k: sum(1 for i in items if i["status"] == k) for k in ("pass", "fail", "attention", "review")}

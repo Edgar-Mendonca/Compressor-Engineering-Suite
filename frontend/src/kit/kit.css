@@ -21,13 +21,15 @@
 .pgscroll:has(.kpg) > .pgrow > .content { flex: 1; min-width: 0; max-width: none; padding: 0; display: flex; flex-direction: column; min-height: 0; font-size: 12.5px; line-height: 1.35; }
 .pgscroll:has(.kpg) > .pgrow > .content > *:not(.kpg) { flex: none; }
 .pgscroll:has(.kpg) > .pgrow > .content > .wf-banner { margin: 6px 16px 0; }
-.pgscroll:has(.kpg) > .pgrow > .content > .wf-foot { margin: 0; padding: 4px 16px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
-.pgscroll:has(.kpg) > .pgrow > .content > .wf-foot .btn { height: 24px; font-size: 11.5px; padding: 0 10px; }
+.pgscroll:has(.kpg) > .pgrow > .content > .wf-foot, .pgscroll:has(.kpg) > .pgrow > .content > .island > .wf-foot { margin: 0; padding: 4px 16px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; }
+.pgscroll:has(.kpg) > .pgrow > .content > .wf-foot .btn, .pgscroll:has(.kpg) > .pgrow > .content > .island > .wf-foot .btn { height: 24px; font-size: 11.5px; padding: 0 10px; }
 .pgscroll:has(.kpg) > .pgrow.withsetup > .setup { max-height: calc(100% - 24px); overflow: auto; }
 
 .kpg { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); color: var(--text); font: 12.5px/1.35 var(--sans); }
 .kpg *, .kpg *::before, .kpg *::after { box-sizing: border-box; }
-.kpg button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+/* the kit's button reset leaves the 0.6 buttons (.btn, .chip, .seg) that the 0.6 panels embedded in kit pages still use alone (0.7.4: the
+   Impeller FEA explorer's tab strip and view chips had lost their borders and padding) */
+.kpg button:where(:not(.btn, .chip, .seg > button)) { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 .kpg button:disabled { cursor: not-allowed; opacity: .5; }
 .kpg .sym { font-family: var(--sym); font-style: italic; }
 .kpg .kscroll { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -187,12 +189,16 @@
 
 /* ---------- chart frame (Datum Plot style) ---------- */
 .kcfr { position: relative; background: var(--bg2); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.kcfr > header { display: flex; align-items: center; gap: 14px; padding: 7px 10px 4px 12px; flex: none; }
-.kcfr .ttl { display: flex; flex-direction: column; min-width: 0; flex: 0 1 auto; max-width: 50%; }
+.kcfr > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 7px 10px 4px 12px; flex: none; }
+/* the title and subtitle keep their full width; the legend takes the rest of the row and wraps inside it, or, when less
+   than ~260 px is left, moves to a row of its own below the title (never truncating the title) */
+.kcfr .ttl { display: flex; flex-direction: column; min-width: 0; flex: 0 0 auto; max-width: 100%; }
 .kcfr .ttl b { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kcfr .ttl small { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kcfr .tools { display: flex; gap: 6px; align-items: center; flex: none; }
 .klgd { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-left: auto; justify-content: flex-end; font-size: 11px; color: var(--text2); min-width: 0; }
+.kcfr > header > .klgd { flex: 1 1 260px; }
+.kcfr > header > .tools { margin-left: auto; }
 .klgd .li { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .klgd .sw { width: 18px; height: 0; border-top: 2px solid var(--c); display: inline-block; }
 .klgd .sw.da { border-top-style: dashed; } .klgd .sw.do { border-top-style: dotted; }
@@ -300,4 +306,44 @@
 .pgscroll:has(.kpg) > .pgrow > .content > .island > .wf-banner { margin: 6px 16px 0; flex: none; }
 .pgscroll:has(.kpg) > .pgrow > .content > .island > .wf-foot { flex: none; }
 /* 0.7.3 (c2): long result columns on the c2 pages scroll as a whole instead of squeezing tables and panels */
-.kpg:is([data-kit=materials], [data-kit=impfea], [data-kit=rotor], [data-kit=bearings], [data-kit=lateral], [data-kit=torsional], [data-kit=dynamics], [data-kit=aux]) :is(.kres, .kscroll) > * { flex-shrink: 0; }
+/* 0.7.4: layout robustness on every kit page (replaces the 0.7.3 rule limited to the c2 pages). The results column and the page
+   scroll area scroll as a whole: a panel, table, chart or row in them never shrinks below its content (at a 1500 x 730 laptop window the
+   impeller sketches and charts drew over the panels below). A box that should fill the column still grows (flex: 1). */
+.kpg :is(.kres, .kscroll) > * { flex-shrink: 0; min-height: auto; }
+.kpg :is(.kres, .kscroll) > .krow > * { min-height: auto; }
+/* a chart keeps a readable plot area and follows its panel's width (components/Plot redraws on resize) */
+.kpg .kcfr > .kcpl { min-height: 160px; }
+/* chart header: title (up to 60 % of the width, so it is not cut at half a row), the legend wrapping in the middle, the tools always
+   top right */
+.kpg .kcfr > header { display: grid; grid-template-columns: fit-content(60%) minmax(0, 1fr) auto; align-items: start; column-gap: 14px; }
+.kpg .kcfr .ttl { max-width: none; grid-column: 1; }
+.kpg .kcfr .ttl b { white-space: normal; }
+.kpg .kcfr .klgd { grid-column: 2; padding-top: 2px; }
+.kpg .kcfr > header > .tools { grid-column: 3; grid-row: 1; }
+.kpg .kcfr { container-type: inline-size; }
+@container (max-width: 640px) {
+  .kpg .kcfr > header { grid-template-columns: minmax(0, 1fr) auto; }
+  .kpg .kcfr > header > .tools { grid-column: 2; }
+  .kpg .kcfr .klgd { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; margin-left: 0; }
+}
+/* panel and table title bars: titles never clip, the tools wrap below them when the box is narrow */
+.kpg :is(.kpanel, .ktw) > .tb { flex-wrap: wrap; row-gap: 4px; }
+.kpg :is(.kpanel, .ktw) > .tb h3 { white-space: normal; min-width: 0; }
+/* KPI strip: each tile at least as wide as its label and value; tiles wrap instead of clipping */
+.kpg .kst > div { flex: 1 0 auto; max-width: 100%; }
+/* rows of side-by-side boxes stack, and the inputs | results split becomes one column, when the space is narrow */
+.kpg :is(.kres, .kscroll) { container-type: inline-size; }
+@container (max-width: 720px) { .kpg .krow { flex-direction: column; } }
+.kpg { container: kpg / inline-size; }
+@container kpg (max-width: 880px) {
+  .kpg .ksplit { display: flex; flex-direction: column; overflow: auto; }
+  .kpg .ksplit > .kin { flex: none; max-height: none; }
+  .kpg .ksplit > .kin > .ib { overflow: visible; flex: none; }
+  .kpg .ksplit > .kin .kfld { max-width: 560px; }
+  .kpg .ksplit > .krh { display: none; }
+  .kpg .ksplit > .kres { flex: none; overflow: visible; }
+}
+/* 0.7.4: page header: the title never shrinks under the in-page tabs; the tabs move to a second line when the two do not fit */
+.kphd { flex-wrap: wrap; column-gap: 22px; row-gap: 0; }
+.kphd .tt { flex: none; max-width: 100%; }
+.kphd .kptabs { flex: 0 1 auto; }

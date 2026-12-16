@@ -467,7 +467,7 @@ def bearing_cases(jb: dict, speeds_rad: np.ndarray, design) -> list[dict]:
         t_oil = design.oil_supply_temperature_c + sgn * dt
         jbc = {}
         for lb, (b, W) in jb.items():
-            pre = b.preload if b.kind == "plain_cylindrical" else 1 - f * (1 - b.preload)
+            pre = b.preload if b.kind == "plain_cylindrical" or f == 1.0 else 1 - f * (1 - b.preload)
             jbc[lb] = (dataclasses.replace(b, clearance=b.clearance * f, preload=pre), W)
         tabs = bearing_tables(jbc, speeds_rad, design.model_copy(update={"oil_supply_temperature_c": t_oil}))
         out.append({"key": key, "label": label, "oil_inlet_c": t_oil, "tables": tabs})

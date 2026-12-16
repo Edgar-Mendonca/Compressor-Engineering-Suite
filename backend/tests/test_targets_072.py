@@ -42,10 +42,12 @@ def test_seal_results_for_the_seals_page(ran):
     assert lab["eye_p_up_bara"] > lab["eye_p_down_bara"]
     lk = s["leakage"]
     m = lk["mass_flow_kg_s"]
-    total = sum(x["eye_leakage_kg_s"] + x["interstage_leakage_kg_s"] for x in s["labyrinths"])
+    # 0.7.4: the last impeller has no interstage seal (it faces the balance piston): its interstage values are None
+    assert s["labyrinths"][-1]["interstage_leakage_kg_s"] is None and s["labyrinths"][-1]["back_seal"] == "balance piston"
+    total = sum(x["eye_leakage_kg_s"] + (x["interstage_leakage_kg_s"] or 0) for x in s["labyrinths"])
     assert lk["eye_interstage_kg_s"] == pytest.approx(total)
     assert lk["total_pct"] == pytest.approx(100 * total / m)
-    per = [x["eye_leakage_pct"] + x["interstage_leakage_pct"] for x in s["labyrinths"]]
+    per = [x["eye_leakage_pct"] + (x["interstage_leakage_pct"] or 0) for x in s["labyrinths"]]
     assert lk["eye_interstage_pct"] == pytest.approx(max(per)) and lk["stage_pct"] == pytest.approx(per)
     assert lk["limit_pct"] == 5.0
     bp = s["balance_piston"]

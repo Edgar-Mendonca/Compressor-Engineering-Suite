@@ -55,7 +55,7 @@ export const MODULES: Module[] = [
   { id: "impfea", label: "Impeller FEA validation", group: "mechanical", checks: ["structural.impeller_fea", "structural.impeller3d"],
     desc: "3D cyclic-sector FEA: stresses at MCS and overspeed, permanent growth, modes and fatigue.",
     how: "Look at peak stress at MCS and 115 % overspeed against yield, and the predicted overspeed growth." },
-  { id: "cfd", label: "CFD-lite flow", group: "mechanical", checks: [],
+  { id: "cfd", label: "CFD-lite flow", group: "mechanical", checks: ["cfd"],
     desc: "Fast stage flow analysis: meridional field (streamline curvature), blade loading, diffuser stall and volute, return-vane cascade, CFD export.",
     how: "Pick the impeller, review the checks and fields, then download the report or the CFD case." },
   { id: "rotor", label: "Rotor, shaft & thrust", group: "mechanical", checks: ["mechanical"],

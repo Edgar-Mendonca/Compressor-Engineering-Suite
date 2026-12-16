@@ -62,6 +62,25 @@ def _gas_summary(gas, project) -> dict:
             "pco2_suction_bar": gas.composition.get("CO2", 0.0) * case.suction_pressure_bara}
 
 
+def case_gas(project, case):
+    """The property model of one operating case: its own gas (a case of the case book carries the composition at the inlet of its
+    section) or the project gas. Set-ups are cached per composition by make_gas."""
+    g = case.gas or project.gas
+    return make_gas(g.components, g.backend)
+
+
+def _case_gas_rows(project, cases_out) -> list[dict]:
+    """Per case: where the gas comes from and its molecular weight, k = cp/cv and Z at the case's suction (real-gas model)."""
+    rows = []
+    for c, out in zip(project.cases, cases_out):
+        s1 = out.get("suction")
+        x = (c.gas or project.gas).components
+        rows.append({"case": c.name, "own_gas": c.gas is not None, "note": c.gas_note, "mw": getattr(s1, "mw", None),
+                     "k1": getattr(s1, "k", None), "z1": getattr(s1, "Z", None), "n_s1": getattr(s1, "n_s", None),
+                     "h2s_pct": 100 * x.get("H2S", 0.0) / (sum(x.values()) or 1), "co2_pct": 100 * x.get("CO2", 0.0) / (sum(x.values()) or 1)})
+    return rows
+
+
 def _supports_from_tables(tables: dict, rotor: dict, speeds_rad: np.ndarray) -> list[fe.Support]:
     out = []
     for (label, tab), z in zip(tables["bearings"].items(), rotor["bearing_z_m"]):
@@ -75,7 +94,10 @@ def run_project(project, level: str = "full") -> dict:
     t0 = time.time()
     res: dict = {"project": project.name, "revision": project.revision, "software_version": __version__,
                  "input_hash": input_hash(project), "level": level}
-    gas = make_gas(project.gas.components, project.gas.backend)
+    # Every case runs with its own gas (case.gas, else the project gas); the design case's gas sizes the machine and is the one
+    # gas of the map, the piping and the material screening at the design point.
+    gases = [case_gas(project, c) for c in project.cases]
+    gas = case_gas(project, project.design_case())
     res["gas"] = _gas_summary(gas, project)
 
     # Step 4: selection and stage design on the design case. With a case book in bundle mode the machine is the whole bundle
@@ -89,31 +111,75 @@ def run_project(project, level: str = "full") -> dict:
     else:
         sizing = size_compressor(gas, project)
     res["sizing"] = full or sizing
-    # Step 3: every operating case on the real-gas model; efficiency from the map when not given.
-    ops = [operating_point(gas, sizing, project, c) for c in project.cases]
+    # Step 3: every operating case on the real-gas model; efficiency from the map when not given. Left of the anti-surge control
+    # line a case runs on the line with the excess recycled (power includes the recycle).
+    ctl = [(project.design_basis.surge_control_margin, None)] * len(project.cases)
+    b_secs = b_sets = None
+    if full is not None:
+        # every case of the bundle in every section (each with its own gas, one speed per case, recycle per the bundle's loops):
+        # the bundle table of the detailed analysis, and the stage-by-stage conditions of every case for seals and materials
+        from compsuite.casebook.convert import find_case
+        from compsuite.casebook.envelope import case_stage_sets
+        from compsuite.casebook.machine import control_margin
+        from compsuite.casebook.runall import run_bundle
+        bi_, si_ = full["bundle"]["index"], min(book.active_section, full["n_sections"] - 1)
+        b_ = book.bundles[bi_]
+        b_secs, b_sum = run_bundle(project, bi_, with_maps=False, keep_stages=True, sizing=full)
+        b_sets = case_stage_sets(full, b_secs)
+        rows_si = {r["case"]: r for r in b_secs[si_]["cases"]} if si_ < len(b_secs) else {}
+        ctl = []
+        for c in project.cases:
+            bc = find_case(b_, c.name)
+            r = rows_si.get(c.name)
+            shared = (r.get("mass_flow_kg_h") or 0) / 3600 if r and r.get("recycle_arrangement") == "overall" and r.get("recycle_kg_h") else None
+            ctl.append((control_margin(project.design_basis, b_, bc, si_)[0] if bc else project.design_basis.surge_control_margin, shared))
+    ops = [operating_point(g, sizing, project, c, control=k, m_min=mm) for g, c, (k, mm) in zip(gases, project.cases, ctl)]
+    for c, op in zip(project.cases, ops):
+        if c.gas_note:
+            op.setdefault("notes", []).insert(0, c.gas_note[0].upper() + c.gas_note[1:])
     res["operating_points"] = ops
     cases = []
-    for i, (c, op) in enumerate(zip(project.cases, ops)):
+    for i, (c, op, g) in enumerate(zip(project.cases, ops, gases)):
         eta = c.polytropic_efficiency or op.get("eta_p") or sizing["polytropic_efficiency_overall"]
-        out = evaluate_case(gas, c, float(eta), project.design_basis.mechanical_loss_fraction, row=i)
+        out = evaluate_case(g, c, float(eta), project.design_basis.mechanical_loss_fraction, row=i)
+        out["trace"].assumptions.append(
+            (f"Gas of this case: its own composition, MW {g.mw():.2f} kg/kmol" + (f" ({c.gas_note})" if c.gas_note else ""))
+            if c.gas is not None else f"Gas of this case: the project gas, MW {g.mw():.2f} kg/kmol")
         if sizing["n_sections"] > 1:
             out["trace"].warn("Intercooled design: single-section case evaluation shown for reference; "
                               "see sizing sections and the operating point for the intercooled result")
         cases.append(out)
     res["cases"] = cases
+    res["case_gas"] = _case_gas_rows(project, cases)
     res["performance_map"] = performance_map(gas, sizing, project, n_points=16 if level == "full" else 8) \
         if level == "full" else {"lines": [], "surge_line": [], "stonewall_line": []}
+    if len({id(g) for g in gases}) > 1:
+        res["performance_map"]["gas_note"] = (f"Map drawn for the design case's gas (MW {gas.mw():.2f}); each operating point is solved with its own gas, "
+                                              "so a point of another gas sits where that gas meets its discharge pressure")
 
     if full is not None:
         full["_op_rec"] = sizing.get("_op_rec")
         sizing = full
-        res["bundle"] = full["bundle"]
+        res["bundle"] = dict(full["bundle"])
+        res["bundle"]["operating"] = {"cases": b_sum.get("cases", []), "recycle": b_sum.get("recycle"),
+                                      "sections": [{"section": x["section"], "rows": [{k: v for k, v in r.items() if not k.startswith("_") and k != "map"}
+                                                                                       for r in x["cases"]]} for x in b_secs]}
 
-    # Materials (screening) at the hottest condition.
-    t_max = max(s["T_out_c"] for s in sizing["stages"])
+    # Materials (screening) at the hottest condition. A bundle: every case of every section (the envelope of the bundle run).
+    env = None
+    if full is not None:
+        from compsuite.casebook.envelope import envelope
+        env = envelope(full, b_sets)
+    t_max = max(s["T_out_c"] for s in (env or sizing)["stages"])
     t_min = min(min(c.suction_temperature_c for c in project.cases), -10.0)
-    ph2s = res["gas"]["ph2s_suction_bar"] * max(c.discharge_pressure_bara for c in project.cases) / project.design_case().suction_pressure_bara
-    wet = "H2O" in project.gas.components
+    # Highest H2S partial pressure of any case (its own H2S fraction at its own discharge pressure); wet if any case has water.
+    ph2s = max(g.composition.get("H2S", 0.0) * c.discharge_pressure_bara for g, c in zip(gases, project.cases))
+    wet = any("H2O" in g.composition for g in gases)
+    if b_secs:
+        rows_all = [r for x in b_secs for r in x["cases"] if r.get("_gas") is not None]
+        t_min = min([t_min] + [r["suction_c"] for r in rows_all])
+        ph2s = max([ph2s] + [r["_gas"].composition.get("H2S", 0.0) * (r.get("discharge_bara") or 0) for r in rows_all])
+        wet = wet or any("H2O" in r["_gas"].composition for r in rows_all)
     shaft_mat = at_temperature(project.shaft.material, t_max)
     imp_mat = at_temperature(project.shaft.impeller_material, t_max)
     mats = {}
@@ -153,8 +219,19 @@ def run_project(project, level: str = "full") -> dict:
     res["casings"] = casings
     if simple:
         _bundle_checks(res, project, full, casings)
-    res["material_assessment"] = material_assessment(gas, sizing, project,
+    res["material_assessment"] = material_assessment(gas, env or sizing, project,
                                                      [i for c in casings for i in c["impellers"]["impellers"]])
+    if env is not None:
+        res["material_assessment"]["trace"].assumptions.append(
+            f"Bundle: at every stage the highest pressure and temperature of any of the {env['_envelope']['cases']} cases (hottest "
+            f"{env['_envelope']['hottest_case']}), with the gas of the case with the most H2S (then CO2, water) in each section")
+    if b_sets and simple and len(casings) == 1:
+        from compsuite.casebook.envelope import worst_seals
+        cas = casings[0]
+        sub0 = dict(sizing, stages=[sizing["stages"][i] for i in sizing["casings"][0]])
+        w = worst_seals(seal_analysis, gas, sub0, cas["impellers"]["impellers"], project, cas["rotor"], b_sets)
+        if w:
+            cas["seals"]["worst_case"] = w
     res["_gas"] = gas
     design_idx = next((i for i, c in enumerate(project.cases) if c.is_design), 0)
     res["piping"] = piping_analysis(gas, cases[design_idx], res["performance_map"], project)
@@ -168,6 +245,8 @@ def run_project(project, level: str = "full") -> dict:
         # then the gear and the branched torsional train.
         from compsuite.mechanical.machines import analyse_machine
         extra_loss = analyse_machine(project, res, gas, sizing, shaft_mat, imp_mat, level, analyse_rotor)
+        from compsuite.geometry.parts import refit
+        refit(project, res)            # parts again, with the analysed seal and bearing clearances of each rotor
         casings = res["casings"]
         _bundle_checks(res, project, full, casings)
     else:
@@ -190,6 +269,13 @@ def run_project(project, level: str = "full") -> dict:
         from compsuite.casebook.machine import construction_checks
         res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], res.pop("_crit"), None,
                                                       res["geometry"]["casing"]["design_pressure_bara"])
+
+    # Step 13b: CFD-lite of every impeller (full level only) for the checklist and the dashboard.
+    if level == "full":
+        from compsuite.aero.cfdlite import project_screen
+        t_cfd = time.time()
+        res["cfdlite"] = project_screen(res, gas, project.geometry.diffuser_wall_roughness_um * 1e-6)
+        res["cfdlite_elapsed_s"] = time.time() - t_cfd
 
     # Step 14: verification.
     res["checklist"] = build_checklist(project, res)

@@ -12,9 +12,10 @@ import { BlurText, StatusMark } from "./kc3";
 const KINDS = ["gad", "section", "rotor", "stator", "assembly", "impeller", "nozzles"] as const;
 const KIND_WORD: Record<string, string> = { gad: "General arrangement", section: "Cross-section", rotor: "Rotor and shaft", stator: "Stator (diaphragms and flow path)",
   assembly: "Rotor–stator assembly", impeller: "Impellers", nozzles: "Nozzle schedule" };
-/** 0.6.5: overhung and integrally geared machines have volutes in place of the diaphragms. */
+/** 0.6.5: overhung and integrally geared machines have volutes in place of the diaphragms (0.7.4: drawn from the parts, with the
+ *  suction cover, diffuser back wall and eye seal; one sheet per pinion). */
 const kindWord = (k: string, project: Json) =>
-  k === "stator" && (project?.geometry?.machine_type ?? "between_bearing") !== "between_bearing" ? "Volutes" : KIND_WORD[k];
+  k === "stator" && (project?.geometry?.machine_type ?? "between_bearing") !== "between_bearing" ? "Stator (suction covers, volutes)" : KIND_WORD[k];
 const SIZES = ["A0", "A1", "A2", "A3", "A4"];
 const SCALES = [1, 2, 2.5, 5, 10, 15, 20, 25, 50, 75, 100];
 const DWG_VERSIONS: [string, string][] = [["R2000", "AutoCAD 2000"], ["R2004", "AutoCAD 2004"], ["R2007", "AutoCAD 2007"], ["R2010", "AutoCAD 2010"],

@@ -330,6 +330,7 @@ def extract(pages: list[Page], learned: dict[str, str] | None = None) -> Result:
             if len(cols) >= 2 or (len(cols) == 1 and page.kind == "excel"):
                 tb = find_table(page, li, cols, tb)
                 block = ""
+                props_mode = False     # a new table ends a pseudo-component property table above it on the same page / sheet
                 sections.setdefault(tb.bundle, [c.label for c in tb.cases[0]["cols"]])
                 last_bundle = tb.bundle
                 for c in tb.cases:
@@ -603,7 +604,18 @@ def _build(found, comps, pseudo, barometer, order, sections, unused, pages) -> R
         for c in b.cases:
             for s in c.sections:
                 s.components = {k: v for k, v in s.components.items() if v}
-    from compsuite.casebook.convert import missing as miss, mw_of
+    from compsuite.casebook.convert import case_label, effective, missing as miss, mw_of
+    for b in book.bundles:
+        # Unique case names that keep the variant label: a datasheet that states the variant (MW+3 / MW-3) only in the page
+        # title gives every variant column the base case's name; the label is added to the name, and any name still repeated
+        # in the bundle is numbered.
+        seen: dict[str, int] = {}
+        for c in b.cases:
+            c.name = case_label(c)
+            k = c.name.lower()
+            seen[k] = seen.get(k, 0) + 1
+            if seen[k] > 1:
+                c.name = f"{c.name} ({seen[k]})"
     missing, checks = [], []
     for bi, b in enumerate(book.bundles):
         for ci, c in enumerate(b.cases):
@@ -611,6 +623,10 @@ def _build(found, comps, pseudo, barometer, order, sections, unused, pages) -> R
                 m = miss(s)
                 if m:
                     missing.append({"bundle": bi, "case": ci, "section": si, "items": m})
+                if "gas composition" in m and len(m) == 1:
+                    note = effective(b, c, si)[1]
+                    if note:
+                        checks.append({"bundle": bi, "case": ci, "section": si, "status": "attention", "text": f"{c.name}: {note}"})
                 tot = sum(s.components.values())
                 where_s = f"{c.name} {c.group} · {b.section_names[si] if si < len(b.section_names) else si + 1}".replace("  ", " ")
                 if s.components and abs(tot - 100) > 0.6:

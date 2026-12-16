@@ -108,9 +108,9 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.4</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div>
-            <div><span class="rmv">0.7.5</span><b>AI Link</b><span>Claude reads and changes the open project.</span></div>
-            <div><span class="rmv">0.7.6</span><b>FEA on Datum Mesh</b><span>Impeller and disc stress solved by Datum Mesh, our solver as a cross-check.</span></div></div></section>
+          <div class="rmtile"><div class="next"><span class="rmv">0.7.5</span><b>Construction data</b><span>Datasheet construction data, vendor vs CentriForge per case, sour and pressure checks.</span></div>
+            <div><span class="rmv">0.7.6</span><b>Links to Datum apps</b><span>Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc.</span></div>
+            <div><span class="rmv">0.7.7</span><b>AI Link</b><span>Claude reads and changes the open project.</span></div></div></section>
       </div>
       <UpdateCard />
     </div>
@@ -139,7 +139,7 @@ const Export = () => (
         <XT icon="v-model3d" t="3D model" d="The machine as an assembly of named solids, or a mesh." cmds={[["x-step", "STEP"], ["x-stl", "STL"]]} />
         <XT icon="v-rotor" t="Rotor CAD" d="The rotor alone (STEP needs CadQuery on the server)." cmds={[["x-rotor-step", "STEP"], ["x-rotor-stl", "STL"]]} />
       </div></section>
-    <p class="note"><Icon n="help" />Sending maps and checks to the Datum apps comes in 0.7.4.</p>
+    <p class="note"><Icon n="help" />Sending maps and checks to the Datum apps comes in 0.7.6.</p>
   </div>
 );
 

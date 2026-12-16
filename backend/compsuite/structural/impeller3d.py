@@ -259,7 +259,10 @@ class Sector:
         self.Xe, self.detJ, self.dNx, self.B = _geometry(self.nodes, self.els)
         self.D1 = _Dmat(1.0, nu)
         self.vol = self.detJ.sum(1)
-        self.Ke1 = np.einsum("egik,ij,egjl,eg->ekl", self.B, self.D1, self.B, self.detJ)   # per unit E
+        # per unit E: Ke = sum_g B_g^T D B_g detJ_g, as one batched matmul over (gauss point, strain) rows
+        ne, ng = self.detJ.shape
+        DB = np.matmul(self.D1, self.B) * self.detJ[:, :, None, None]
+        self.Ke1 = np.matmul(self.B.reshape(ne, ng * 6, 24).transpose(0, 2, 1), DB.reshape(ne, ng * 6, 24))
         Me = np.einsum("ga,gb,eg->eab", NN, NN, self.detJ) * rho
         self.Me = np.einsum("eab,ij->eaibj", Me, np.eye(3)).reshape(-1, 24, 24)
         self.K0 = _assemble(self.els, self.Ke1, self.ndof) * E
@@ -349,8 +352,14 @@ class Sector:
 
     # solve
     def solve(self, f, Escale=None):
-        K = self.K0 if Escale is None else _assemble(self.els, self.Ke1, self.ndof, Escale * self.E)
         T = self.T(0)
+        if Escale is None:   # the elastic stiffness is reused for every load case: factorise it once
+            lu = self.__dict__.get("_lu0")
+            if lu is None:
+                Kr = (T.T @ (self.K0 + self._penalty(0)) @ T).tocsc()
+                lu = self._lu0 = spla.splu(Kr)
+            return T @ lu.solve(T.T @ f)
+        K = _assemble(self.els, self.Ke1, self.ndof, Escale * self.E)
         Kr = (T.T @ (K + self._penalty(0)) @ T).tocsr()
         return T @ spla.spsolve(Kr.tocsc(), T.T @ f)
 

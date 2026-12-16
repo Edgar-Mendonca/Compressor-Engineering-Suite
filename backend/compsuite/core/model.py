@@ -72,6 +72,8 @@ class OperatingCase(Checked):
     flow_unit: FlowUnit = "kg/s"
     polytropic_efficiency: Optional[float] = Field(None, description="None = estimated from the stage design")
     measured_discharge_temperature_c: Optional[float] = Field(None, description="Test/plant data: back-calculate efficiency")
+    gas: Optional[GasComposition] = Field(None, description="Gas at the inlet of this case (of the section analysed); None = the project gas")
+    gas_note: str = Field("", description="Where the case's gas comes from (e.g. inherited from another case of the bundle)")
 
 
     @model_validator(mode="after")
@@ -96,6 +98,9 @@ class DesignBasis(Checked):
     intercooler_outlet_temperature_c: float = 40.0
     intercooler_pressure_drop_bar: float = 0.5
     mechanical_loss_fraction: float = 0.015
+    surge_control_margin: float = Field(0.10, ge=0, le=0.5, description="Anti-surge control line: flow margin from surge (fraction of the "
+                                        "machine flow) that the recycle valve keeps; a case left of it runs on the control line with the "
+                                        "excess recycled (power includes the recycle)")
     driver_rating_margin: float = 1.10
     min_operating_speed_pct: float = 70.0
     max_continuous_speed_pct: float = 105.0
@@ -515,6 +520,8 @@ class SectionCase(BaseModel):
     temperature_unit: TemperatureUnit = "°C"
     discharge_temperature: Optional[float] = Field(None, description="Expected discharge temperature from the datasheet")
     mw: Optional[float] = Field(None, description="Molecular weight stated on the datasheet (cross-check)")
+    gas_from: Optional[str] = Field(None, description="Case of the same bundle whose composition this section uses while its own is blank; "
+                                    "None = automatic (closest stated MW, else the rated case)")
     z1: Optional[float] = None
     k1: Optional[float] = None
     inlet_flow_am3_h: Optional[float] = None
@@ -571,6 +578,11 @@ class Bundle(BaseModel):
     speed_rated_rpm: Optional[float] = Field(None, description="Rated speed of the bundle; None = vendor speed of the design case, else from sizing")
     design_case: Optional[str] = Field(None, description="Case the machine is sized on; None = highest vendor speed, else rated / design / guarantee, else the first")
     machine_fixed: bool = Field(False, description="The machine decision is fixed; later stages are no longer provisional")
+    surge_control_pct: Optional[float] = Field(None, ge=0, le=50, description="Anti-surge control margin of this bundle, % of flow from surge; "
+                                               "None = the vendor's turndown in its recycle cases, else the design basis")
+    recycle: Optional[Literal["section", "overall"]] = Field(None, description="Anti-surge loops: section = one per section (its discharge back "
+                                                             "to its suction); overall = one loop from the last discharge to the first suction "
+                                                             "(the same recycle through every section); None = from the datasheet, else per section")
     fixed_inputs: str = Field("", description="Fingerprint of the inputs when the machine was fixed (out-of-date marking)")
     construction: Construction = Field(default_factory=Construction)
 
@@ -629,6 +641,8 @@ class GeometryInputs(BaseModel):
     """Inputs of the machine geometry (stator, casing, nozzles); blank values are worked out from the design."""
     casing_type: Literal["auto", "barrel", "horizontal_split"] = Field("auto", description="auto = barrel when the datasheet says radial split or the pressure is high")
     diffuser_ratio: float = Field(1.55, ge=1.2, le=2.2, description="Vaneless diffuser outlet / impeller tip diameter D3/D2")
+    diffuser_wall_roughness_um: float = Field(10.0, ge=0, le=500, description="Equivalent sand-grain roughness of the vaneless diffuser walls "
+                                              "(CFD-lite wall friction); 10 µm suits machined walls (Ra about 1.6–3.2 µm)")
     design_pressure_bara: Optional[float] = Field(None, description="Blank = 1.1 x the highest of settle-out and every case's discharge pressure")
     design_temperature_c: Optional[float] = Field(None, description="Blank = highest discharge temperature + 15 °C")
     corrosion_allowance_mm: float = Field(3.0, ge=0, le=12)
@@ -746,6 +760,14 @@ class Project(BaseModel):
     targets: ProjectTargets = Field(default_factory=ProjectTargets, description="Project targets: surge margin, seal leakage, attention threshold")
     dynamics: dict[str, Any] = Field(default_factory=dict, description="Dynamic simulation set-up: edited network (P&ID) and scenario; empty = built from the design")
     report: ReportInfo = Field(default_factory=ReportInfo, description="Title block of the printouts: document number, revision, client, sign-off names")
+
+    @model_validator(mode="after")
+    def _migrate_case_gas(self):
+        """Old files: per-case gas and case labels from the case book (casebook.convert.migrate)."""
+        if self.case_book.bundles:
+            from compsuite.casebook.convert import migrate
+            migrate(self)
+        return self
 
     def design_case(self) -> OperatingCase:
         for c in self.cases:

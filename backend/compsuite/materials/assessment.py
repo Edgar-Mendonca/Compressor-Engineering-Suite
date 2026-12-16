@@ -38,6 +38,7 @@ from compsuite.core.trace import record
 from compsuite.materials.database import get_material
 from compsuite.materials.selection import (CS_FAMILIES, component_class, component_zone, criterion,
                                            select_materials, zone_rows)
+from compsuite.thermo.backends import stage_gas
 from compsuite.thermo.eos import water_psat
 
 SOUR_BAR = 0.003  # ISO 15156-2 threshold, 0.3 kPa
@@ -128,14 +129,19 @@ def stage_conditions(gas, sizing: dict, project) -> list[dict]:
     yh2s, yco2 = x.get("H2S", 0.0), x.get("CO2", 0.0)
     yw = x.get("H2O", ma.water_content_ppmv * 1e-6)
     dc = project.design_case()
-    pts = []  # name, P, T, yw
+    pts = []  # name, P, T, yw, yco2, yh2s
     if not ma.overrides_only:
         y = min(yw, psat_bar(dc.suction_temperature_c) / dc.suction_pressure_bara)
-        pts.append(["Suction", dc.suction_pressure_bara, dc.suction_temperature_c, y])
+        pts.append(["Suction", dc.suction_pressure_bara, dc.suction_temperature_c, y, yco2, yh2s])
+        sec = 0
         for s in sizing["stages"]:
+            xs = stage_gas(sizing, s, gas).composition          # a bundle: the stage's own section gas (after the knockout)
+            if s.get("section", 0) != sec and "H2O" in xs:      # a new section with its own analysed gas: its own water content
+                y = xs["H2O"]
+            sec = s.get("section", 0)
             y = min(y, psat_bar(s["T_in_c"]) / s["P_in_bara"])  # knock-out at stage inlet
-            pts.append([f"Stage {s['index'] + 1}", s["P_out_bara"], s["T_out_c"], y])
-    pts = [dict(name=n, P=P, T=T, yw=w, yco2=yco2, yh2s=yh2s, ph=None, cr=None, source="process") for n, P, T, w in pts]
+            pts.append([f"Stage {s['index'] + 1}", s["P_out_bara"], s["T_out_c"], y, xs.get("CO2", 0.0), xs.get("H2S", 0.0)])
+    pts = [dict(name=n, P=P, T=T, yw=w, yco2=c2, yh2s=hs, ph=None, cr=None, source="process") for n, P, T, w, c2, hs in pts]
     sop_ov = {}
     for o in ma.stage_overrides:
         key = o.location.strip().lower()

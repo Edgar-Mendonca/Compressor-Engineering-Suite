@@ -1,17 +1,21 @@
 // Calculation transparency: formulas (KaTeX), step cards, symbols, the theory handbook and references.
 // Traces register their steps while shown; Kpis and Table cells whose label matches a step open its card.
 import { MODULES } from "../modules";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import katex from "katex";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import "katex/dist/katex.min.css";
 import { api, fmt, type Json } from "../api";
+import { katexNow, onKatex } from "./katexLazy";
 
 export type Step = { name: string; formula: string; given: Record<string, [unknown, string]>; result: unknown; unit: string;
   symbol: string; row: number | null; note: string; ui?: string[] };
 type Entry = { step: Step; trace: Json };
 
 export function Tex({ tex, block }: { tex: string; block?: boolean }) {
-  const html = katex.renderToString(tex, { displayMode: !!block, throwOnError: false, output: "html" });
+  const [, setLoaded] = useState(0);
+  const katex = katexNow();
+  useEffect(() => (katex ? undefined : onKatex(() => setLoaded(1))), [katex]);
+  const html = useMemo(() => katex?.renderToString(tex, { displayMode: !!block, throwOnError: false, output: "html" }), [katex, tex, block]);
+  if (html === undefined) return <span className={block ? "tex block" : "tex"} />;   // KaTeX still loading (first use only)
   return <span className={block ? "tex block" : "tex"} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
@@ -210,14 +214,5 @@ export function Handbook({ page }: { page?: string }) {
       <nav>{list.map((p) => <button key={p.id} className={p.id === cur ? "on" : ""} onClick={() => setCur(p.id)}>{p.title}</button>)}</nav>
       <article>{text ? <Markdown text={text} /> : <p className="muted">Loading…</p>}</article>
     </div>
-  );
-}
-
-export function References() {
-  const [groups, setGroups] = useState<Json[]>([]);
-  useEffect(() => { api.references().then(setGroups).catch(() => undefined); }, []);
-  return (
-    <div className="refs">{groups.map((g) => (
-      <div key={g.group}><h4>{g.group}</h4><ul>{g.items.map((r: string) => <li key={r}>{r}</li>)}</ul></div>))}</div>
   );
 }

@@ -17,6 +17,8 @@ import "./print.css";
 registerPrintHelp();
 
 const KEY = "centriforge.print";
+/** Views collected at the same time for the whole-project printout (24: all of them at once). */
+const PRINT_PARALLEL = 24;
 const loadOpts = (): PD.PrintOpts => { try { return { ...PD.DEFAULT_OPTS, ...JSON.parse(ls.get(KEY) ?? "{}"), scope: "view", cases: null }; } catch { return { ...PD.DEFAULT_OPTS }; } };
 const [opts, setOptsSig] = createSignal<PD.PrintOpts>(loadOpts());
 const setOpts = (o: Partial<PD.PrintOpts>) => { const n = { ...opts(), ...o }; setOptsSig(n); ls.set(KEY, JSON.stringify({ ...n, cases: null, scope: "view" })); };
@@ -60,13 +62,14 @@ export const PrintPage = () => {
       if (g === gen) { setHs([h]); setStatus(""); }
       return;
     }
-    const list = PD.PROJECT_VIEWS(), out: PD.Harvest[] = [];
-    for (let i = 0; i < list.length; i++) {
-      if (g !== gen) return;
-      setStatus(`Collecting ${viewTitle(list[i].id)}… (${i + 1} of ${list.length})`);
-      try { const h = await PD.harvestOffscreen(list[i]); if (PD.hasContent(h, S().results)) out.push(h); } catch { /* a view that fails to open is left out */ }
-    }
-    if (g === gen) { setHs(out); setStatus(""); }
+    // every view off screen, several at a time (their charts and server calculations load together), and the formulas
+    // of the calculation steps rendered meanwhile
+    const list = PD.PROJECT_VIEWS(), r = S().results, stop = () => g !== gen;
+    setStatus(`Collecting ${list.length} views…`);
+    void PD.warmCalc(r, stop);
+    const got = await PD.harvestMany(list, PRINT_PARALLEL, (k) => { if (!stop()) setStatus(`Collecting the views… (${k} of ${list.length})`); }, stop);
+    if (stop()) return;
+    setHs(got.filter((h): h is PD.Harvest => !!h && PD.hasContent(h, r))); setStatus("");
   };
   createEffect(on(() => [opts().scope, S().results, S().active] as const, () => { void collect(); }));
   onCleanup(() => { gen++; });

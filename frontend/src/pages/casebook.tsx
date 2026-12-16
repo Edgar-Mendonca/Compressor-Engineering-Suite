@@ -31,6 +31,38 @@ export type Col = { ci: number; si: number };
 export const colsOf = (b: Json): Col[] => (b?.cases ?? []).flatMap((_: Json, ci: number) => (b.section_names as string[]).map((_n, si) => ({ ci, si })));
 export const secOf = (b: Json, x: Col): Json => b.cases[x.ci]?.sections?.[x.si] ?? emptySection();
 export const caseName = (c: Json) => `${c.name}${c.group ? ` · ${c.group}` : ""}`;
+/** The unique label of a case (same rule as the server's case_label): the name, plus the variant group when the name does not state it. */
+export const caseLabelOf = (c: Json): string => {
+  const name = String(c?.name ?? "").trim(), g = String(c?.group ?? "").trim();
+  if (!g || /\bMW\s*[+-]\s*\d/i.test(name) || name.replace(/\s/g, "").toLowerCase().includes(g.replace(/\s/g, "").toLowerCase())) return name;
+  return `${name} ${g}`;
+};
+const hasGas = (s: Json) => Object.values(s?.components ?? {}).reduce((a: number, v) => a + Number(v || 0), 0) > 0;
+const RATED = /\b(rated|design|guarantee)\b/i;
+/** The case whose composition a section without one inherits (same rule as the server's base_case): the case set on the section
+ *  (gas_from), else the closest stated MW (same group, then a rated case first), else the bundle's design case, a rated case, the first. */
+export function inheritFrom(b: Json, ci: number, si: number, mws: Record<string, number> = {}, pseudo: Json[] = []): { from: string; why: string } | null {
+  const c = b.cases[ci], s = c?.sections?.[si];
+  if (!s || hasGas(s)) return null;
+  const cands = (b.cases as Json[]).filter((x, j) => j !== ci && x.sections?.[si] && hasGas(x.sections[si]));
+  if (!cands.length) return null;
+  if (s.gas_from) { const x = cands.find((y) => caseLabelOf(y) === s.gas_from || y.name === s.gas_from); if (x) return { from: caseLabelOf(x), why: "set on the case book" }; }
+  if (s.mw) {
+    const mw = (x: Json) => x.sections[si].mw ?? mwOf(x.sections[si].components, mws, pseudo) ?? 0;
+    const key = (x: Json): [number, number, number] => [Math.round(Math.abs(mw(x) - s.mw) * 1000), x.group !== c.group ? 1 : 0, RATED.test(caseLabelOf(x)) ? 0 : 1];
+    const best = [...cands].sort((a, x) => { const p = key(a), q = key(x); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; })[0];
+    return { from: caseLabelOf(best), why: `closest stated MW, ${fmt(mw(best), 2)} vs ${fmt(s.mw, 2)} kg/kmol` };
+  }
+  const d = cands.find((x) => b.design_case && (caseLabelOf(x) === b.design_case || x.name === b.design_case));
+  if (d) return { from: caseLabelOf(d), why: "the bundle's design case" };
+  const r = cands.find((x) => RATED.test(caseLabelOf(x)));
+  return r ? { from: caseLabelOf(r), why: "the rated case" } : { from: caseLabelOf(cands[0]), why: "the first case with a composition" };
+}
+/** What the analysis still needs for a section of a bundle: a blank composition is not missing when the section inherits one. */
+export const missingIn = (b: Json, ci: number, si: number): string[] => {
+  const m = missingOf(b.cases[ci]?.sections?.[si] ?? emptySection());
+  return m.includes("gas composition") && inheritFrom(b, ci, si, MW_CACHE) ? m.filter((x) => x !== "gas composition") : m;
+};
 
 /** New book with one section changed (sections are added when the case has fewer than the bundle). */
 export function withSection(book: Json, bi: number, ci: number, si: number, patch: (s: Json) => Json): Json {
@@ -109,8 +141,10 @@ export function liveChecks(book: Json, mws: Record<string, number>, bundleOnly?:
     colsOf(b).forEach((x) => {
       const c = b.cases[x.ci], s = secOf(b, x);
       const where = `${caseName(c)} · ${b.section_names[x.si]}`;
-      const m = missingOf(s);
+      const m = missingIn(b, x.ci, x.si);
       if (m.length) out.push({ bundle: bi, status: c.use ? "fail" : "review", text: `${where}: missing ${m.join(", ")}${c.use ? "" : " (case not used)"}` });
+      const inh = c.use ? inheritFrom(b, x.ci, x.si, mws, book.pseudo ?? []) : null;
+      if (inh) out.push({ bundle: bi, status: "attention", text: `${where}: no composition on the datasheet: the composition of ${inh.from} is used (${inh.why})` });
       const t = total(s.components);
       if (t > 0 && Math.abs(t - 100) > 0.6) out.push({ bundle: bi, status: "attention", text: `${where}: composition adds up to ${fmt(t, 2)} mol % (normalised to 100 in the analysis)` });
       const mw = t > 0 && s.mw ? mwOf(s.components, mws, book.pseudo ?? []) : null;
@@ -128,7 +162,7 @@ export function liveChecks(book: Json, mws: Record<string, number>, bundleOnly?:
 export const bookChecks = (book: Json) => (book?.bundles?.length ? liveChecks(book, MW_CACHE) : []);
 /** A case of the book with every section complete. */
 export const hasCompleteCase = (book: Json) => (book?.bundles ?? []).some((b: Json) => (b.cases ?? []).some((c: Json) =>
-  c.use && b.section_names.every((_: string, si: number) => c.sections?.[si] && !missingOf(c.sections[si]).length)));
+  c.use && b.section_names.every((_: string, si: number) => c.sections?.[si] && !missingIn(b, (b.cases as Json[]).indexOf(c), si).length)));
 /** Import checks that need attention in the datasheet review still open (not yet used). */
 export const importAttention = () => (kept.v ? (kept.v.res.checks as Json[]).filter((k) => k.status === "fail" || k.status === "attention").length : 0);
 
@@ -240,7 +274,7 @@ export function MachineEditor({ b, setBundle, used, fixed }: { b: Json; setBundl
   const sum = entered.reduce((a: number, x) => a + (x ?? 0), 0);
   const dsTotal: number | null = con.impellers_total ?? (con.vanes?.length || null);
   const mismatch = nEntered === n && dsTotal != null && sum !== dsTotal;
-  const names: string[] = [...new Set<string>((b.cases ?? []).filter((x: Json) => x.use).map((x: Json) => x.name))];
+  const names: string[] = [...new Set<string>((b.cases ?? []).filter((x: Json) => x.use).map((x: Json) => caseLabelOf(x)))];
   const src = (f: string) => con.source?.[f] ? <span className="muted small"> · datasheet p. {con.source[f].page + 1}</span> : null;
   const nozzles: Json[] = con.nozzles ?? [];
   const setNoz = (i: number, patch: Json) => setCon({ nozzles: nozzles.map((z, j) => (j === i ? { ...z, ...patch } : z)) });
@@ -270,6 +304,13 @@ export function MachineEditor({ b, setBundle, used, fixed }: { b: Json; setBundl
           <select className="inp" value={b.design_case ?? ""} aria-label="Design case" onChange={(e) => setBundle({ ...b, design_case: e.target.value || null })}>
             <option value="">Automatic (highest vendor speed, else rated / design case)</option>
             {names.map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+        <label>Anti-surge control line<span className="u">% from surge, blank = vendor turndown in its recycle cases, else the basis</span>
+          <Num value={b.surge_control_pct ?? null} label="Anti-surge control line %" width={120} placeholder="automatic"
+            onChange={(v) => setBundle({ ...b, surge_control_pct: v == null ? null : Math.max(0, Math.min(50, v)) })} /></label>
+        <label>Anti-surge loops<span className="u">where the recycle goes</span>
+          <select className="inp" value={b.recycle ?? ""} aria-label="Anti-surge loops" onChange={(e) => setBundle({ ...b, recycle: e.target.value || null })}>
+            <option value="">Automatic (from the datasheet's recycle flows, else one per section)</option>
+            <option value="section">One loop per section</option><option value="overall">One loop around the bundle</option></select></label>
       </div>
       <div className="mc-imps">
         <span className="mc-lab">Impellers per section<span className="u">blank = from the section head</span></span>

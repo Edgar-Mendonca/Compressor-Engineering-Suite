@@ -75,6 +75,7 @@ class PengRobinson:
                     i, j = self.keys.index(a), self.keys.index(b)
                     self.kij[i, j] = self.kij[j, i] = val
         self.composition = dict(zip(self.keys, self.x.tolist()))
+        self._mix_memo: dict = {}
 
     # ------------------------------------------------------------------ basics
     def mw(self, x: np.ndarray | None = None) -> float:
@@ -89,6 +90,13 @@ class PengRobinson:
         return a, dadT
 
     def _mix(self, T: float, x: np.ndarray):
+        # The mixing rule depends on T only for the gas's own composition: memo it (a compression path, a map and the
+        # inverse solvers ask for the same temperatures many times). Bounded, and only for x = self.x.
+        own = x is self.x
+        if own:
+            hit = self._mix_memo.get(T)
+            if hit is not None:
+                return hit
         a, dadT = self._a_i(T)
         sa = np.sqrt(np.outer(a, a))
         aij = sa * (1 - self.kij)
@@ -98,17 +106,46 @@ class PengRobinson:
         daij = 0.5 * aij * (ratio[:, None] + ratio[None, :])
         dam = float(x @ daij @ x)
         bm = float(x @ self.bi)
-        return am, dam, bm, aij
+        out = (am, dam, bm, aij)
+        if own:
+            if len(self._mix_memo) > 4096:
+                self._mix_memo.clear()
+            self._mix_memo[T] = out
+        return out
 
     @staticmethod
     def _roots(A: float, B: float) -> np.ndarray:
-        coeffs = [1.0, -(1 - B), A - 3 * B**2 - 2 * B, -(A * B - B**2 - B**3)]
-        r = np.roots(coeffs)
-        real = np.sort(r[np.abs(r.imag) < 1e-9].real)
-        real = real[real > B]
-        if real.size == 0:
-            real = np.array([max(r.real)])
-        return real
+        """Real roots Z > B of the PR cubic Z^3 - (1-B) Z^2 + (A - 3B^2 - 2B) Z - (AB - B^2 - B^3) = 0, ascending.
+        Closed form (trigonometric for three real roots, Cardano for one) with a Newton polish: the same roots as a
+        companion-matrix eigen-solve (numpy.roots) to round-off, about ten times faster."""
+        a2, a1, a0 = -(1 - B), A - 3 * B**2 - 2 * B, -(A * B - B**2 - B**3)
+        p = a1 - a2 * a2 / 3
+        q = 2 * a2**3 / 27 - a2 * a1 / 3 + a0
+        disc = (q / 2) ** 2 + (p / 3) ** 3
+        sh = -a2 / 3
+        if disc > 0:
+            sd = math.sqrt(disc)
+            u, v = -q / 2 + sd, -q / 2 - sd
+            zs = [math.copysign(abs(u) ** (1 / 3), u) + math.copysign(abs(v) ** (1 / 3), v) + sh]
+        elif p == 0:
+            zs = [sh]
+        else:
+            m = 2 * math.sqrt(-p / 3)
+            arg = max(-1.0, min(1.0, 3 * q / (p * m)))
+            th = math.acos(arg) / 3
+            zs = [m * math.cos(th - 2 * math.pi * k / 3) + sh for k in range(3)]
+        out = []
+        for z in zs:
+            for _ in range(2):  # Newton polish
+                f = ((z + a2) * z + a1) * z + a0
+                d = (3 * z + 2 * a2) * z + a1
+                if d == 0:
+                    break
+                z -= f / d
+            out.append(z)
+        out.sort()
+        real = [z for z in out if z > B]
+        return np.array(real if real else [max(out)])
 
     def _z(self, T, P, x, phase):
         am, dam, bm, aij = self._mix(T, x)

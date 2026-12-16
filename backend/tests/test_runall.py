@@ -64,7 +64,7 @@ def test_low_flow_case_recycles(project):
     r = run_all(p, with_maps=False)
     c = next(c for c in r["sections"][0]["cases"] if c["name"] == "Low flow")
     assert c["recycle_kg_h"] > 0 and c["turndown_pct"] == pytest.approx(SURGE_CONTROL * 100, abs=0.5)
-    assert any("Recycle" in n for n in c["notes"])
+    assert any("recycle" in n.lower() for n in c["notes"])
 
 
 def test_compare_statuses():
@@ -161,3 +161,179 @@ def test_full_analysis_on_the_whole_bundle(project):
     labels = [x["label"] for x in cas["rotor"]["sections"]]
     assert "Division wall" in labels and labels.index("Division wall") == labels.index("Impeller 7") - 1   # section 2 starts at the NDE end
     assert all(len(o) and o.get("case") for o in r["operating_points"])
+    # the stages of each section use that section's own gas and mass flow (stage 2: after the interstage knockout)
+    sz = r["sizing"]
+    lab = cas["seals"]["labyrinths"]
+    for st, row in zip(sz["stages"], lab):
+        assert row["mw"] == pytest.approx(sz["sections"][st["section"]]["mw"], rel=1e-9)
+        assert row["mass_flow_kg_s"] == pytest.approx(sz["section_mass_flow_kg_s"][st["section"]], rel=1e-9)
+    assert sz["sections"][0]["mw"] - sz["sections"][1]["mw"] > 0.5
+    assert {o["case"] for o in r["operating_points"]} == {c.name for c in p.cases}
+    mws = {g["case"]: g["mw"] for g in r["case_gas"]}
+    assert len({round(v, 3) for v in mws.values()}) >= 2                      # the cases of stage 2 run with different gases
+
+
+def test_each_case_head_from_its_own_gas(project, run):
+    """Small Bundle: the base case and its MW+3 / MW-3 variants have the same pressures and temperatures. Each governing row's
+    polytropic head must be the head of that case's own gas between its suction and the discharge it reaches, at its own
+    efficiency (an independent integration of the polytropic path); with one gas for every case the variants would show the
+    same head. For about the same pressure ratio the head scales close to Z/MW: the lightest gas needs the most head."""
+    from compsuite.casebook.machine import gas_of
+    from compsuite.compression.process import polytropic_path
+    from compsuite.core.units import bar_to_pa, c_to_k
+    book = project.case_book
+    small = next(s for s in run["sections"] if s["bundle_index"] == 1 and s["section_index"] == 0)
+    rows = {r["case"]: r for r in small["cases"]}
+    assert set(rows) == {c.name for c in book.bundles[1].cases}
+    for c in book.bundles[1].cases:
+        r = rows[c.name]
+        g = gas_of(c.sections[0].components)
+        assert r["mw"] == pytest.approx(g.mw(), rel=1e-9)
+        ref = polytropic_path(g, c_to_k(r["suction_c"]), bar_to_pa(r["suction_bara"]), bar_to_pa(r["discharge_bara"]), r["eta_p_pct"] / 100)
+        assert r["head_kj_kg"] == pytest.approx(ref["head"] / 1e3, rel=0.01)
+    h = {k: rows[k]["head_kj_kg"] for k in rows}
+    base, hi, lo = (c.name for c in book.bundles[1].cases)
+    assert h[lo] > h[base] > h[hi]
+    assert h[lo] / h[hi] == pytest.approx(rows[hi]["mw"] / rows[lo]["mw"], rel=0.08)
+
+
+def test_case_without_composition_runs_with_inherited_gas(run):
+    sec = next(s for s in run["sections"] if s["bundle_index"] == 0 and s["section_index"] == 0)
+    assert not sec["skipped"]
+    mx = next(r for r in sec["cases"] if r["case"] == "MAX FLOW CASE")
+    a = next(r for r in sec["cases"] if r["case"].startswith("Case A"))
+    assert mx["mw"] == pytest.approx(a["mw"]) and mx["gas_note"] and "closest stated MW" in mx["notes"][0]
+    assert mx["k1"] > 1 and 0.8 < mx["z1"] <= 1
+
+
+def test_bundle_summaries_side_by_side(run):
+    assert [b["bundle"] for b in run["bundles"]] == ["Main Bundle", "Small Bundle"]
+    for b in run["bundles"]:
+        sm = b["summary"]
+        rows = [r for s in run["sections"] if s["bundle_index"] == b["bundle_index"] for r in s["cases"]]
+        assert sm["rows"] == len(rows) and sm["cases"] == len(b["cases"]) and sm["mw_min"] <= sm["mw_max"]
+        assert sm["max_power_kw"] == pytest.approx(max(c["power_kw"] for c in b["cases"]))
+    assert run["bundles"][1]["summary"]["mw_max"] - run["bundles"][1]["summary"]["mw_min"] > 5.5
+    assert all(c.get("bundle_index") is not None for c in run["checks"] if c["where"])
+
+
+# ---------------------------------------------------------------- anti-surge recycle (invented values only)
+
+def test_recycle_runs_on_the_control_line_and_power_includes_it(project):
+    """A case far left of surge on the Main Bundle machine: with the anti-surge control line at 15 % the machine runs exactly
+    15 % from surge at the speed that meets the discharge pressure; the recycle is the machine flow minus the case's net flow,
+    and the gas power is the machine flow times the enthalpy rise (it includes the recycle)."""
+    from compsuite.aero.performance import operating_point, stack
+    from compsuite.casebook.machine import build_machine, complete_cases, gas_of, section_sizing
+    from compsuite.compression.process import mass_flow
+    from compsuite.core.units import bar_to_pa, c_to_k
+    p = project.model_copy(deep=True)
+    b = p.case_book.bundles[0]
+    sub = section_sizing(build_machine(p, 0), 0)
+    c, s, oc = complete_cases(p.case_book, b, 0)[0]
+    oc = oc.model_copy(update={"flow_value": oc.flow_value * 0.3})
+    gas = gas_of(s.components)
+    p.cases = [oc]
+    free = operating_point(gas, sub, p, oc)
+    assert free["surge_margin"] < 0                                 # without recycle the case is inside surge
+    op = operating_point(gas, sub, p, oc, control=0.15)
+    m_net = mass_flow(gas, oc)
+    assert op["surge_margin"] == pytest.approx(0.15, abs=2e-3)
+    assert op["net_flow_kg_s"] == pytest.approx(m_net, rel=1e-9)
+    assert op["recycle_kg_h"] == pytest.approx((op["mass_flow_kg_s"] - m_net) * 3600, rel=1e-9) and op["recycle_kg_h"] > 0
+    assert op["discharge_bara"] == pytest.approx(oc.discharge_pressure_bara, rel=2e-3)
+    T1, P1 = c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara)
+    res = stack(gas, sub, p.design_basis, op["mass_flow_kg_s"], T1, P1, op["speed_frac"])
+    assert op["power_kw"] == pytest.approx(res["power_kw"], rel=1e-9)
+    assert op["power_kw"] == pytest.approx(op["mass_flow_kg_s"] * op["head_kj_kg"] / op["eta_p"], rel=1e-6)
+    assert op["power_kw"] > free["power_kw"]                         # more flow through the machine
+    assert any("recycle" in n for n in op["notes"])
+    assert any(x["name"] == "Anti-surge recycle" for x in sub["_op_rec"].steps)
+
+
+def test_control_margin_and_loops_from_the_datasheet(project):
+    from compsuite.casebook.machine import control_margin, recycle_arrangement
+    p = project.model_copy(deep=True)
+    b = p.case_book.bundles[0]
+    db = p.design_basis
+    c = b.cases[2]
+    assert control_margin(db, b, c, 0) == (db.surge_control_margin, "design basis 10 %")
+    c.sections[0].vendor.update({"recycle_flow_kg_h": 9000.0, "turndown_pct": 17.5})
+    c.sections[1].vendor.update({"recycle_flow_kg_h": 9000.0, "turndown_pct": 31.0})
+    assert control_margin(db, b, c, 0)[0] == pytest.approx(0.175)       # the vendor's point sits on its control line
+    assert control_margin(db, b, c, 1)[0] == pytest.approx(0.31)
+    # the two sections have different net flows (interstage knockout) but the same recycle: one loop around the bundle
+    assert recycle_arrangement(b, c)[0] == "overall" and recycle_arrangement(b)[0] == "overall"
+    c.sections[1].vendor["recycle_flow_kg_h"] = 7000.0
+    assert recycle_arrangement(b, c)[0] == "section"
+    b.surge_control_pct, b.recycle = 12.0, "overall"
+    assert control_margin(db, b, c, 0)[0] == pytest.approx(0.12) and recycle_arrangement(b, c)[0] == "overall"
+
+
+def test_one_loop_around_the_bundle_recycles_the_same_flow_in_every_section(project):
+    p = project.model_copy(deep=True)
+    b = p.case_book.bundles[0]
+    low = b.cases[0].model_copy(deep=True, update={"name": "Low flow"})
+    for s in low.sections:
+        s.flow_value *= 0.35
+    b.cases.append(low)
+    b.recycle = "overall"
+    r = run_all(p, with_maps=False)
+    rows = [next(x for x in s["cases"] if x["name"] == "Low flow") for s in r["sections"] if s["bundle_index"] == 0]
+    assert len(rows) == 2 and all(x["recycle_arrangement"] == "overall" for x in rows)
+    rc = [x["recycle_kg_h"] for x in rows]
+    assert min(rc) > 0 and max(rc) == pytest.approx(min(rc), rel=5e-3)
+    for x in rows:
+        assert x["mass_flow_kg_h"] == pytest.approx(x["net_flow_kg_h"] + x["recycle_kg_h"], rel=1e-9)
+        assert x["turndown_pct"] >= 10.0 - 0.3                        # no section left of its control line
+    b.recycle = "section"
+    r2 = run_all(p, with_maps=False)
+    rows2 = [next(x for x in s["cases"] if x["name"] == "Low flow") for s in r2["sections"] if s["bundle_index"] == 0]
+    assert sum(x["recycle_kg_h"] for x in rows2) <= sum(rc) + 1.0     # separate loops never recycle more in total
+
+
+def test_vendor_machine_surge_line_anchored_on_vendor_surge_flows(project):
+    """Vendor mode: the stage surge ratio of each section is scaled so that the surge flow at the vendor's speed matches the
+    vendor's stated surge flows (median); with surge flows invented 12 % above the generic curves the scale is 1.12."""
+    from compsuite.aero.performance import _limit_flow
+    from compsuite.casebook.machine import build_machine, complete_cases, gas_of, section_sizing
+    from compsuite.core.units import bar_to_pa, c_to_k
+    p = project.model_copy(deep=True)
+    b = p.case_book.bundles[0]
+    b.mode = "vendor"
+    sz = build_machine(p, 0)
+    sub = section_sizing(sz, 0)
+    for c, s, oc in complete_cases(p.case_book, b, 0):
+        g = gas_of(s.components)
+        T1, P1 = c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara)
+        nv = s.vendor.get("speed_rpm") or sz["speed_rpm"]
+        q = _limit_flow(g, sub, p.design_basis, T1, P1, nv / sz["speed_rpm"], sub["mass_flow_kg_s"], "surge") / g.density(T1, P1) * 3600
+        s.vendor.update({"surge_flow_m3_h": 1.12 * q, "speed_rpm": nv})
+    sz2 = build_machine(p, 0)
+    a = next(x for x in sz2["bundle"]["surge_anchor"] if x["section"] == b.section_names[0])
+    assert a["scale"] == pytest.approx(1.12, rel=0.01)
+    assert all(x.get("surge_scale") == a["scale"] for x in sz2["stages"] if x["section"] == 0)
+    assert any(x["name"].startswith("Surge line anchored") for x in sz2["trace"].steps)
+
+
+def test_detailed_analysis_runs_every_section_and_worst_cases(project):
+    """The detailed analysis of a bundle: every case in every section on the machine (each with its own gas), the seals checked
+    on the worst case of the bundle and the materials on the envelope of all cases; thrust momentum per section flow."""
+    from compsuite.casebook.convert import apply
+    from compsuite.core.workflow import run_project
+    p, _ = apply(project.model_copy(deep=True), 0, 0)
+    r = run_project(p, "fast")
+    op = r["bundle"]["operating"]
+    assert len(op["sections"]) == 2 and all(len(s["rows"]) == len(p.case_book.bundles[0].cases) for s in op["sections"])
+    s2 = {x["case"]: x["mw"] for x in op["sections"][1]["rows"]}
+    s1 = {x["case"]: x["mw"] for x in op["sections"][0]["rows"]}
+    assert any(abs(s1[k] - s2[k]) > 0.3 for k in s1)                 # stage 2 runs with its own (knocked-out) gas
+    wc = r["casings"][0]["seals"]["worst_case"]
+    assert wc["cases"] == len(p.case_book.bundles[0].cases)
+    assert wc["eye_interstage_pct"] >= r["casings"][0]["seals"]["leakage"]["eye_interstage_pct"] - 1e-9
+    item = next(i for i in r["checklist"]["items"] if i["check"].startswith("Eye + interstage leakage"))
+    assert float(item["value"].split()[0]) == pytest.approx(wc["eye_interstage_pct"], abs=0.01)
+    assert any("highest pressure and temperature of any" in a for a in r["material_assessment"]["trace"].assumptions)
+    th = r["casings"][0]["thrust"]["impellers"]
+    flows = {round(x["mass_flow_kg_s"], 6) for x in th}
+    assert len(flows) == 2                                            # each section's impellers carry that section's flow

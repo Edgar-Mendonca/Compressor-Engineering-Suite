@@ -274,7 +274,7 @@ def _march(gas, m, sections, stages_per_section, D2, U2, db, a1):
             stages.append({"index": idx, "section": si, "phi": phi, "psi": head_stage / U2**2, "eta": eta,
                            "head": head_stage, "Q_in_m3_s": Q, "rho_in": rho, "rho_out": gas.density(T2, P2),
                            "T_in_c": k_to_c(T), "T_out_c": k_to_c(T2), "P_in_bara": P / 1e5, "P_out_bara": P2 / 1e5,
-                           "power_kw": m * head_stage / eta / 1e3})
+                           "power_kw": m * head_stage / eta / 1e3, "mass_flow_kg_s": m})
             T, P, idx = T2, P2, idx + 1
     return stages
 

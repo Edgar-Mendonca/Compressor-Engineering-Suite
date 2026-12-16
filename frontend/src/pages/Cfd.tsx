@@ -9,8 +9,8 @@ import { safeName, saveFrom } from "../files";
 import { LiveChart } from "../components/LiveChart";
 import { ramp } from "../components/feaFields";
 import { svgToPng } from "../components/testTags";
-import type { Ctx } from "./Pages";
-import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, PageHeader, Panel, Skeleton, SplitLayout, usePageTab } from "../kit/kit";
+import type { Ctx } from "./common";
+import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, PageHeader, Panel, ResultTable, Skeleton, SplitLayout, usePageTab, type Col } from "../kit/kit";
 import { KActs, KNote } from "./kc1";
 
 // CFD-lite (backend aero/cfdlite.py): meridional streamline-curvature field, blade-to-blade loading and plan view,
@@ -56,13 +56,14 @@ const Meridional = ({ m, field, t, svgRef }: { m: Json; field: string; t: number
   }
   const lines = Array.from({ length: ns }, (_, j) => R.map((row, i) => [X(Z[i][j]), Y(row[j])]));
   const wall = (k: string) => m[k].map((p: number[], i: number) => `${i ? "L" : "M"}${X(p[1])},${Y(p[0])}`).join(" ");
-  return <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", maxHeight: 560, background: "#fff" }}>
+  // 0.7.4: a 24-unit strip above the field holds the caption (it was drawn over the field's top edge)
+  return <svg ref={svgRef} viewBox={`0 -24 ${W} ${H + 24}`} style={{ width: "100%", maxHeight: 560, background: "#fff" }}>
     {quads}
     {lines.map((l, j) => <path key={j} d={l.map((p, i) => `${i ? "L" : "M"}${p[0]},${p[1]}`).join(" ")} fill="none" stroke="#fff" strokeOpacity={0.6} strokeWidth={0.7} />)}
     <path d={wall("hub_mm")} fill="none" stroke="#0c1a2b" strokeWidth={2} /><path d={wall("shroud_mm")} fill="none" stroke="#0c1a2b" strokeWidth={2} />
     {[m.i_le, m.i_te].map((i: number) => <line key={i} x1={X(Z[i][0])} y1={Y(R[i][0])} x2={X(Z[i][ns - 1])} y2={Y(R[i][ns - 1])} stroke="#0c1a2b" strokeDasharray="4 3" />)}
     {lines.flatMap((l, j) => [0, 0.33, 0.66].map((o) => { const p = along(l, m.W.map((row: number[]) => row[j]), t * 0.18 + o + j * 0.07); return <circle key={`${j}${o}`} cx={p[0]} cy={p[1]} r={2.6} fill="#fff" stroke="#0c1a2b" strokeWidth={0.6} />; }))}
-    <text x={W - 8} y={16} fontSize={12} textAnchor="end" fill="#3b4652">side view · z →, r ↑ · dashed: impeller LE / TE</text>
+    <text x={W - 8} y={-8} fontSize={12} textAnchor="end" fill="#3b4652">side view · z →, r ↑ · dashed: impeller LE / TE</text>
   </svg>;
 };
 
@@ -80,7 +81,7 @@ const Plan = ({ p, t }: { p: Json; t: number }) => {
     {[0, 1, 2].map((k) => <path key={k} d={x.map((v, i) => `${i ? "L" : "M"}${X(v)},${Y(y0[i] + k * s[i])}`).join(" ")} fill="none" stroke="#0c1a2b" strokeWidth={4} />)}
     {[0, 1].flatMap((k2) => [0.25, 0.5, 0.75].flatMap((f) => [0, 0.5].map((o) => { const kk = Math.round(f * (K - 1)); const l = x.map((v, i) => [X(v), Y(y0[i] + (k2 + f) * s[i])]);
       const q = along(l, Wf.map((r) => r[kk]), t * 0.25 + o + f); return <circle key={`${k2}${f}${o}`} cx={q[0]} cy={q[1]} r={3} fill="#fff" stroke="#0c1a2b" strokeWidth={0.6} />; })))}
-    <text x={W - 8} y={16} fontSize={12} textAnchor="end" fill="#3b4652">mid-span · relative frame · {fmt(lo, 0)}–{fmt(hi, 0)} m/s</text>
+    <text x={W - 8} y={-8} fontSize={12} textAnchor="end" fill="#3b4652">mid-span · relative frame · {fmt(lo, 0)}–{fmt(hi, 0)} m/s</text>
   </svg>;
 };
 
@@ -102,11 +103,16 @@ const CHECK_VIEW: Record<string, { label: string; limit: string; show: (v: Json,
   "Max relative Mach number < 0.9": { label: "Max relative Mach number", limit: "limit < 0.9", show: (v) => fmt(v, 2) },
   "Diffuser inlet angle above stall angle at design": { label: "Diffuser inlet flow angle", limit: "", show: (v) => `${fmt(v, 1)} °` },
   "Rotating-stall onset at or below 75 % of design flow": { label: "Rotating-stall onset flow", limit: "limit ≤ 75 % of design flow", show: (v) => (v == null ? "none found" : `${fmt(v * 100, 0)} %`) },
+  // solver checks (0.7.4): convergence, mass balance and the grid convergence index
+  "Meridional solution converged (dq <= 1e-05)": { label: "Meridional convergence", limit: "Δq ≤ 1e-5 (attention to 1e-3)", show: (v) => (typeof v === "number" ? v.toExponential(1) : "–") },
+  "Meridional mass balance error <= 0.5 %": { label: "Meridional mass balance", limit: "limit ≤ 0.5 %", show: (v) => (typeof v === "number" ? (v < 1e-3 ? "< 0.001 %" : `${fmt(v, 3)} %`) : "–") },
+  "Cascade panel solution converged (dVy <= 1e-06)": { label: "Cascade convergence", limit: "ΔVy ≤ 1e-6 (attention to 1e-4)", show: (v) => (typeof v === "number" ? v.toExponential(1) : "–") },
+  "Grid convergence index (fine grid) <= 3 %": { label: "Grid convergence index", limit: "limit ≤ 3 % (fine grid)", show: (v) => `${fmt(v, 2)} %` },
 };
 const view = (x: Json, r: Json) => {
   const v = CHECK_VIEW[x.check] ?? { label: x.check, limit: "", show: (q: Json) => (typeof q === "number" ? fmt(q, 2) : String(q ?? "–")) };
   const limit = x.check.startsWith("Diffuser inlet angle") ? `must exceed the stall angle ${fmt(r.stator.stall.alpha_crit_deg, 1)} °` : v.limit;
-  return { label: v.label, limit, value: v.show(x.value, r), status: (x.status === "pass" ? "pass" : "attention") as "pass" | "attention" };
+  return { label: v.label, limit, value: v.show(x.value, r), status: (x.status === "pass" ? "pass" : x.status === "fail" ? "fail" : "attention") as "pass" | "attention" | "fail" };
 };
 
 export function CfdPage(c: Ctx) {
@@ -119,18 +125,19 @@ export function CfdPage(c: Ctx) {
   const svgRef = useRef<SVGSVGElement>(null);
   const t = useClock();
   const tabs = [{ id: "results", label: "Flow field" }, { id: "loading", label: "Blade loading" }, { id: "diffuser", label: "Diffuser, stall & volute" },
-    { id: "cascade", label: "Return channel" }, { id: "export", label: "Report & export" }, { id: "how", label: "How it is calculated" }];
+    { id: "cascade", label: "Return channel" }, { id: "grid", label: "Grid convergence" }, { id: "export", label: "Report & export" }, { id: "how", label: "How it is calculated" }];
   const [tab, setTab] = usePageTab("cfd", tabs);
   const body = { project: c.project, casing: c.casing, impeller: imp };
+  const ks: number = c.project?.geometry?.diffuser_wall_roughness_um ?? 10;
   useEffect(() => {
     if (!c.results) return;
     setBusy("Solving the stage flow…"); setErr("");
     fetch("/api/cfd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(async (x) => { if (!x.ok) throw new Error((await x.json()).detail); setR(await x.json()); }).catch((e) => setErr(String(e))).finally(() => setBusy(""));
-  }, [c.results, imp]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [c.results, imp, ks]); // eslint-disable-line react-hooks/exhaustive-deps
   const imps: Json[] = k?.impellers?.impellers ?? [];
   const views = r ? r.checks.map((x: Json) => view(x, r)) : [];
-  const checks = views.map((v: Json) => ({ check: v.label, criterion: v.limit.replace(/^limit /, "") || "–", value: v.value, status: v.status, reference: "CFD-lite", module: "cfd" }));
+  const checks = views.map((v: Json, i: number) => ({ check: v.label, criterion: v.limit.replace(/^limit /, "") || "–", value: v.value, status: v.status, reference: r.checks[i].reference ?? "CFD-lite", module: r.checks[i].module ?? "cfd" }));
   const header = <PageHeader crumb={["Mechanical", "Impellers"]} title="CFD-lite" help="cfd" tabs={tabs} tab={tab} onTab={setTab} />;
   if (!c.results) return <KitPage id="cfd">{header}<CheckBar items={[]} /><div className="kscroll">
     {c.running ? <Skeleton caption="Running the analysis · the stage design CFD-lite starts from" />
@@ -166,6 +173,12 @@ export function CfdPage(c: Ctx) {
         </> : <p>Shown once the stage flow is solved.</p>}
         <p>Everything else comes from the analysis run: change it on the Gas, Maps and Impellers pages and run again.</p>
       </Fold>
+      <Fold id="wall" title="Diffuser wall" help="c1-cfd-inlet" meta={<span>{fmt(ks, 1)} µm</span>}>
+        <Field label="Wall roughness" sym="kₛ" value={ks} unit="µm" nd={1} range={[0, 500]} testid="cfd-roughness"
+          hint="Equivalent sand-grain roughness; 10 µm suits machined walls. Sets the wall friction (Colebrook on Re)"
+          onChange={(v) => c.setProject({ ...c.project, geometry: { ...(c.project.geometry ?? {}), diffuser_wall_roughness_um: Number(v) } })} />
+        {st?.friction?.mu && <p>Diffuser inlet Re {fmt(st.friction.re_in / 1e6, 2)} × 10⁶ · c_f {fmt(st.friction.cf_in, 4)} (inlet) to {fmt(st.friction.cf_out, 4)} (exit)</p>}
+      </Fold>
       <Fold id="field" title="Meridional field" help="c1-cfd-field">
         <Field label="Quantity shown" value={field} options={FIELDS} onChange={(v) => { setField(String(v)); if (tab !== "results") setTab("results"); }} />
       </Fold>
@@ -173,7 +186,7 @@ export function CfdPage(c: Ctx) {
   );
 
   const wait = busy ? <Skeleton caption={busy} rows={3} /> : err ? <KNote kind="err">{err}</KNote> : null;
-  const kpis = r ? <KpiStrip items={views.map((v: Json) => ({ label: v.label, value: v.value, state: v.status === "pass" ? "ok" : "att", sub: v.limit || undefined, calc: "" }))} /> : null;
+  const kpis = r ? <KpiStrip items={views.map((v: Json) => ({ label: v.label, value: v.value, state: v.status === "pass" ? "ok" : v.status === "fail" ? "fail" : "att", sub: v.limit || undefined, calc: "" }))} /> : null;
   const results = () => <>{kpis}
     <div className="kc1-two">
       <Panel title="A · Meridional field" sub="hub to shroud">
@@ -212,6 +225,50 @@ export function CfdPage(c: Ctx) {
         <p>Inlet {fmt(cs.inlet_flow_deg, 1)}° → exit {fmt(cs.exit_flow_deg, 1)}° (deviation), turning {fmt(cs.turning_deg, 1)}°, solidity {cs.solidity}, Zweifel {fmt(cs.zweifel, 2)}</p></div></Panel>
     <Panel title="Vane loading ΔCp"><LiveChart xl="Position x / chord" yl="ΔCp" h={320} series={[{ x: cs.x_load, y: cs.dcp, color: "#0b5cad", name: "ΔCp", width: 1.8 }]} /></Panel>
   </div>;
+  const gcv = r?.grid_convergence;
+  const GCOLS: Col[] = [
+    { key: "q", label: "Output", text: true, get: (o) => o.label },
+    { key: "u", label: "Unit", text: true, get: (o) => o.unit },
+    { key: "c", label: "Coarse ×1", nd: 4, unit: "-", get: (o) => o.coarse },
+    { key: "m", label: "Medium ×1.5", nd: 4, unit: "-", get: (o) => o.medium },
+    { key: "f", label: "Fine ×2.25", nd: 4, unit: "-", get: (o) => o.fine },
+    { key: "p", label: "Order", sym: "p", nd: 2, unit: "-", get: (o) => o.order },
+    { key: "x", label: "Extrapolated", sym: "φext", nd: 4, unit: "-", get: (o) => o.extrapolated },
+    { key: "g", label: "GCI fine", unit: "%", nd: 2, get: (o) => o.gci_pct, calc: "Grid convergence index" },
+    { key: "b", label: "Base grid off", unit: "%", nd: 2, get: (o) => o.base_error_pct },
+    { key: "o", label: "Convergence", text: true, get: (o) => (o.oscillating ? "oscillatory" : "monotone") },
+  ];
+  const LCOLS: Col[] = [
+    { key: "f", label: "Grid", text: true, get: (l) => `×${l.factor}` },
+    { key: "g", label: "Stations × streamlines", text: true, get: (l) => `${l.grid[0]} × ${l.grid[1]}` },
+    { key: "n", label: "Cells", nd: 0, unit: "-", get: (l) => l.cells },
+    { key: "d", label: "Diffuser steps", nd: 0, unit: "-", get: (l) => l.diffuser_steps },
+    { key: "c", label: "Cascade panels", nd: 0, unit: "-", get: (l) => l.panels },
+    { key: "i", label: "Passes", nd: 0, unit: "-", get: (l) => l.iterations },
+    { key: "r", label: "Residual Δq", text: true, get: (l) => l.residual.toExponential(1) },
+    { key: "e", label: "Mass error", text: true, get: (l) => (l.mass_error_pct < 1e-3 ? "< 0.001 %" : `${fmt(l.mass_error_pct, 3)} %`) },
+  ];
+  const grid = () => <>
+    {gcv ? <>
+      <div style={{ flex: "none", display: "flex", flexDirection: "column", gap: 12 }}>
+      <ResultTable testid="cfd-gci" title="Grid convergence index" sub={`fine grid · limit ${fmt(gcv.limit_pct, 0)} % · largest ${fmt(gcv.max_gci_pct, 2)} % (${gcv.governing})`}
+        cols={GCOLS} rows={gcv.outputs} mark={(o) => (o.gci_pct > gcv.limit_pct ? "att" : "ok")} csvName={`${name}_gci`} />
+      <ResultTable title="Grids" sub={`r21 ${fmt(gcv.r21, 3)} · r32 ${fmt(gcv.r32, 3)} · extra solves ${fmt(gcv.elapsed_s, 2)} s`} cols={LCOLS} rows={gcv.levels}
+        mark={(l) => (l.converged && l.mass_error_pct <= 0.5 ? "ok" : "att")} />
+      </div>
+      <div className="kc1-two">
+      <Panel title="Meridional solver history" sub={`base grid · ${m.iterations} passes · stop at Δq ≤ 1e-5`}>
+        <LiveChart xl="Pass" yl="log₁₀ Δq (largest streamline shift)" h={260} fit hlines={[{ y: -5, color: "#c0392b", label: "tolerance 1e-5" }]}
+          series={[{ x: m.history.map((h: Json) => h.pass), y: m.history.map((h: Json) => Math.log10(Math.max(h.dq, 1e-16))), color: "#0b5cad", name: "Δq", width: 1.8 }]} /></Panel>
+      <Panel title="Reading the grid study">
+        <p style={{ margin: 0 }}>CFD-lite is solved on the base grid (×1, the results on the other tabs) and again on grids refined ×1.5 and ×2.25 in every direction
+          (stations, streamlines, diffuser steps, cascade panels). From the three values of each output the apparent order p, the value extrapolated to zero cell size
+          (Richardson) and the grid convergence index of the fine grid follow (Roache; Celik et al. 2008, safety factor 1.25, p held between 0.5 and 2).
+          A GCI above {fmt(gcv.limit_pct, 0)} % marks the check for attention: the result still depends on the grid. "Base grid off" is how far the value shown on
+          the other tabs lies from the extrapolated one. Oscillatory convergence (values up then down) makes the band indicative only.</p></Panel>
+      </div>
+    </> : <Panel title="Grid convergence"><p style={{ margin: 0 }}>The grid study was not run for this result.</p></Panel>}
+  </>;
   const exp = () => <Panel title="E · Report and CFD case export" sub={`Impeller ${imp + 1}`}>
     <KActs>
       <button className="kbtn pri" disabled={!r || !!busy} onClick={async () => { setBusy("Building the report…"); try { await saveFrom("/api/cfd/report.pdf", { ...body, images: { meridional: await svgToPng(svgRef.current) } }, `${name}_cfd_lite.pdf`); } catch (e) { setErr(String(e)); } setBusy(""); }}>REPORT (PDF)</button>
@@ -224,7 +281,7 @@ export function CfdPage(c: Ctx) {
   const right = () => {
     if (tab === "export") return <>{err && <KNote kind="err">{err}</KNote>}{exp()}</>;
     if (!r) return wait ?? <Skeleton caption="Solving the stage flow…" rows={3} />;
-    const f = tab === "loading" ? loading : tab === "diffuser" ? diffuser : tab === "cascade" ? cascade : results;
+    const f = tab === "loading" ? loading : tab === "diffuser" ? diffuser : tab === "cascade" ? cascade : tab === "grid" ? grid : results;
     return <>{busy && <Skeleton caption={busy} rows={1} />}{err && <KNote kind="err">{err}</KNote>}{f()}
       <KNote kind={nAtt ? "att" : "info"}>Fast flow solvers for one stage at its design point: hub-to-shroud field by streamline curvature, blade-to-blade loading, vaneless diffuser with
         rotating-stall and volute checks, return-vane cascade (panel method). Seconds, not hours; confirm with 3D CFD.</KNote></>;

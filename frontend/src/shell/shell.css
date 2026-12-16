@@ -221,7 +221,6 @@ body { background: var(--bg); color: var(--text); }
 .stp .sft .skip { font-size: 11.5px; color: var(--blue); text-decoration: underline; text-underline-offset: 2px; margin-right: auto; }
 .stp .sbd .content { padding-top: 0; margin: 0 -26px; }
 .stp .sbd .content .lead { display: none; }      /* the step says what the page is for */
-.stp .sbd .content .phead h2 { font-size: 18px; }
 .stp .srun { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
 .stp .srow { display: grid; grid-template-columns: 22px 170px minmax(0, 1fr); gap: 8px; align-items: center; text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--line2); font-size: 12.5px; }
 .stp .srow:hover { background: var(--pale); }

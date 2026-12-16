@@ -63,9 +63,12 @@ function MapInputs({ c }: { c: Ctx }) {
           hint={rated ? `= ${kfmt(rated * db.max_continuous_speed_pct / 100, 0)} rpm` : "MCS, of rated"} onChange={(v) => setDb("max_continuous_speed_pct", v)} />
         <Field label="Trip speed" value={db.trip_speed_pct} unit="%" nd={0} range={[95, 140]} hint="Of rated speed" onChange={(v) => setDb("trip_speed_pct", v)} />
       </Fold>
-      <Fold id="margins" title="Map & margins" help="k-targets" meta={foldMeta(smAtt ? 2 : 3, smAtt ? 1 : 0)}>
+      <Fold id="margins" title="Map & margins" help="k-targets" meta={foldMeta(smAtt ? 3 : 4, smAtt ? 1 : 0)}>
         <Field label="Min. surge margin" value={(cr.surge_margin_min ?? 0.1) * 100} unit="%" nd={1} range={[0, 50]} hint="Acceptance criterion: below it a case fails"
           onChange={(v) => setCr("surge_margin_min", v / 100)} />
+        <Field label="Anti-surge control line" value={(db.surge_control_margin ?? 0.1) * 100} unit="%" nd={1} range={[0, 50]}
+          hint="Flow margin from surge the recycle valve keeps; a case left of it runs on the line with the excess recycled"
+          onChange={(v) => setDb("surge_control_margin", v / 100)} />
         <Field label="Surge-margin target" value={tg.surge_margin_target_pct} unit="%" nd={1} range={[0, 60]} hint="Project target: below it a case needs attention"
           state={smAtt ? "attention" : undefined} msg={smAtt ? <>Smallest surge margin {kfmt(smMin * 100, 1)} % is below the target.</> : undefined}
           onChange={(v) => setTg("surge_margin_target_pct", v)} />

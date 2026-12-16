@@ -48,7 +48,6 @@
 /* fold content that is not a Field: a list of buttons or a short text */
 .kpg .kfold .kc1-txt { font-size: 11.5px; color: var(--text2); line-height: 1.45; margin: 4px 0; }
 .kpg .kfold .kc1-txt b { color: var(--text); }
-.kpg .kfold .kc1-file { display: inline-flex; }
 .kpg .kc1-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0; }
 .kpg .kc1-chips button { border: 1px solid var(--line3) !important; background: var(--bg2) !important; padding: 2px 8px !important; font-size: 11.5px; color: var(--text2); border-radius: 11px; }
 .kpg .kc1-chips button.on { border-color: var(--blue) !important; color: var(--blue); background: var(--pale) !important; font-weight: 600; }

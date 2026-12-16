@@ -159,6 +159,14 @@ export function GasCasesPage(c: Ctx) {
     </InputsPanel>
   );
   const g = r?.gas, st = g?.suction_state;
+  const cgn = (name: string): Json => (r?.case_gas ?? []).find((q: Json) => q.case === name);
+  const gasMw = (gc: Json): number | null => {
+    const e = Object.entries(gc?.components ?? {}) as [string, number][];
+    const t = e.reduce((a, [, v]) => a + Number(v || 0), 0);
+    let m = 0;
+    for (const [k, v] of e) { const w = comps.find((q) => q.key === k)?.mw ?? (gc.pseudo ?? []).find((q: Json) => `PS:${q.name}` === k)?.mw; if (!w) return null; m += w * Number(v || 0); }
+    return t > 0 ? m / t : null;
+  };
   const caseRows: Json[] = p.cases;
   const casesTable = (
     <section className="ktw" data-testid="gas-cases">
@@ -167,7 +175,8 @@ export function GasCasesPage(c: Ctx) {
       <div className="ktsc"><table className="krt">
         <thead>
           <tr><th className="mk l" /><th className="l">Design</th><th className="l">Name</th><th>Suction<span className="sym">p₁</span></th><th>Suction<span className="sym">T₁</span></th>
-            <th>Discharge<span className="sym">p₂</span></th><th>Flow</th><th className="l">Flow unit</th><th>Efficiency<span className="sym">ηp</span></th><th>Measured<span className="sym">T₂</span></th><th /></tr>
+            <th>Discharge<span className="sym">p₂</span></th><th>Flow</th><th className="l">Flow unit</th><th>Efficiency<span className="sym">ηp</span></th><th>Measured<span className="sym">T₂</span></th>
+            <th className="l">Gas</th><th /></tr>
           <GasUnits />
         </thead>
         <tbody>{caseRows.map((x: Json, i: number) => (
@@ -183,17 +192,22 @@ export function GasCasesPage(c: Ctx) {
               {FLOW_UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}</select></td>
             <td><NumCell v={x.polytropic_efficiency} unit="" nd={3} nullable placeholder="auto" label={`${x.name} polytropic efficiency`} onChange={(v) => setCase(i, "polytropic_efficiency", v)} /></td>
             <td><NumCell v={x.measured_discharge_temperature_c} unit="°C" nd={1} nullable placeholder="–" label={`${x.name} measured discharge temperature °C`} onChange={(v) => setCase(i, "measured_discharge_temperature_c", v)} /></td>
+            <td className="l" data-testid="case-gas">{x.gas ? <span title={x.gas_note || "This case's own composition (from the case book)"}>own{gasMw(x.gas) != null ? `, M ${fmt(gasMw(x.gas), 2)}` : ""}{x.gas_note ? " · inherited" : ""}
+              {" "}<button className="klnk" title={`Use the project gas for ${x.name}`} aria-label={`Use the project gas for ${x.name}`} onClick={() => { setCase(i, "gas", null); }}>×</button></span>
+              : <span className="mut">project gas</span>}</td>
             <td><button className="kx" style={{ fontSize: 15, color: "var(--muted)", padding: "0 4px" }} disabled={p.cases.length < 2} title={`Remove ${x.name}`} aria-label={`Remove ${x.name}`}
               onClick={() => sub(c, "cases", p.cases.filter((_: Json, j: number) => j !== i))}>×</button></td>
           </tr>))}</tbody>
       </table></div>
       <div className="tf"><span>ηp blank = estimated from the stage design (as a fraction, e.g. 0.80). A measured discharge temperature back-calculates the efficiency of that case.</span>
+        <span>Gas: a case handed over from the case book carries its own composition (that case at that section's inlet); every module runs it with its own gas. × returns it to the project gas (the composition at left).</span>
         <span>Discharge must be above suction (× marks a case the run refuses).</span></div>
     </section>
   );
   const modelTable = r && <ResultTable title="Operating cases on the real-gas model" sub="Numerical polytropic path; Schultz for comparison" rows={r.cases} sel={(_, i) => i === c.caseIdx}
     onRow={(_, i) => c.setCaseIdx(i)} cols={[
-      { key: "c", label: "Case", get: (x) => x.case, text: true }, { key: "pr", label: "Pressure ratio", get: (x) => x.pressure_ratio, nd: 3 },
+      { key: "c", label: "Case", get: (x) => x.case, text: true }, { key: "mw", label: "Molar mass", sym: "M", get: (x) => cgn(x.case)?.mw, unit: "kg/kmol", nd: 2 }, { key: "k1", label: "Suction", sym: "k₁", get: (x) => cgn(x.case)?.k1, nd: 3 },
+      { key: "z1", label: "Suction", sym: "Z₁", get: (x) => cgn(x.case)?.z1, nd: 4 }, { key: "pr", label: "Pressure ratio", get: (x) => x.pressure_ratio, nd: 3 },
       { key: "m", label: "Mass flow", sym: "ṁ", get: (x) => x.mass_flow_kg_s, unit: "kg/s", nd: 2 }, { key: "q", label: "Suction flow", sym: "Q₁", get: (x) => x.suction_volume_flow_m3_s * 3600, unit: "m³/h", nd: 0 },
       { key: "hp", label: "Polytropic head", sym: "Hp", get: (x) => x.polytropic_head_j_kg / 1e3, unit: "kJ/kg", nd: 1, calc: "Polytropic head kJ/kg" },
       { key: "hs", label: "Isentropic head", get: (x) => x.isentropic_head_j_kg / 1e3, unit: "kJ/kg", nd: 1 }, { key: "ep", label: "ηp", get: (x) => x.polytropic_efficiency, nd: 3 },
@@ -210,7 +224,8 @@ export function GasCasesPage(c: Ctx) {
       : <EmptyState text="The gas properties and the compression of every case appear here once the analysis has run. The cases below are the inputs." />}
     {casesTable}
     {tab === "model" ? modelTable : r && <ResultTable title="Duty" sub="Every case from the last run" rows={r.cases} sel={(_, i) => i === c.caseIdx} onRow={(_, i) => c.setCaseIdx(i)}
-      cols={[{ key: "c", label: "Case", get: (x) => x.case, text: true }, { key: "pr", label: "Pressure ratio", get: (x) => x.pressure_ratio, nd: 3 },
+      cols={[{ key: "c", label: "Case", get: (x) => x.case, text: true }, { key: "mw", label: "Molar mass", sym: "M", get: (x) => cgn(x.case)?.mw, unit: "kg/kmol", nd: 2 }, { key: "k1", label: "Suction", sym: "k₁", get: (x) => cgn(x.case)?.k1, nd: 3 },
+      { key: "z1", label: "Suction", sym: "Z₁", get: (x) => cgn(x.case)?.z1, nd: 4 }, { key: "pr", label: "Pressure ratio", get: (x) => x.pressure_ratio, nd: 3 },
         { key: "m", label: "Mass flow", sym: "ṁ", get: (x) => x.mass_flow_kg_s, unit: "kg/s", nd: 2 }, { key: "hp", label: "Polytropic head", sym: "Hp", get: (x) => x.polytropic_head_j_kg / 1e3, unit: "kJ/kg", nd: 1 },
         { key: "t2", label: "Discharge", sym: "T₂", get: (x) => x.discharge.T - 273.15, unit: "°C", nd: 1 }, { key: "sp", label: "Shaft power", get: (x) => x.shaft_power_kw, unit: "kW", nd: 0 }]} />}
   </>;
@@ -225,5 +240,5 @@ export function GasCasesPage(c: Ctx) {
 function GasUnits() {
   const sys = useSys();
   return <tr className="un"><th className="mk l" /><th className="l" /><th className="l" /><th>{unitIn("bar(a)", sys)}</th><th>{unitIn("°C", sys)}</th><th>{unitIn("bar(a)", sys)}</th>
-    <th>at right</th><th className="l" /><th>blank = auto</th><th>{unitIn("°C", sys)}</th><th /></tr>;
+    <th>at right</th><th className="l" /><th>blank = auto</th><th>{unitIn("°C", sys)}</th><th className="l">composition</th><th /></tr>;
 }

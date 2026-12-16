@@ -40,7 +40,7 @@ def _steps(rec, rows, impellers, stages, d, m_dot, total, th, fa, T, d_cpl, ctyp
                  r["dp_bar"], "bar", r"\Delta p", row=i, ui="Δp bar")
         rec.step("Eye seal diameter", r"D_s = 1.02\,D_1", {"D_1": (imp["D1_eye_mm"] / 1e3, "m")}, r["eye_seal_mm"], "mm", "D_s", row=i, ui="Eye seal mm")
         rec.step("Impeller thrust", r"F_i = \Delta p\,\frac{\pi}{4}\,(D_s^2 - d^2) + \dot m\,c_1",
-                 {r"\Delta p": (dp, "Pa"), "D_s": (r["eye_seal_mm"] / 1e3, "m"), "d": (d, "m"), r"\dot m": (m_dot, "kg/s"),
+                 {r"\Delta p": (dp, "Pa"), "D_s": (r["eye_seal_mm"] / 1e3, "m"), "d": (d, "m"), r"\dot m": (r["mass_flow_kg_s"], "kg/s"),
                   "c_1": (imp.get("inlet_cm_m_s", 0.0), "m/s")}, r["thrust_kn"], "kN", "F_i", row=i, ui="Thrust kN")
     rec.step("Gross impeller thrust", r"F_g = \sum F_i", {}, total / 1e3, "kN", "F_g",
              note=f"Simple sum of the impeller table; the rotor layout uses {th['gross_impeller_n'] / 1e3:.1f} kN from the impeller design", ui="Gross impeller thrust (simple / model)")
@@ -80,10 +80,11 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
     rows, total = [], 0.0
     for imp, st in zip(impellers, stages):
         dp = (st["P_out_bara"] - st["P_in_bara"]) * 1e5
-        F = impeller_thrust(dp, imp["D1_eye_mm"] / 1e3 * 1.02, d, m_dot, imp.get("inlet_cm_m_s", 0.0)) * st.get("direction", 1)
+        m_st = st.get("mass_flow_kg_s", m_dot)       # each impeller passes its own section's flow (a bundle: after a side stream)
+        F = impeller_thrust(dp, imp["D1_eye_mm"] / 1e3 * 1.02, d, m_st, imp.get("inlet_cm_m_s", 0.0)) * st.get("direction", 1)
         total += F
         rows.append({"impeller": imp["index"] + 1, "dp_bar": dp / 1e5, "eye_seal_mm": imp["D1_eye_mm"] * 1.02, "thrust_kn": F / 1e3,
-                     "diaphragm_dp_bar": dp / 1e5})
+                     "diaphragm_dp_bar": dp / 1e5, "mass_flow_kg_s": m_st})
     T = rotor["casing_torque_nm"]
     d_cpl = rotor["coupling_diameter_m"]
     fa = coupling_friction_thrust(T, 1.6 * d_cpl) if coupling_type == "gear" else (0.0, 0.0)

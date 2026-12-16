@@ -148,8 +148,6 @@ export const setProject = (p: Json) => {
   if (state.autosave) draftT = window.setTimeout(() => ls.set(DRAFT_KEY, JSON.stringify(p)), 800);
   scheduleRecovery();
 };
-export const canUndo = (s: State = state) => s.undo.length > 0;
-export const canRedo = (s: State = state) => s.redo.length > 0;
 export const undo = () => {
   if (!state.undo.length) return;
   lastEdit = 0;

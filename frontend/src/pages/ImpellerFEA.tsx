@@ -7,7 +7,8 @@ import { FeaExplorer, Viewer, type View } from "../components/Fea3D";
 import { safeName, saveBlob, saveFrom } from "../files";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout,
   usePageTab, type KItem } from "../kit/kit";
-import { ImpellerFEA, type Ctx } from "./Pages";
+import type { Ctx } from "./common";
+import { ImpellerFEA } from "./impeller";
 import { Chart, ChecksTable, HowTab, ncol, nz, pc, tcol } from "./kc2";
 
 // Impeller FEA validation (0.7.3 page kit): a step-by-step report in the order of a vendor 3D FEA report

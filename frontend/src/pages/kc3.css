@@ -18,8 +18,6 @@
 .kpg .kc3note { font-size: 11.5px; color: var(--muted); line-height: 1.45; margin: 0; }
 .kpg .kc3row2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 12px; }
 .kpg .kc3tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.kpg .kc3chk { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 3px 0; }
-.kpg .kc3chk input { accent-color: var(--blue); }
 
 /* rotor faces and polar plots (shop tests) */
 .kpg .kc3pair { display: flex; gap: 14px; align-items: center; }

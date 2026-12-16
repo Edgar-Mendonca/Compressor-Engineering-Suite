@@ -1,70 +1,13 @@
-"""Drawings of overhung and integrally geared machines (0.6.5): general arrangement, sections, rotors and volutes.
-The nozzle schedule is shared with the between-bearing machine."""
+"""General arrangements of overhung and integrally geared machines (0.6.5) and the volute end view. Their sections, rotors,
+stators and assemblies are drawn from the parts (drawings/detail.py, drawings/geared_detail.py); the nozzle schedule is shared
+with the between-bearing machine."""
 
 from __future__ import annotations
 
 import math
 
 from compsuite.drawings.sheet import Layout, Pen, Table, View
-from compsuite.drawings.views import M, _f, _shaft_outline, rotor as bb_rotor
-
-TITLES = {"stator": "Volutes", "section": "Cross-section"}
-HATCH = {"CASING": (45, 1.4), "IMPELLER": (135, 0.6), "SEAL": (135, 0.6), "BEARING": (45, 0.8)}
-
-
-def _ext(shapes) -> tuple[float, float, float, float]:
-    zs = [p[0] for s in shapes for p in s["pts"]]
-    rs = [p[1] for s in shapes for p in s["pts"]]
-    return min(zs), -max(rs), max(zs), max(rs)
-
-
-def _outline_view(m: M, name: str, mirror_nozzles: bool = False) -> tuple[View, list]:
-    """Half-section outline mirrored, hatched by part, balloons from the part labels. Returns the view and the parts found."""
-    shapes = [s for s in m.g["outline"] if s["pts"]]
-    z0, y0, z1, y1 = _ext(shapes)
-    labels = []
-    for s in shapes:
-        lab = (s.get("label") or "").split(":")[0]
-        if s["closed"] and lab and not lab.startswith(("Suction ", "Discharge ")) and lab not in [x[0] for x in labels]:
-            labels.append((lab.rstrip("0123456789 ") if lab.startswith("Impeller") else lab, s))
-    parts = []
-    for lab, s in labels:
-        if lab not in [p[0] for p in parts]:
-            parts.append((lab, s))
-    parts.sort(key=lambda p: p[1]["pts"][len(p[1]["pts"]) // 2][0])       # numbered along the shaft
-
-    def draw(pen: Pen):
-        pen.line((z0 - 40, 0), (z1 + 40, 0), "CENTRE")
-        for sgn in (1, -1):
-            for s in shapes:
-                if s["layer"] == "CENTRE" or (s["layer"] == "NOZZLE" and sgn < 0 and not mirror_nozzles):
-                    continue
-                pts = [(z, sgn * r) for z, r in s["pts"]]
-                pen.poly(pts, "VISIBLE", s["closed"])
-                if s["closed"] and s["layer"] in HATCH:
-                    a, sp = HATCH[s["layer"]]
-                    pen.hatch(pts, a if sgn > 0 else 180 - a, sp)
-        xs = []
-        for k, (lab, s) in enumerate(parts):
-            p = s["pts"][len(s["pts"]) // 2]
-            q = pen.P(*p)
-            xb = max(q[0], xs[-1] + 9) if xs else q[0]
-            xs.append(xb)
-            yb = pen.oy + y1 / pen.s + 14
-            pen.msp.add_line((xb, yb - 3.5), q, dxfattribs={"layer": "THIN"})
-            pen.msp.add_circle((xb, yb), 3.5, dxfattribs={"layer": "VISIBLE"})
-            pen.text((xb, yb), str(k + 1), 2.8, paper=True)
-        pen.dim((z0, y0), (z1, y0), -8)
-        pen.dim((z1, y0), (z1, y1), 10, vertical=True, prefix="%%c")
-
-    return View(name, z0 - 60, y0, z1 + 60, y1, draw, (12, 22, 18, 26)), [p[0] for p in parts]
-
-
-def _parts_table(parts: list, m: M, qty: dict | None = None) -> Table:
-    mat = {"Volute casing": m.p.casing_material, "Suction cover": m.p.casing_material, "Bearing housing": "Cast steel / ductile iron",
-           "Impeller": m.imp_mat, "Gear": m.shaft_mat}
-    return Table("Parts list", [("Item", 12), ("Description", 50), ("Qty", 12), ("Material", 46)],
-                 [[k + 1, p, (qty or {}).get(p, 1), mat.get(p, "-")] for k, p in enumerate(parts)])
+from compsuite.drawings.views import M, _f, _shaft_outline
 
 
 def _spiral_xy(e: dict) -> list:
@@ -107,13 +50,6 @@ def _data(m: M, extra: list) -> Table:
 def _nozzle_table(m: M) -> Table:
     return Table("Nozzles", [("Mark", 12), ("Service", 44), ("Size", 14), ("Class", 14), ("Orient.", 16)],
                  [[f"N{i + 1}", n["service"], f"{n['nps_in']}\"", n["class"], n["orientation"]] for i, n in enumerate(m.g["nozzles"])])
-
-
-def _volute_table(m: M) -> Table:
-    return Table("Stages and volutes (mm)", [("Stage", 12), ("Pinion", 13), ("D2", 13), ("b2", 12), ("Eye", 13), ("D3", 13), ("Throat mm²", 20),
-                                             ("Section Ø", 17), ("Volute OD", 18)],
-                 [[e["stage"], e.get("pinion") or "-", _f(e["D2_mm"]), _f(e["b2_mm"], 1), _f(e["eye_mm"]), _f(e["D3_mm"]), _f(e["volute_throat_mm2"]),
-                   _f(e["volute_section_mm"]), _f(e["volute_outer_mm"])] for e in m.g["stages"]])
 
 
 # ------------------------------------------------------------------------------------------------------------ overhung
@@ -159,24 +95,6 @@ def oh_gad(m: M, first: bool) -> Layout:
     rows = [[v_end, v_el]] if first else [[v_el, v_end]]
     return Layout(rows, [_nozzle_table(m), _data(m, [["Machine", "Overhung, single stage"], ["Rated speed", f"{_f(m.speed)} rpm"],
                                                     ["Overhang (bearing to impeller)", f"{_f(m.g['rotor']['overhang_mm'])} mm"]])], target=10)
-
-
-def oh_section(m: M, first: bool) -> Layout:
-    v, parts = _outline_view(m, "Longitudinal section")
-    return Layout([[v]], [_parts_table(parts, m, {"Journal bearing": 2, "Outboard journal bearing": 1, "Inboard journal bearing": 1})], target=5)
-
-
-def volutes(m: M, first: bool) -> Layout:
-    es = m.g["stages"]
-    views = []
-    for e in es:
-        r = e["volute_outer_mm"] / 2
-        nd = _noz(m, e["stage"], "Discharge")
-        top = r + (1.4 * nd["bore_mm"] + 0.12 * nd["fl"] + 20 if nd else 0)
-        views.append(View(f"Stage {e['stage']} volute", -r - 60, -r - 40, r + 60, top,
-                          lambda pen, e=e, nd=nd: _volute_end(pen, e, nozzle=nd), (8, 8, 8, 8)))
-    rows = [views[i:i + 4] for i in range(0, len(views), 4)]
-    return Layout(rows, [_volute_table(m)], target=10)
 
 
 # ---------------------------------------------------------------------------------------------------- integrally geared
@@ -237,31 +155,3 @@ def ig_gad(m: M, first: bool) -> Layout:
                      ["Bull gear speed", f"{_f(gb['bull_gear_rpm'])} rpm"], ["Pitch-line velocity", f"{gb['pitch_velocity_m_s']:.0f} m/s"]])
     notes = Table("Notes", [("", 110)], [["Intercoolers between the stages are not shown."], ["Pinion positions on the horizontal split where possible."]])
     return Layout(rows, [pt, _nozzle_table(m), data, notes], target=10)
-
-
-def ig_section(m: M, first: bool) -> Layout:
-    views, parts = [], []
-    for p in m.g["pinions"]:
-        v, pp = _outline_view(M(m.p, m.res, p), f"Pinion {p['pinion']} section", mirror_nozzles=False)
-        views.append(v)
-        parts += [x for x in pp if x not in parts]
-    rows = [[v] for v in views]
-    return Layout(rows, [_parts_table(parts, m, {"Journal bearing": 2 * len(m.g["pinions"]), "Impeller": len(m.g["stages"]),
-                                                  "Volute casing": len(m.g["stages"])})], target=5)
-
-
-def ig_rotor(m: M, first: bool) -> Layout:
-    views = []
-    for p in m.g["pinions"]:
-        lay = bb_rotor(M(m.p, m.res, p), first)
-        v = lay.rows[0][0]
-        v.name = f"Pinion {p['pinion']} rotor ({_f(p['speed_rpm'])} rpm)"
-        views.append(v)
-    t = Table("Pinions", [("Pinion", 13), ("Speed rpm", 20), ("Ratio", 13), ("Power kW", 18), ("Journal Ø mm", 22), ("Length mm", 20)],
-              [[p["pinion"], _f(p["speed_rpm"]), f"{p['ratio']:.2f}", _f(p["power_kw"]), _f(p["rotor_model"]["journal_diameter_m"] * 1e3),
-                _f(p["rotor_model"]["length_m"] * 1e3)] for p in m.g["pinions"]])
-    return Layout([[v] for v in views], [t], target=5)
-
-
-BUILD = {"overhung": {"gad": oh_gad, "section": oh_section, "rotor": bb_rotor, "stator": volutes},
-         "integrally_geared": {"gad": ig_gad, "section": ig_section, "rotor": ig_rotor, "stator": volutes}}

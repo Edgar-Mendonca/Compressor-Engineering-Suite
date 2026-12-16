@@ -767,7 +767,8 @@ _cfd_cache: "OrderedDict[str, tuple]" = OrderedDict()
 
 def _cfd(req: CfdRequest):
     from compsuite.aero.cfdlite import analyse
-    res = jsonable(_run_cached(req.project, "full"))
+    raw = _run_cached(req.project, "full")
+    res = jsonable(raw)
     try:
         cas = res["casings"][req.casing]
         imp = cas["impellers"]["impellers"][req.impeller]
@@ -777,7 +778,8 @@ def _cfd(req: CfdRequest):
     if key not in _cfd_cache:
         st = next(s for s in res["sizing"]["stages"] if s["index"] == imp["index"])
         case = next((c for c in res["cases"] if str(c.get("case", "")).lower().startswith("rated")), res["cases"][0])
-        _cfd_cache[key] = (analyse(imp, st, case["suction"]), imp)
+        _cfd_cache[key] = (analyse(imp, st, case["suction"], gas_model=raw.get("_gas"),
+                                   ks_m=req.project.geometry.diffuser_wall_roughness_um * 1e-6), imp)
         while len(_cfd_cache) > 8:
             _cfd_cache.popitem(last=False)
     return _cfd_cache[key]

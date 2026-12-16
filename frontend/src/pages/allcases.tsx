@@ -58,7 +58,6 @@ export const runAllHeld = (p: Json): { res: Json; outdated: boolean } => {
 };
 export const onRunAll = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const runAllCases = (p: Json) => startRun(p);
-export const runAllBusy = () => store.busy;
 
 /** A tab to open on the next visit of All cases (from the Performance stage: "Curves of all cases"). */
 export const nextTab = { allcases: "" };
@@ -72,7 +71,7 @@ export const caseLabel = (r: Json) => `${r.case}${r.is_design ? " (design)" : ""
 // ------------------------------------------------------------------ Performance datasheet
 /** Labels of the standard lines (to list the hidden ones; the server leaves them out). */
 export const STD: Record<string, string> = {
-  mw: "Molecular weight", suction_bara: "Suction pressure", suction_c: "Suction temperature", discharge_bara: "Discharge pressure", mass_flow_kg_h: "Mass flow",
+  mw: "Molecular weight", k1: "Isentropic exponent cp/cv at suction", z1: "Compressibility at suction", suction_bara: "Suction pressure", suction_c: "Suction temperature", discharge_bara: "Discharge pressure", mass_flow_kg_h: "Mass flow",
   q_am3_h: "Inlet volume flow", speed_rpm: "Speed", speed_pct: "Speed, % of design", head_kj_kg: "Polytropic head", eta_p_pct: "Polytropic efficiency",
   power_kw: "Shaft power", discharge_c: "Discharge temperature", discharge_out_bara: "Discharge pressure reached", surge_flow_am3_h: "Surge flow at this speed",
   turndown_pct: "Turndown to surge", recycle_kg_h: "Recycle flow", stages: "Impellers", impeller_diameter_mm: "Impeller diameter",

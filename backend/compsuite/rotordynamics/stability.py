@@ -144,18 +144,20 @@ def seal_inventory(stages: list[dict], impellers: list[dict], seals: dict, rotor
     """Eye seals (one per impeller) and the balance piston, with pressures and nominal radial clearance."""
     out = []
     for st, imp, lab, z in zip(stages, impellers, seals["labyrinths"], rotor["impeller_z_m"]):
-        p_in, p_out = st["P_in_bara"] * 1e5, st["P_out_bara"] * 1e5
-        p_up = p_in + 0.6 * (p_out - p_in)
+        p_in = st["P_in_bara"] * 1e5
+        # upstream / downstream of the eye seal as the seal module has them (front cavity to eye static, 0.7.4)
+        p_up, p_dn = (lab["eye_p_up_bara"] * 1e5, lab["eye_p_down_bara"] * 1e5) if "eye_p_up_bara" in lab else \
+            (p_in + 0.6 * (st["P_out_bara"] * 1e5 - p_in), p_in)
         out.append({"label": f"Eye seal {lab['stage']}", "kind": "eye", "z_m": z - 0.25 * imp["b2_mm"] / 1e3,
                     "radius_m": lab["eye_diameter_mm"] / 2e3, "clearance_m": lab["eye_clearance_mm"] / 1e3,
-                    "teeth": sd.labyrinth_teeth, "p_in": p_up, "p_out": p_in, "rt": p_in / st["rho_in"],
+                    "teeth": sd.labyrinth_teeth, "p_in": p_up, "p_out": p_dn, "rt": p_in / st["rho_in"],
                     "swirl": 0.0 if getattr(sd, "swirl_brakes", False) else getattr(sd, "pre_swirl_ratio", 0.5)})
     bp = seals["balance_piston"]
     zb = next((m["z_m"] for m in rotor["masses"] if m["kind"] == "balance_piston"), None)
-    if zb is not None and stages:
+    if zb is not None and stages and bp.get("present", True):
         out.append({"label": "Balance piston", "kind": "balance_piston", "z_m": zb, "radius_m": bp["diameter_mm"] / 2e3,
                     "clearance_m": bp["clearance_mm"] / 1e3, "teeth": sd.balance_piston_teeth,
-                    "p_in": stages[-1]["P_out_bara"] * 1e5, "p_out": stages[0]["P_in_bara"] * 1e5,
+                    "p_in": (bp.get("p_up_bara") or stages[-1]["P_out_bara"]) * 1e5, "p_out": stages[0]["P_in_bara"] * 1e5,
                     "rt": stages[-1]["P_out_bara"] * 1e5 / stages[-1]["rho_out"],
                     "swirl": 0.0 if getattr(sd, "balance_piston_swirl_brake", True) else getattr(sd, "pre_swirl_ratio", 0.5)})
     return out

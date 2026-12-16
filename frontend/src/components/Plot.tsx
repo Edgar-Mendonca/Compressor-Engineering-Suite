@@ -25,7 +25,7 @@ export type PlotApi = { exportAs: (fmt: string) => Promise<void>; toggleEdit: ()
 export type PlotNear = { i: number; j: number; x: number; y: number; name: string; color: string };
 
 async function post(url: string, body: unknown) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
   return r;
 }
@@ -38,6 +38,11 @@ function fromFrac(f: number, lim: number[], log: boolean) {
   if (log) return 10 ** (Math.log10(lim[0]) + f * (Math.log10(lim[1]) - Math.log10(lim[0])));
   return lim[0] + f * (lim[1] - lim[0]);
 }
+/** Drawn charts by request (spec + options + size): a page that re-renders, or a view opened again, shows its charts at
+ *  once instead of asking the server to draw them again. Bounded; the oldest entries go first. */
+const drawn = new Map<string, Json>();
+const remember = (k: string, r: Json) => { drawn.delete(k); drawn.set(k, r); while (drawn.size > 150) drawn.delete(drawn.keys().next().value as string); };
+
 const num = (v: number) => (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(3) : Number(v.toPrecision(5)).toString());
 
 const MARKERS = ["", "o", "s", "D", "^", "v", "P", "X", "*"];
@@ -71,22 +76,27 @@ export function Plot({ data, layout, height = 340, datum = false, bare = false, 
   }, []);
 
   const h = Number(opts.height_px ?? height);
-  const body = useMemo(() => ({
+  // The request as text: pages rebuild their trace arrays on every render, so the chart is keyed by content, not identity.
+  const bodyText = useMemo(() => JSON.stringify({
     spec: { data, layout: layout ?? {} },
     opts: { ...opts, width_in: Math.max(3, (width || 640) / 96), height_in: Math.max(2, h / 96) },
   }), [data, layout, opts, width, h]);
+  const body = useMemo(() => JSON.parse(bodyText), [bodyText]);
 
   useEffect(() => {
     if (!width) return;
+    const hit = drawn.get(bodyText);
+    if (hit) { setRes(hit); setErr(""); return; }
     let live = true;
     const t = setTimeout(async () => {
       try {
-        const r = await (await post("/api/plot", body)).json();
+        const r = await (await post("/api/plot", bodyText)).json();
+        remember(bodyText, r);
         if (live) { setRes(r); setErr(""); }
       } catch (e) { if (live) setErr((e as Error).message); }
     }, 120);
     return () => { live = false; clearTimeout(t); };
-  }, [body, width]);
+  }, [bodyText, width]);
 
   const set = (k: string, v: Json) => {
     const next = { ...opts, [k]: v === "" ? undefined : v };

@@ -20,7 +20,13 @@ from compsuite.geometry.model import NPS, _ellipse, _up, nozzle_bore_mm
 
 TAU_SHAFT_MPA = 40.0        # torsional design stress of a pinion shaft (preliminary)
 PINION_LD = 0.8             # length / diameter of the pinion journal bearings
-V_PITCH_MAX = 150.0         # m/s, usual upper limit of the bull gear pitch-line velocity
+V_PITCH_MAX = 150.0         # m/s, usual design limit of the bull gear pitch-line velocity (assumption: common practice for
+                            # through-hardened / case-hardened helical gears in integrally geared compressors; not a code limit)
+V_PITCH_HARD = 200.0        # m/s, above this the gear is outside usual high-speed gear practice (assumption): flagged as fail
+VOLUTE_GAP_MM = 50.0        # mm, least clear gap between volute casings of different pinions on the same side of the gearbox and
+                            # between a volute and the bull gear bearing housing (assembly, flange bolting, insulation; assumption)
+BULL_HOUSING = 1.8          # bull gear bearing housing Ø / bull gear shaft Ø (the drawing proportion, drawings/geared_detail.BULL_HUB)
+SPLIT_ANGLES = (0.0, 180.0) # pinions 1 and 2 on the horizontal split; pinions 3 and 4 above it at angles chosen by gear_layout
 _RHO = 7850.0
 
 
@@ -112,6 +118,62 @@ def _rotor_model(parts: list, masses: list, bearings: list, dj: float, Lj: float
 def _shaft_d(power_kw: float, rpm: float) -> float:
     T = power_kw * 1e3 / (rpm * math.pi / 30)
     return max(1.5 * (16 * T / (math.pi * TAU_SHAFT_MPA * 1e6)) ** (1 / 3), 0.03)
+
+
+def _pair_gap(pins: list, vol_r: list, x: dict) -> float:
+    """Clear gap (mm) between the volutes of a pinion pair on one side at the final (rounded) centre distances."""
+    k, l = x["pinions"][0] - 1, x["pinions"][1] - 1
+    d = math.hypot(pins[k]["x_mm"] - pins[l]["x_mm"], pins[k]["y_mm"] - pins[l]["y_mm"])
+    return d - vol_r[k][x["side"]] - vol_r[l][x["side"]]
+
+
+def _sep(h1: float, h2: float, dth_deg: float) -> float:
+    """Distance between two pinion axes per mm of bull gear diameter: a_k = D h_k, h_k = (1 + 1/u_k) / 2."""
+    return math.sqrt(h1 * h1 + h2 * h2 - 2 * h1 * h2 * math.cos(math.radians(dth_deg)))
+
+
+def gear_layout(ratios: list, vol_r: list, r_housing: float, D_min: float, gap: float = VOLUTE_GAP_MM, step: float = 5.0) -> dict:
+    """Bull gear diameter and pinion angles so that the volutes clear each other and the bull gear bearing housing.
+
+    The ratios u_k are fixed by the pinion speeds, so every pinion pitch diameter is d_k = D / u_k and every centre distance
+    a_k = (D + d_k) / 2 = D h_k: all distances in the front view scale with D. For two pinions k, l whose volutes sit on the
+    same side of the gearbox (vol_r[k][side], mm; side 0 toward the driver, side 1 away from it):
+        |c_k - c_l| = D s_kl(θ) >= r_k + r_l + gap      ->  D >= (r_k + r_l + gap) / s_kl
+    and for each volute against the bull gear bearing housing (radius r_housing, on both walls):
+        a_k = D h_k >= r_k + r_housing + gap            ->  D >= (r_k + r_housing + gap) / h_k
+    D is the largest of these and D_min (pinion pitch diameters from the shaft sizes). Pinions 1 and 2 sit on the split
+    (0° and 180°); pinions 3 and 4 above it at the angles (steps of `step`°, 30..150°) that give the smallest D.
+    Returns D (mm, not rounded), the angles, the governing constraint and the gap of every pair at that D."""
+    n = len(ratios)
+    h = [(1 + 1 / u) / 2 for u in ratios]
+    grid = [30 + step * i for i in range(int(120 / step) + 1)]
+    if n <= 2:
+        options = [list(SPLIT_ANGLES[:n])]
+    elif n == 3:
+        options = [[*SPLIT_ANGLES, t] for t in grid]
+    else:
+        options = [[*SPLIT_ANGLES, t3, t4] for t3 in grid for t4 in grid if t4 >= t3 + step]
+
+    def need(ang):
+        req = [(D_min, "pinion pitch diameters from the shaft sizes")]
+        for k in range(n):
+            req.append(((max(vol_r[k]) + r_housing + gap) / h[k], f"pinion {k + 1} volute against the bull gear bearing housing"))
+            for l in range(k + 1, n):
+                for side in (0, 1):
+                    if side < len(vol_r[k]) and side < len(vol_r[l]):
+                        req.append(((vol_r[k][side] + vol_r[l][side] + gap) / _sep(h[k], h[l], ang[k] - ang[l]),
+                                    f"volutes of pinions {k + 1} and {l + 1} ({'drive' if side == 0 else 'non-drive'} side)"))
+        return max(req)
+    best = min(((need(a), i, a) for i, a in enumerate(options)), key=lambda t: (t[0][0], t[1]))
+    (D, why), _, ang = best
+    gaps = []
+    for k in range(n):
+        for l in range(k + 1, n):
+            d = D * _sep(h[k], h[l], ang[k] - ang[l])
+            for side in (0, 1):
+                if side < len(vol_r[k]) and side < len(vol_r[l]):
+                    gaps.append({"pinions": [k + 1, l + 1], "side": side, "gap_mm": d - vol_r[k][side] - vol_r[l][side]})
+    return {"D_mm": D, "angles_deg": ang, "governing": why, "pair_gaps": gaps}
 
 
 def _nozzle_rows(ends: list, cls: int, g, sections: bool = True) -> list:
@@ -227,10 +289,20 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
                      "D2_mm": D2s, "U2_m_s": [math.pi * d / 1e3 * N / 60 for d in D2s]})
     ratio_max = max(p["ratio"] for p in pins)
     dp_min = [max(1.4 * p["shaft_m"] * 1e3, 70.0) for p in pins]
-    D_bg = _up(max(d * p["ratio"] for d, p in zip(dp_min, pins)), 10)
+    D_shafts = max(d * p["ratio"] for d, p in zip(dp_min, pins))
+    # volute outer radii (they depend on the stage, D2, U2 and wall only, not on the gear), then the bull gear that clears them
+    vol_r = []
+    for k, p in enumerate(pins):
+        wall_k = _wall(P, g.diffuser_ratio * max(p["D2_mm"]) / 2, S, g.weld_efficiency, g.corrosion_allowance_mm)
+        vol_r.append([volute(_q_out(stages[i]), p["D2_mm"][side] / 2, g.diffuser_ratio,
+                             max(g.volute_velocity_m_s, 0.65 * p["U2_m_s"][side] / g.diffuser_ratio), wall_k)["outer_radius_mm"]
+                      for side, i in enumerate(groups[k])])
+    ds_bull = _shaft_d(sum(p["power_kw"] for p in pins), n_bull) * 1e3
+    glay = gear_layout([p["ratio"] for p in pins], vol_r, BULL_HOUSING * ds_bull / 2, D_shafts)
+    D_bg = _up(glay["D_mm"], 10)
     b_face = _up(min(max(dp_min), 0.35 * D_bg), 5)
     v_pitch = math.pi * D_bg / 1e3 * n_bull / 60
-    angles = [0, 180, 50, 130]
+    angles = glay["angles_deg"]
     for k, p in enumerate(pins):
         dp = D_bg / p["ratio"]
         a = (D_bg + dp) / 2
@@ -295,7 +367,10 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
     gap = min(abs(e["back_mm"] - pins[e["pinion"] - 1]["gear_z_mm"]) for e in ends)
     depth = max(2 * gap - 40, b_face + 120)
     gearbox = {"bull_gear_mm": D_bg, "bull_gear_rpm": n_bull, "face_width_mm": b_face, "pitch_velocity_m_s": v_pitch, "width_mm": 2 * half_w,
-               "height_mm": 2 * half_w * 0.9, "depth_mm": depth}
+               "height_mm": 2 * max(0.9 * half_w, max(abs(p["y_mm"]) + p["pitch_diameter_mm"] / 2 for p in pins) + 120), "depth_mm": depth,
+               "layout": {"D_from_shafts_mm": float(D_shafts), "D_required_mm": float(glay["D_mm"]), "governing": glay["governing"], "volute_gap_min_mm": VOLUTE_GAP_MM,
+                          "bull_shaft_mm": float(ds_bull), "bearing_housing_mm": float(BULL_HOUSING * ds_bull), "volute_outer_radius_mm": [[float(r) for r in v] for v in vol_r],
+                          "pair_gaps_mm": [{**x, "gap_mm": float(_pair_gap(pins, vol_r, x))} for x in glay["pair_gaps"]]}}
     for e in ends:
         e.pop("nozzles", None)
     m_bull = _RHO * math.pi / 4 * (D_bg / 1e3) ** 2 * b_face / 1e3 * 0.6
@@ -311,8 +386,16 @@ def integrally_geared(project, res: dict, base: dict) -> dict:
               "hoop_stress_mpa": max(P * (e["volute_section_mm"] / 2 + 0.6 * (pins[e["pinion"] - 1]["wall_mm"] - g.corrosion_allowance_mm))
                                      / (g.weld_efficiency * (pins[e["pinion"] - 1]["wall_mm"] - g.corrosion_allowance_mm)) for e in ends)}
     checks = [x for x in base["checks"] if x["item"] not in ("Nozzle velocity", "Vendor nozzle", "Casing bore", "Casing shell stress")]
-    checks.insert(0, {"item": "Bull gear", "status": "pass" if v_pitch <= V_PITCH_MAX else "attention",
-                      "text": f"Bull gear {D_bg:.0f} mm at {n_bull:.0f} rpm: pitch-line velocity {v_pitch:.0f} m/s (usual limit {V_PITCH_MAX:g} m/s)"})
+    checks.insert(0, {"item": "Bull gear", "status": "pass" if v_pitch <= V_PITCH_MAX else "attention" if v_pitch <= V_PITCH_HARD else "fail",
+                      "text": f"Bull gear {D_bg:.0f} mm at {n_bull:.0f} rpm: pitch-line velocity {v_pitch:.0f} m/s (usual design limit {V_PITCH_MAX:g} m/s, "
+                              f"outside usual high-speed gear practice above {V_PITCH_HARD:g} m/s)"
+                              + ("" if v_pitch <= V_PITCH_HARD else ": the volutes cannot be cleared at this bull gear speed; a slower bull gear, "
+                                 "fewer stages per pinion or more pinions spread over both halves are needed")})
+    gmin = min((x["gap_mm"] for x in gearbox["layout"]["pair_gaps_mm"]), default=None)
+    checks.insert(1, {"item": "Gear layout", "status": "pass",
+                      "text": f"Bull gear Ø{D_bg:.0f} mm set by the {glay['governing']} (shafts alone need Ø{D_shafts:.0f}); pinions at "
+                              + ", ".join(f"{a:g}°" for a in angles) + f"; volutes ≥ {VOLUTE_GAP_MM:g} mm apart"
+                              + (f" (closest pair {gmin:.0f} mm)" if gmin is not None else "")})
     if n > 8:
         checks.insert(0, {"item": "Machine type", "status": "fail", "text": f"{n} impellers: an integrally geared machine carries at most 8 (4 pinions); stages above 8 are not drawn"})
     if ratio_max > 20:

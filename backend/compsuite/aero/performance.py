@@ -32,6 +32,7 @@ def stack(gas, sizing, db, m: float, T1: float, P1: float, speed_frac: float) ->
     T, P = T1, P1
     head_tot = dh_tot = 0.0
     r_min, r_max = 9.0, 0.0
+    rs_min = 9.0          # flow ratio over the stage's own surge ratio (a vendor-anchored stage carries surge_scale)
     prev_section = 0
     stage_pts = []
     for st in sizing["stages"]:
@@ -43,17 +44,19 @@ def stack(gas, sizing, db, m: float, T1: float, P1: float, speed_frac: float) ->
         phi = m / rho / (area * U2)
         r = phi / st["phi"]
         r_min, r_max = min(r_min, r), max(r_max, r)
+        rs_min = min(rs_min, r / st.get("surge_scale", 1.0))
         psi = st["psi"] * sc.psi_ratio(r)
         eta = st["eta"] * sc.eta_ratio(r)
         head = psi * U2**2
         if head <= 0:
             return {"valid": False, "stonewall": True, "surge": False, "r_min": r_min, "r_max": r_max}
+        T0, P0 = T, P
         T, P = _poly_step(gas, T, P, head, eta)
         head_tot += head
         dh_tot += head / eta
-        stage_pts.append({"r": r, "phi": phi, "psi": psi, "eta": eta})
+        stage_pts.append({"r": r, "phi": phi, "psi": psi, "eta": eta, "section": st["section"], "T_in": T0, "P_in": P0, "T_out": T, "P_out": P})
     return {"valid": True, "P2": P, "T2": T, "head": head_tot, "eta": head_tot / dh_tot, "power_kw": m * dh_tot / 1e3,
-            "surge": r_min < sc.R_SURGE, "stonewall": r_max > sc.R_STONEWALL, "r_min": r_min, "r_max": r_max,
+            "surge": rs_min < sc.R_SURGE, "rs_min": rs_min, "stonewall": r_max > sc.R_STONEWALL, "r_min": r_min, "r_max": r_max,
             "stages": stage_pts}
 
 
@@ -124,13 +127,25 @@ def _map_steps(rec, sizing, speeds, n_points, lines):
 
 
 def _limit_flow(gas, sizing, db, T1, P1, s, m_d, kind):
-    """Bisect the mass flow at which the first stage reaches the surge or stonewall ratio."""
+    """The mass flow at which the first stage reaches the surge or stonewall ratio. Surge: the smallest flow ratio of the stages
+    (each over its own surge ratio) is continuous in the flow, so its crossing of r_s is found by Brent's method (to 0.01 % of
+    the design flow); stonewall by halving the interval."""
     lo, hi = (0.2 * m_d * s, m_d * s) if kind == "surge" else (m_d * s, 2.5 * m_d * s)
+    if kind == "surge":
+        def f(m):
+            res = stack(gas, sizing, db, m, T1, P1, s)
+            return res["rs_min"] - sc.R_SURGE if res.get("valid") else -1.0
+        f_lo = f(lo)
+        if f_lo >= 0:
+            return lo
+        f_hi = f(hi)
+        if f_hi <= 0:
+            return hi
+        return brentq(f, lo, hi, xtol=1e-4 * m_d)
     def bad(m):
         res = stack(gas, sizing, db, m, T1, P1, s)
-        return (res["surge"] if kind == "surge" else (res["stonewall"] or not res["valid"]))
-    # Surge: bad below the limit (lo bad, hi good). Stonewall: lo good, hi bad.
-    good_end, bad_end = (hi, lo) if kind == "surge" else (lo, hi)
+        return res["stonewall"] or not res["valid"]
+    good_end, bad_end = lo, hi
     if not bad(bad_end):
         return bad_end
     for _ in range(30):
@@ -144,42 +159,102 @@ def _limit_flow(gas, sizing, db, T1, P1, s, m_d, kind):
     return good_end
 
 
-def operating_point(gas, sizing, project, case) -> dict:
-    """Locate a case on the map: required speed (variable speed) or achieved
-    discharge pressure (fixed speed), efficiency and surge margin."""
+def _speed_for(gas, sizing, db, m, T1, P1, P2):
+    """Speed fraction at which the stack meets the discharge pressure (variable speed), with a note on the search."""
+    if db.driver_type == "fixed_speed_motor_gearbox":
+        return 1.0, "Fixed-speed driver: 100 % speed"
+    f = lambda sp: (stack(gas, sizing, db, m, T1, P1, sp).get("P2", 0.0) - P2)
+    try:
+        s, conv = brentq(f, 0.4, 1.3, xtol=1e-4, full_output=True)
+        return s, f"Speed found by root search between 40 % and 130 % ({conv.iterations} iterations, to 0.0001)"
+    except ValueError:
+        return float("nan"), ""
+
+
+def _control_line(gas, sizing, db, T1, P1, P2, m0, control, s0, ms0, how0):
+    """Machine flow on the anti-surge control line: g(m) = m (1 - c) - m_s(s(m)) = 0, where s(m) meets the discharge pressure and
+    m_s(s) is the surge flow at that speed. g < 0 at the case's own flow (left of the line) and grows with m (the surge flow
+    rises more slowly than the flow), so the root is bracketed by doubling and found by Brent's method."""
+    memo = {}
+
+    def at(m):
+        if m not in memo:
+            s, how = _speed_for(gas, sizing, db, m, T1, P1, P2)
+            ms = _limit_flow(gas, sizing, db, T1, P1, s, sizing["mass_flow_kg_s"], "surge") if math.isfinite(s) else float("nan")
+            memo[m] = (s, ms, how)
+        return memo[m]
+    memo[m0] = (s0, ms0, how0)
+    g = lambda m: m * (1 - control) - at(m)[1]
+    lo, hi = m0, max(m0, ms0 / (1 - control)) * 1.02
+    for _ in range(8):
+        v = g(hi)
+        if math.isfinite(v) and v > 0:
+            break
+        if not math.isfinite(v):
+            hi = 0.5 * (lo + hi)
+            continue
+        lo, hi = hi, hi * 1.5
+    else:
+        return m0, s0, ms0, how0
+    if not (math.isfinite(g(hi)) and g(hi) > 0):
+        return m0, s0, ms0, how0
+    try:
+        m = brentq(g, lo, hi, xtol=1e-4 * hi, rtol=1e-6)
+    except ValueError:
+        return m0, s0, ms0, how0
+    s, ms, how = at(m)
+    if not math.isfinite(s):
+        return m0, s0, ms0, how0
+    return m, s, ms, how
+
+
+def operating_point(gas, sizing, project, case, control: float | None = None, m_min: float | None = None) -> dict:
+    """Locate a case on the map: required speed (variable speed) or achieved discharge pressure (fixed speed), efficiency and
+    surge margin.
+
+    Anti-surge recycle (``control`` = control-line margin, a fraction of the flow from surge; None = no recycle): when the
+    case's flow at its required head sits left of the control line, the recycle valve adds flow until the machine runs on the
+    control line, (m - m_s)/m = control at the speed that meets the discharge pressure. The recycled gas is assumed cooled back
+    to the suction temperature, so the machine inlet stays at the case's suction conditions; the machine flow, the power and
+    the surge margin are those of the flow through the machine (net flow + recycle). ``m_min`` forces a smallest machine flow
+    (a recycle loop shared with another section)."""
     db = project.design_basis
     T1, P1, P2 = c_to_k(case.suction_temperature_c), bar_to_pa(case.suction_pressure_bara), bar_to_pa(case.discharge_pressure_bara)
-    m = mass_flow(gas, case)
+    m_net = mass_flow(gas, case)
+    m = max(m_net, m_min or 0.0)
     fixed = db.driver_type == "fixed_speed_motor_gearbox"
     notes = []
-    if fixed:
-        s, notes_it = 1.0, "Fixed-speed driver: 100 % speed"
-    else:
-        f = lambda sp: (stack(gas, sizing, db, m, T1, P1, sp).get("P2", 0.0) - P2)
-        try:
-            s, conv = brentq(f, 0.4, 1.3, xtol=1e-4, full_output=True)
-            notes_it = f"Speed found by root search between 40 % and 130 % ({conv.iterations} iterations, to 0.0001)"
-        except ValueError:
-            s = float("nan")
-            notes.append("Required discharge pressure not reachable between 40 % and 130 % speed")
+    s, notes_it = _speed_for(gas, sizing, db, m, T1, P1, P2)
     if not math.isfinite(s):
+        notes.append("Required discharge pressure not reachable between 40 % and 130 % speed")
         return {"case": case.name, "feasible": False, "notes": notes}
-    res = stack(gas, sizing, db, m, T1, P1, s)
     m_surge = _limit_flow(gas, sizing, db, T1, P1, s, sizing["mass_flow_kg_s"], "surge")
+    sm_process = (m_net - m_surge) / m_net
+    if control is not None and control >= 0 and (m - m_surge) / m < control - 1e-4:
+        m, s, m_surge, notes_it = _control_line(gas, sizing, db, T1, P1, P2, m, control, s, m_surge, notes_it)
+    res = stack(gas, sizing, db, m, T1, P1, s)
     margin = (m - m_surge) / m
+    recycle = max(m - m_net, 0.0)
     in_range = db.min_operating_speed_pct / 100 - 1e-6 <= s <= db.max_continuous_speed_pct / 100 + 1e-6
     if not in_range:
         notes.append(f"Required speed {s * 100:.1f} % outside the operating range "
                      f"{db.min_operating_speed_pct:.0f}-{db.max_continuous_speed_pct:.0f} %")
     if res.get("surge"):
         notes.append("Operating point is inside the surge region")
+    if recycle > 1e-4 * m:
+        notes.append(f"Anti-surge recycle {recycle * 3600:,.0f} kg/h: the machine passes {m * 3600:,.0f} kg/h "
+                     + (f"on the control line {control * 100:.1f} % from surge" if control is not None and m > (m_min or 0) * 1.0001
+                        else "(recycle shared with another section)")
+                     + f"; without recycle the case would sit {sm_process * 100:.1f} % from surge; power includes the recycle")
     if fixed and res.get("P2", 0) > P2:
         notes.append("Fixed speed: excess discharge pressure must be throttled or recycled")
     out = {"case": case.name, "feasible": res["valid"] and not res["surge"] and in_range,
             "speed_frac": s, "speed_rpm": s * sizing["speed_rpm"], "eta_p": res.get("eta"),
             "discharge_bara": res.get("P2", 0) / 1e5, "discharge_c": k_to_c(res["T2"]) if res.get("valid") else None,
             "power_kw": res.get("power_kw"), "q_am3_h": m / gas.density(T1, P1) * 3600, "mass_flow_kg_s": m,
-            "head_kj_kg": res.get("head", 0) / 1e3, "surge_margin": margin, "notes": notes}
+            "head_kj_kg": res.get("head", 0) / 1e3, "surge_margin": margin, "notes": notes,
+            "net_flow_kg_s": m_net, "recycle_kg_h": recycle * 3600, "process_surge_margin": sm_process, "control_margin": control,
+            "surge_flow_am3_h": m_surge / gas.density(T1, P1) * 3600, "stages": res.get("stages", [])}
     if res.get("valid"):
         _op_steps(sizing, project.cases.index(case) if case in project.cases else 0, out, res, m, m_surge, P2, notes_it)
     return out
@@ -202,3 +277,14 @@ def _op_steps(sizing, row, o, res, m, m_surge, P2, how):
              note="Gas power, without mechanical losses", ui="Power kW")
     rec.step("Surge margin", r"SM = \frac{\dot m - \dot m_s}{\dot m}", {r"\dot m": (m, "kg/s"), r"\dot m_s": (m_surge, "kg/s")},
              o["surge_margin"] * 100, "%", "SM", row, ui="Surge margin %")
+    if o.get("recycle_kg_h", 0) > 1e-4 * m * 3600:
+        c = o.get("control_margin")
+        rec.sym(**{r"\dot m_n": ("Net (process) mass flow of the case", "kg/s"), r"\dot m_c": ("Machine flow on the anti-surge control line", "kg/s"),
+                   "c": ("Control-line margin from surge", "-"), r"\dot m_r": ("Anti-surge recycle", "kg/h")})
+        if c is not None:
+            rec.step("Control-line flow", r"\dot m_c = \frac{\dot m_s}{1 - c}", {r"\dot m_s": (m_surge, "kg/s"), "c": c}, m, "kg/s", r"\dot m_c", row,
+                     note="The recycle valve keeps the machine this far from surge at the speed that meets the discharge pressure "
+                          "(solved together with the speed)", ui="Machine flow kg/s")
+        rec.step("Anti-surge recycle", r"\dot m_r = 3600\,(\dot m_c - \dot m_n)", {r"\dot m_c": (m, "kg/s"), r"\dot m_n": (o["net_flow_kg_s"], "kg/s")},
+                 o["recycle_kg_h"], "kg/h", r"\dot m_r", row, note="Recycled gas cooled back to the suction temperature; the gas power above includes it",
+                 ui="Recycle kg/h")

@@ -7,7 +7,7 @@ import type { Json } from "../api";
 import { Val } from "../components/Calc";
 import { Plot, type PlotApi, type PlotNear } from "../components/Plot";
 import { saveBlob, toast } from "../files";
-import { pageTab, splitUnit } from "../pages/common";
+import { splitUnit, useAskedTab } from "../pages/common";
 import { helpCard } from "../shell/helpui";
 import { isStale, ls, run, setProject, store, type State } from "../store";
 import { registerHelp } from "./khelp";
@@ -54,8 +54,9 @@ export function KitPage({ id, children }: { id: string; children: ReactNode }) {
 export type KTab = { id: string; label: string; n?: number | string };
 /** The active in-page tab, remembered per page (and the tab the view bar or Setup asked for, once). */
 export function usePageTab(page: string, tabs: KTab[], initial?: string): [string, (t: string) => void] {
+  const ask = useAskedTab();
   const [tab, setTabState] = useState(() => {
-    const asked = pageTab.next; pageTab.next = "";
+    const asked = ask.next; ask.next = "";
     const saved = lsGet(`cf.tab.${page}`) ?? "";
     const ok = (t: string) => !!t && tabs.some((x) => x.id === t);
     return ok(asked) ? asked : ok(initial ?? "") ? initial! : ok(saved) ? saved : tabs[0]?.id ?? "";

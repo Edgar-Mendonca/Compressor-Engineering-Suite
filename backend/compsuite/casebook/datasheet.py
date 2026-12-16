@@ -16,6 +16,8 @@ US = {"bara": ("psia", 14.5038, 0.0), "°C": ("°F", 1.8, 32.0), "kg/h": ("lb/h"
 # key, group, label, SI unit, source: ("spec", field) from the case book / ("ours", key) from the run / ("machine", key)
 LINES = [
     ("mw", "Operating conditions", "Molecular weight", "kg/kmol", "spec", "mw"),
+    ("k1", "Operating conditions", "Isentropic exponent cp/cv at suction", "", "spec", "k1"),
+    ("z1", "Operating conditions", "Compressibility at suction", "", "spec", "z1"),
     ("suction_bara", "Operating conditions", "Suction pressure", "bara", "spec", "suction_bara"),
     ("suction_c", "Operating conditions", "Suction temperature", "°C", "spec", "suction_c"),
     ("discharge_bara", "Operating conditions", "Discharge pressure", "bara", "spec", "discharge_req_bara"),
@@ -69,8 +71,8 @@ def build(project: Project, run: dict, bi: int = 0, si: int = 0, case: str | Non
     for k, grp, label, unit, src, f in LINES:
         if k in ds.hidden:
             continue
-        spec = r.get("mw_datasheet" if f == "mw" else f) if src == "spec" else None
-        ours = r.get("mw" if f == "mw" else f) if src in ("spec", "ours") else m.get(f)
+        spec = r.get(f"{f}_datasheet" if f in ("mw", "k1", "z1") else f) if src == "spec" else None   # as stated on the client datasheet
+        ours = r.get(f) if src in ("spec", "ours") else m.get(f)                                       # of the case's own gas
         vals = list(ds.values.get(key(sec["bundle"], sec["section"], r["case"], k), []))
         vals += [None] * (len(vendors) - len(vals))
         if vendors and vals[0] in (None, "") and k in _VENDOR_KEY and r["vendor"].get(_VENDOR_KEY[k]) is not None:

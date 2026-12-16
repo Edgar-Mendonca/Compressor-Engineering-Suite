@@ -501,10 +501,15 @@ def _spacers(rot_items: list, shaft_p: Part, secs: list, z_lo: float, z_hi: floa
     return out
 
 
-def _bearing_c(cas: dict, i: int, dj: float) -> tuple[float, int]:
-    br = (cas.get("bearing_rated") or {}).get(f"Bearing {i + 1}") or {}
-    geo = br.get("geometry") or {}
-    return float(geo.get("radial_clearance_um") or JB_CLEAR * dj / 2 * 1e3), int(geo.get("pads") or 5)
+def _bearing_c(cas: dict | None, i: int, dj: float) -> tuple[float, int, str]:
+    """Radial clearance (µm), pad count and source of journal bearing i: the bearing module's sized bearing (its coefficient
+    tables carry the geometry) when the rotor has been analysed, else the default clearance ratio (API 617 practice)."""
+    cas = cas or {}
+    geo = ((((cas.get("bearings") or {}).get("bearings") or {}).get(f"Bearing {i + 1}") or {}).get("geometry")
+           or ((cas.get("bearing_rated") or {}).get(f"Bearing {i + 1}") or {}).get("geometry") or {})
+    if geo.get("radial_clearance_um"):
+        return float(geo["radial_clearance_um"]), int(geo.get("pads") or 5), "bearing module"
+    return JB_CLEAR * dj / 2 * 1e3, 5, "clearance ratio 1.8 ‰ (bearings not yet sized)"
 
 
 JB_CLEAR = 1.8e-3     # journal bearing radial clearance / radius where the bearing module gives none (API 617 practice 1.5–2 ‰)
@@ -680,9 +685,9 @@ def between_bearing(project, res: dict, geo: dict) -> dict:
     dj, Lj = ro["journal_diameter_m"] * 1e3, ro["journal_length_m"] * 1e3
     jbs = []
     for i, zb in enumerate(ro["bearing_z_m"]):
-        cu, npad = _bearing_c(cas, i, dj)
+        cu, npad, src = _bearing_c(cas, i, dj)
         jb = journal_bearing(f"Journal bearing {'DE' if i == 0 else 'NDE'}", zb * 1e3, dj, Lj, cu, npad)
-        jb.features["bearing"]["land"] = sh.id
+        jb.features["bearing"].update({"land": sh.id, "source": src})
         jbs.append(jb)
     sta += jbs
     Rh = max(HOUSING_D * dj / 2, max(j.features["bearing"]["outer_r"] for j in jbs) + 12, (thrust.features["thrust"]["outer_r"] + 12) if thrust else 0)
@@ -898,18 +903,21 @@ def clearances(parts: list, gap: float) -> tuple[list, list]:
             rmin = lab_clearance(2 * f["r_land"]) * 0.5 if p.features.get("labyrinth") else 0.5 * des
             ok = abs(m - des) <= 0.01 and m >= rmin - 1e-9
             rows.append({"location": p.name, "type": "radial", "diameter_mm": 2 * f["r_land"], "cold_mm": m, "float_min_mm": m, "float_max_mm": m,
-                         "design_mm": des, "minimum_mm": rmin, "source": f.get("design_source", "design"), "status": "pass" if ok else "fail"})
+                         "design_mm": des, "minimum_mm": rmin, "source": f.get("design_source", "design"), "status": "pass" if ok else "fail",
+                         "pinion": p.pinion, "part": p.id})
         b = p.features.get("bearing")
         if b and b.get("land") in by_id:
             m = p.poly.distance(by_id[b["land"]].poly)
             ok = abs(m - b["clearance_mm"]) <= 0.01
             rows.append({"location": p.name, "type": "radial", "diameter_mm": b["d"], "cold_mm": m, "float_min_mm": m, "float_max_mm": m,
-                         "design_mm": b["clearance_mm"], "minimum_mm": 0.5 * b["clearance_mm"], "source": "bearing module", "status": "pass" if ok else "fail"})
+                         "design_mm": b["clearance_mm"], "minimum_mm": 0.5 * b["clearance_mm"], "source": b.get("source", "bearing module"),
+                         "status": "pass" if ok else "fail", "pinion": p.pinion, "part": p.id})
         t = p.features.get("thrust")
         if t:
             f2 = t["float_mm"] / 2
             rows.append({"location": f"{p.name} (each side)", "type": "axial", "diameter_mm": t["collar_d"], "cold_mm": f2, "float_min_mm": 0.0,
-                         "float_max_mm": 2 * f2, "design_mm": f2, "minimum_mm": 0.0, "source": f"rotor float {t['float_mm']:g} mm", "status": "pass"})
+                         "float_max_mm": 2 * f2, "design_mm": f2, "minimum_mm": 0.0, "source": f"rotor float {t['float_mm']:g} mm", "status": "pass",
+                         "pinion": p.pinion, "part": p.id})
     fl = FLOAT_MM / 2
     for p in rot:
         if "imp-" not in p.id:
@@ -919,16 +927,18 @@ def clearances(parts: list, gap: float) -> tuple[list, list]:
         if near.is_empty:
             continue
         d = p.features["direction"]
+        s_gap = p.features.get("side_gap", gap)          # each rotor's own side gap (one per pinion on a geared machine)
         for sgn, lab in ((-d, "eye side"), (d, "back side")):
             a = _shift_free(p.poly, near, sgn)
             ok = a - fl >= AX_GAP_MIN
             rows.append({"location": f"{p.name}, {lab}", "type": "axial", "diameter_mm": p.features["D2"], "cold_mm": a, "float_min_mm": a - fl,
-                         "float_max_mm": a + fl, "design_mm": gap, "minimum_mm": AX_GAP_MIN, "source": "side gap", "status": "pass" if ok else "fail"})
+                         "float_max_mm": a + fl, "design_mm": s_gap, "minimum_mm": AX_GAP_MIN, "source": "side gap", "status": "pass" if ok else "fail",
+                         "pinion": p.pinion, "part": p.id})
     for pin in sorted({p.pinion for p in parts}, key=lambda x: x or 0):
         ov = unary_union([p.poly for p in rot if p.pinion == pin]).intersection(unary_union([p.poly for p in sta if p.pinion == pin])).area
         rows.append({"location": "Rotor / stator overlap" + (f", pinion {pin}" if pin else ""), "type": "overlap", "diameter_mm": None, "cold_mm": ov,
                      "float_min_mm": ov, "float_max_mm": ov, "design_mm": 0.0, "minimum_mm": None, "source": "area mm²",
-                     "status": "pass" if ov < 1e-3 else "fail"})
+                     "status": "pass" if ov < 1e-3 else "fail", "pinion": pin})
     bad = [r for r in rows if r["status"] == "fail"]
     checks.append({"item": "Rotor-stator fit", "status": "fail" if bad else "pass",
                    "text": (f"{len(bad)} of {len(rows)} clearances outside the design values: " + "; ".join(r["location"] for r in bad[:4])) if bad else
@@ -944,7 +954,7 @@ HATCH_SET = [(45, 1.6), (135, 1.6), (45, 1.0), (135, 1.0), (45, 2.4), (135, 2.4)
 def finish(parts: list, clr: list, checks: list, extra: dict) -> dict:
     """Item numbers (casing, stator, rotor, bearings, seals, fasteners; along z within each), ISO 128-50 hatching (touching
     parts get a different angle or spacing; shafts, nuts and rings are not hatched), the outline made from the parts."""
-    parts.sort(key=lambda p: (ORDER.get(p.kind, 9), p.pinion or 0, p.poly.bounds[0] if not p.poly.is_empty else 0))
+    parts.sort(key=lambda p: (p.pinion or 0, ORDER.get(p.kind, 9), p.poly.bounds[0] if not p.poly.is_empty else 0))   # one run per pinion
     for i, p in enumerate(parts):
         p.item = i + 1
     hp = [p for p in parts if not p.hatch.get("none")]
@@ -986,12 +996,27 @@ def outline(parts: list, gas=None, pinion=None) -> list:
 
 
 # ------------------------------------------------------------------------------------------- overhung / integrally geared
+def _rotor_casing(res: dict, pinion: int | None) -> dict | None:
+    """The analysed casing of this rotor (the overhung rotor, or the pinion's own), or None while only the layout exists
+    (the geometry is built before the overhung and pinion rotors are analysed; `refit` rebuilds the parts afterwards)."""
+    for c in res.get("casings") or []:
+        if c.get("seals") and (pinion is None or c.get("pinion") == pinion):
+            return c
+    return None
+
+
 def overhung_rotor(project, res: dict, geo: dict, rm: dict, ends: list, pinion: int | None = None) -> dict:
     """Parts of one overhung rotor (the overhung machine, or one pinion of an integrally geared machine): shaft, impellers with
     eye seals, end seals, journal bearings, thrust collar and bearing when the rotor has one; per impeller a suction cover with
-    the eye labyrinth, a diffuser back wall and the volute casing (simpler than the diaphragms of a between-bearing machine)."""
+    the eye labyrinth, a diffuser back wall and the volute casing (simpler than the diaphragms of a between-bearing machine).
+    Seal diameters and clearances come from this rotor's seal analysis and the bearing clearances from its bearing module once the
+    rotor has been analysed; before that, from the same rules the modules use."""
     g, sd = project.geometry, project.seals
-    cas = res["casings"][0]
+    acas = _rotor_casing(res, pinion)
+    cas = acas or res["casings"][0]
+    seals = (acas or {}).get("seals") or {}
+    lab_mod = {int(x["stage"]): x for x in seals.get("labyrinths") or [] if x.get("stage") is not None}
+    c_end = (seals.get("end_seals") or {}).get("process_labyrinth_clearance_mm")
     pid = f"p{pinion}-" if pinion else ""
     secs = _secs(rm)
     shaft_mat, imp_mat = _mat(cas.get("_shaft_material") or project.shaft.material), _mat(cas.get("_imp_mat") or project.shaft.impeller_material)
@@ -1007,16 +1032,19 @@ def overhung_rotor(project, res: dict, geo: dict, rm: dict, ends: list, pinion: 
     rot.append(sh)
     imps = []
     for e, imp in ends:
-        r_es = EYE_SEAL_D * imp["D1_eye_mm"] / 2
-        c_eye = sd.labyrinth_clearance_mm or lab_clearance(2 * r_es)
+        lb = lab_mod.get(int(e["stage"])) or {}
+        r_es = (lb.get("eye_diameter_mm") or EYE_SEAL_D * imp["D1_eye_mm"]) / 2
+        c_eye = lb.get("eye_clearance_mm") or sd.labyrinth_clearance_mm or lab_clearance(2 * r_es)
         p = impeller(imp, e["z_center_mm"], e["direction"], f"Impeller {e['stage']}", L_lab, 0.0, r_es, imp_mat, pid)
         p.pinion = pinion
         p.features["stage"] = e["stage"]
+        p.features["side_gap"] = gap
         p.id = f"{pid}imp-{e['stage']}"
         rot.append(p)
         f = p.features
         items.append((min(f["z_eye"], f["z_back"]), max(f["z_eye"], f["z_back"]), f["hub_d"] / 2))
-        lab = _place_lab(f"Eye labyrinth {e['stage']}", f"eye-{e['stage']}", *sorted(f["lip"]), r_es, c_eye, teeth, pitch, h, p, "seal module rule", pid)
+        lab = _place_lab(f"Eye labyrinth {e['stage']}", f"eye-{e['stage']}", *sorted(f["lip"]), r_es, c_eye, teeth, pitch, h, p,
+                         "seal module, eye seal" if lb.get("eye_clearance_mm") else "seal module rule (0.0025 D + 0.1 mm) / 2", pid)
         sta.append(lab)
         env.append(_lab_env(lab))
         imps.append((e, p))
@@ -1029,7 +1057,8 @@ def overhung_rotor(project, res: dict, geo: dict, rm: dict, ends: list, pinion: 
     thrust = None
     tcs = _sec(secs, "Thrust collar")
     if tcs:
-        Dc = 1.9 * tcs["od"]
+        Dc = ((acas or {}).get("rotor") or {}).get("thrust", {}).get("collar_diameter_m", 0) * 1e3 or 1.9 * tcs["od"]
+        Dc = max(Dc, tcs["od"] + 20)
         tc = COLLAR_T * Dc
         zc = 0.5 * (tcs["z0"] + tcs["z1"])
         rot.append(Part(f"{pid}collar", "Thrust collar", "rotating", box(zc - tc / 2, tcs["od"] / 2, zc + tc / 2, Dc / 2), shaft_mat,
@@ -1052,7 +1081,7 @@ def overhung_rotor(project, res: dict, geo: dict, rm: dict, ends: list, pinion: 
             tf = thrust.features["thrust"]
             s0 = max(s0, tf["z1"] + 2) if tf["z"] < s["z0"] + 0.5 * (s1 - s0) else s0
             s1 = min(s1, tf["z0"] - 2) if tf["z"] > s["z0"] + 0.5 * (s["z1"] - s["z0"]) else s1
-        rr, ssx, ee, ck = _dgs_stack(project, s0, s1, inb, z_lim, s["od"] / 2, s["od"], side, pitch, h, pid)
+        rr, ssx, ee, ck = _dgs_stack(project, s0, s1, inb, z_lim, s["od"] / 2, s["od"], side, pitch, h, pid, c_module=c_end)
         for q in rr + ssx:
             q.pinion = pinion
         rot += rr
@@ -1065,8 +1094,9 @@ def overhung_rotor(project, res: dict, geo: dict, rm: dict, ends: list, pinion: 
     dj, Lj = rm["journal_diameter_m"] * 1e3, rm["journal_length_m"] * 1e3
     jbs = []
     for i, zb in enumerate(rm["bearing_z_m"]):
-        jb = journal_bearing(f"Journal bearing {i + 1}", zb * 1e3, dj, Lj, JB_CLEAR * dj / 2 * 1e3, 5, pid)
-        jb.features["bearing"]["land"] = sh.id
+        cu, npad, src = _bearing_c(acas, i, dj)
+        jb = journal_bearing(f"Journal bearing {i + 1}", zb * 1e3, dj, Lj, cu, npad, pid)
+        jb.features["bearing"].update({"land": sh.id, "source": src})
         jbs.append(jb)
     sta += jbs
     stub = _sec(secs, "Coupling stub")
@@ -1111,11 +1141,11 @@ def overhung_rotor(project, res: dict, geo: dict, rm: dict, ends: list, pinion: 
         if ns:
             fd = flange(ns["nps_in"], ns["class"], ns["bore_mm"])
             ring = fl.g(box(u_s - fd["t_mm"], ri, u_s, fd["od_mm"] / 2))
-            noz_parts.append(Part(f"{pid}noz-s{sx}", f"Suction flange {sx}", "casing", ring, "Forged steel (B16.5)",
+            noz_parts.append(Part(f"{pid}noz-s{sx}", f"Suction flange {sx} (N{geo['nozzles'].index(ns) + 1})", "casing", ring, "Forged steel (B16.5)",
                                   features={"nozzle": {**fd, "axial": True, "service": ns["service"]}}, views=("section", "gad")))
         if nd:
             top = e["volute_outer_mm"] / 2
-            noz_parts.append(nozzle_part(nd, len(noz_parts), top - rc, top + 1.4 * nd["bore_mm"], 1))
+            noz_parts.append(nozzle_part(nd, geo["nozzles"].index(nd), top - rc, top + 1.4 * nd["bore_mm"], 1))   # mark as in the nozzle schedule
             noz_parts[-1].id = f"{pid}noz-d{sx}"
     for p in sta + noz_parts:
         p.pinion = pinion
@@ -1149,6 +1179,37 @@ def overhung(project, res: dict, geo: dict) -> dict:
                                                       "probes": r["probes"], "balance_planes": r["balance_planes"]})
 
 
+def volute_envelopes(parts: list, pins: list) -> list:
+    """End-view envelope of every volute casing: a circle of its outer radius on the pinion axis, with its axial extent
+    measured from the gear plane (mm). The sign of z0/z1 says which side of the gearbox the stage sits on."""
+    out = []
+    for p in pins:
+        for q in parts:
+            if q.pinion == p["pinion"] and q.features.get("volute"):
+                z0, _, z1, r = q.poly.bounds
+                out.append({"pinion": p["pinion"], "stage": q.features["volute"]["stage"], "x": p["x_mm"], "y": p["y_mm"], "r": r,
+                            "z0": z0 - p["gear_z_mm"], "z1": z1 - p["gear_z_mm"]})
+    return out
+
+
+def volute_gaps(parts: list, pins: list) -> list:
+    """Every pair of volute casings on different pinions that overlap axially (same side of the gearbox), with the clear gap
+    between their end-view envelopes at the gear-model centre distances: gap = |c_i - c_j| - r_i - r_j (mm, < 0: they collide)."""
+    env, out = volute_envelopes(parts, pins), []
+    for i, a in enumerate(env):
+        for b in env[i + 1:]:
+            if a["pinion"] == b["pinion"] or min(a["z1"], b["z1"]) <= max(a["z0"], b["z0"]):
+                continue
+            d = math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+            out.append({"a": a, "b": b, "distance_mm": d, "gap_mm": d - a["r"] - b["r"], "overlap_mm": a["r"] + b["r"] - d})
+    return out
+
+
+def volute_interference(parts: list, pins: list) -> list:
+    """The pairs of volute_gaps that collide (overlap_mm > 0)."""
+    return [v for v in volute_gaps(parts, pins) if v["overlap_mm"] > 0]
+
+
 def integrally_geared(project, res: dict, geo: dict) -> dict:
     parts, checks, gas, probes = [], [], [], {}
     gap = 0.0
@@ -1160,17 +1221,34 @@ def integrally_geared(project, res: dict, geo: dict) -> dict:
         gas.append((p, r["gas"]))
         gap = max(gap, r["gap"])
         probes[p["pinion"]] = r["probes"]
+    # safety net on the gear layout (geometry/geared.gear_layout): measured on the volute parts at the gear-model centre distances
+    vg = volute_gaps(parts, geo["pinions"])
+    if vg:
+        w = min(vg, key=lambda v: v["gap_mm"])
+        a, b = w["a"], w["b"]
+        need = (geo.get("gearbox") or {}).get("layout", {}).get("volute_gap_min_mm", 0.0)
+        vi = [v for v in vg if v["gap_mm"] < 0]
+        pair = (f"stage {a['stage']} (pinion {a['pinion']}, Ø{2 * a['r']:.0f}) and stage {b['stage']} (pinion {b['pinion']}, Ø{2 * b['r']:.0f}) "
+                f"on axes {w['distance_mm']:.0f} mm apart")
+        if vi:
+            checks.append({"item": "Volute spacing", "status": "fail",
+                           "text": f"{len(vi)} pair(s) of volute casings on different pinions collide; worst: {pair} overlap by {-w['gap_mm']:.0f} mm. "
+                                   f"A larger bull gear (longer centre distances), fewer pinions per side or staggered stage planes are needed"})
+        else:
+            checks.append({"item": "Volute spacing", "status": "pass" if w["gap_mm"] >= need - 1.0 else "attention",
+                           "text": f"Closest volute casings of different pinions: {pair}, {w['gap_mm']:.0f} mm clear (layout minimum {need:g} mm)"})
     clr, ck = clearances(parts, gap)
     out = finish(parts, clr, checks + ck, {"gas_path": gas[0][1], "vanes": [], "side_gap_mm": gap, "float_mm": FLOAT_MM,
                                             "probes": probes.get(1, []), "balance_planes": []})
     for p, gg in gas:
         p["outline"] = outline(parts, gg, p["pinion"])
+        p["_gas_path"] = gg
         p["probes"] = probes[p["pinion"]]
     out["outline"] = geo["pinions"][0]["outline"]
     return out
 
 
-def attach(project, res: dict, geo: dict) -> dict:
+def attach(project, res: dict, geo: dict, trace: bool = True) -> dict:
     """Adds parts, clearances, gas path and the parts-made outline to a machine geometry; the clearance check joins the checks."""
     mt = geo.get("machine_type", "between_bearing")
     out = between_bearing(project, res, geo) if mt == "between_bearing" else overhung(project, res, geo) if mt == "overhung" else \
@@ -1181,10 +1259,27 @@ def attach(project, res: dict, geo: dict) -> dict:
     geo["fit_info"] = {k: out[k] for k in ("vanes", "side_gap_mm", "float_mm", "probes", "balance_planes")}
     geo["_gas_path"] = out["gas_path"]
     geo["checks"] += out["checks"]
+    geo["_parts_checks"] = out["checks"]
     rec = geo.get("trace")
-    if hasattr(rec, "step"):
+    if trace and hasattr(rec, "step"):
         _trace(rec, out, res)
     return geo
+
+
+def refit(project, res: dict) -> dict:
+    """Overhung and integrally geared machines: the geometry (and so the parts) is laid out before their rotors are analysed.
+    Once res['casings'] holds the analysed rotors, the parts are made again so that the eye and end seal diameters and
+    clearances come from each rotor's seal analysis and the journal bearing clearances from its bearing module; the measured
+    (Shapely) clearances are then checked against those design values instead of the layout rules."""
+    geo = res["geometry"]
+    old = geo.pop("_parts_checks", None) or []
+    geo["checks"] = [c for c in geo["checks"] if not any(c is o for o in old)]
+    rec = geo.get("trace")
+    if hasattr(rec, "assumptions"):
+        rec.assumptions.append("Parts made again after the rotor analysis: eye and process-side labyrinth diameters and clearances from each "
+                               "rotor's seal analysis, journal bearing clearances from its bearing module; the clearance table compares the "
+                               "measured (Shapely) gaps with these values")
+    return attach(project, res, geo, trace=False)
 
 
 def _trace(rec, out: dict, res: dict) -> None:

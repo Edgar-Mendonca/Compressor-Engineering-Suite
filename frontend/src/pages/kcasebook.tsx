@@ -9,7 +9,7 @@ import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, mark
 import { KActs, KBox, KBusy, KNote } from "./kc1";
 import { machineState } from "./fingerprint";
 import { CON, EMPTY_BOOK, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, kept, liveChecks,
-  missingOf, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
+  inheritFrom, missingIn, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
 
 type Nav = Ctx & { open: (id: string) => void };
 
@@ -456,7 +456,9 @@ export function CaseBookPage(c: Nav) {
             <th className="l">standard or volume</th><th className="l">kg/h, used when given</th><th /></tr></thead>
         <tbody>{b.cases.map((cs: Json, ci: number) => b.section_names.map((sn: string, k: number) => {
           const s = cs.sections[k] ?? emptySection();
-          const m = missingOf(s);
+          const m = missingIn(b, ci, k);
+          const inh = inheritFrom(b, ci, k, cm.mw, book.pseudo ?? []);
+          const mwc = mwOf(s.components ?? {}, cm.mw, book.pseudo ?? []);
           const lab = `${caseName(cs)} ${sn}`;
           return (
             <tr key={`${ci}-${k}`} className={`${k === 0 ? "first" : ""} ${cs.use ? "" : "off"} ${m.length && cs.use ? "fail" : ""}`}>
@@ -465,7 +467,9 @@ export function CaseBookPage(c: Nav) {
                 <td className="l" rowSpan={secN}><input className="txt" value={cs.name} style={{ width: 150 }} aria-label="Case name" onChange={(e) => setCase(ci, { name: e.target.value })} /></td>
                 <td className="l" rowSpan={secN}><input className="txt" value={cs.group} style={{ width: 80 }} placeholder="e.g. MW+3" aria-label={`${cs.name} group`}
                   onChange={(e) => setCase(ci, { group: e.target.value })} /></td></>}
-              <td className={`l ${k === siA ? "secon" : ""}`}>{sn}{m.length > 0 && cs.use && <span className="kmini" style={{ color: "var(--err-fg)" }}>missing {m.join(", ")}</span>}</td>
+              <td className={`l ${k === siA ? "secon" : ""}`}>{sn}{m.length > 0 && cs.use && <span className="kmini" style={{ color: "var(--err-fg)" }}>missing {m.join(", ")}</span>}
+                {mwc != null && <span className="kmini" title="Molecular weight of this case's own gas at the section inlet">MW {fmt(mwc, 2)}</span>}
+                {inh && cs.use && <span className="kmini" data-testid="cb-inherit" style={{ color: "var(--warn-fg)" }} title={`No composition on the datasheet: ${inh.why}`}>gas of {inh.from}</span>}</td>
               <td className="l"><span className="pair"><Num value={s.suction_pressure} label={`${lab} suction pressure`} width={64} className={s.suction_pressure == null ? "missing" : ""}
                 onChange={(v) => setSec(ci, k, (q) => ({ ...q, suction_pressure: v }))} />
                 {sel(s.suction_pressure_unit, P_UNITS, `${lab} suction pressure unit`, (u) => setSec(ci, k, (q) => ({ ...q, suction_pressure_unit: u })))}</span></td>

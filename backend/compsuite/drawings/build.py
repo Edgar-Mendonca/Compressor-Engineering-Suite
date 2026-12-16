@@ -16,7 +16,7 @@ from compsuite.core.paths import data_dir
 from compsuite.drawings import templates
 from compsuite.drawings.sheet import (SCALES, TB_H, TB_W, Layout, best_region, builtin_title, fill_template, frame, mark, new_doc,
                                       place, scale_text, setup, sheet_wh)
-from compsuite.drawings.views import CODES, PAGE_TITLES, TITLES, M, pages
+from compsuite.drawings.views import CODES, TITLES, TITLES_TYPES, M, page_titles, pages
 
 AUTO_SIZES = ["A3", "A2", "A1", "A0"]
 
@@ -57,9 +57,21 @@ def fields(project, res, kind: str, size: str, s: float, page: int = 0, counts: 
         imp = impeller_groups(M(project, res))[page][0].features.get("mass_kg")
     mass = {"gad": ms["total_kg"], "section": ms["total_kg"], "rotor": ms["rotor_kg"], "stator": ms["stator_kg"],
             "assembly": ms["rotor_kg"] + ms["stator_kg"], "impeller": imp}.get(kind)
-    title = sh.title or ("Volutes" if kind == "stator" and project.geometry.machine_type != "between_bearing" else TITLES[kind])
-    if not sh.title and kind in PAGE_TITLES and page < len(PAGE_TITLES[kind]) and project.geometry.machine_type != "integrally_geared":
-        title = PAGE_TITLES[kind][page]
+    if g.get("machine_type") == "integrally_geared" and kind in ("rotor", "assembly", "stator", "section"):
+        from compsuite.drawings.detail import parts_of, rotor_casing, shaft_mass
+        pins = g["pinions"]
+        k = {"rotor": page // 2, "section": page - 1}.get(kind, page)
+        if 0 <= k < len(pins):                         # a pinion page: that pinion's rotor and stator
+            mm = M(project, res, pins[k])
+            ac = rotor_casing(mm)
+            rk = ac["mass_properties"]["mass_kg"] if ac else 0.0
+            sk = sum(shaft_mass(q) for q in parts_of(mm, "stator") if not q.rotating)
+            mass = {"rotor": rk, "assembly": rk + sk, "stator": sk}.get(kind, mass)
+    mt = g.get("machine_type", "between_bearing")
+    title = sh.title or (TITLES_TYPES.get(kind, TITLES[kind]) if mt != "between_bearing" else TITLES[kind])
+    pt = page_titles(M(project, res), kind) if not sh.title else None
+    if pt and page < len(pt):
+        title = pt[page]
     elif counts.get(kind, 1) > 1 and not sh.title:
         title = f"{title} ({page + 1} of {counts[kind]})"
     total = sum(counts.get(k, 1) for k in kinds)

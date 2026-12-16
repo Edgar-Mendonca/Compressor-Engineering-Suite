@@ -159,9 +159,12 @@ def _side(p) -> int:
 
 
 # ------------------------------------------------------------------------------------------------------- detail views
-def _windows(m) -> list:
-    """Detail windows (name, title, model box): eye seal, balance piston, gas seal, thrust bearing."""
+def _windows(m, bearing: bool | None = None) -> list:
+    """Detail windows (name, title, model box): eye seal, balance piston, gas seal (or the end labyrinth), thrust bearing and,
+    for overhung and geared rotors, a journal bearing."""
     ps = parts_of(m)
+    if bearing is None:
+        bearing = m.g.get("machine_type", "between_bearing") != "between_bearing"
     out = []
     imp = next((p for p in ps if "imp-" in p.id and p.features.get("lip")), None)
     if imp:
@@ -180,10 +183,20 @@ def _windows(m) -> list:
     if dg:
         d = dg.features["dgs"]
         out.append(("Gas seal", sbox(d["z0"] - 4, d["sleeve_od"] / 2 - 12, d["z1"] + 4, d["outer_r"] + 6)))     # whole cartridge
+    elif bearing:
+        el = next((q for q in ps if "-end-" in str(q.features.get("labyrinth", {}).get("location", "")) or
+                   str(q.features.get("labyrinth", {}).get("location", "")).startswith("end-")), None)
+        if el:
+            L = el.features["labyrinth"]
+            out.append(("End seal", sbox(L["z0"] - 4, L["r_land"] - 10, L["z1"] + 4, el.poly.bounds[3] + 6)))
     tb = next((q for q in ps if q.features.get("thrust")), None)
     if tb:
         t = tb.features["thrust"]
         out.append(("Thrust bearing", sbox(t["z0"] - 4, t["r_in"] - 14, t["z1"] + 4, t["outer_r"] + 6)))
+    jb = next((q for q in ps if q.features.get("bearing")), None) if bearing else None
+    if jb:
+        b = jb.features["bearing"]
+        out.append(("Journal bearing", sbox(b["z0"] - 4, b["d"] / 2 - 10, b["z1"] + 4, b["outer_r"] + 6)))
     return out
 
 
@@ -213,6 +226,9 @@ def detail_view(m, letter: str, title: str, win, parts: list) -> View:
             t = p.features.get("thrust")
             if t:
                 pen.text((t["z"], b[1] + 3 * pen.s), f"Float {t['float_mm']:g} mm; active pads {t['active']}", 2.0)
+            jb = p.features.get("bearing")
+            if jb and title == "Journal bearing":
+                pen.text((jb["z"], b[3] + 2.5 * pen.s), f"%%c{jb['d']:.0f} x {jb['L']:.0f}, {jb['pads']} tilting pads, c = {jb['clearance_mm']:.3f} mm", 2.0)
     return View(f"Detail {letter}: {title}", b[0], b[1], b[2], b[3], draw, (6, 6, 6, 22 if title == "Gas seal" else 14), scale=1 / e)
 
 
@@ -263,16 +279,25 @@ def section_view(m, name: str, details: bool = True) -> tuple[list, list]:
             pen.dim((m.z1, -m.OD / 2), (m.z1, m.OD / 2), (z1 - m.z1) / pen.s + 10, vertical=True, prefix="%%c")
             st0 = m.g["stages"][0]
             pen.dim((st0["z_center_mm"], 0), (st0["z_center_mm"], st0["D2_mm"] / 2), -6, vertical=True, prefix="%%c", factor=2)
-        else:
-            pen.dim((z0, -rbot), (z1, -rbot), -rbot / pen.s * 0 - 24)
+        else:                                             # overhung / pinion: overall, bearing span, impeller centres, D2, volute OD
+            below = -(rbot - m.dj / 2) / pen.s              # from the journal surface down to the bottom of the view
+            pen.dim((z0, -rbot), (z1, -rbot), -22)
+            if len(m.bz) > 1:
+                pen.dim((m.bz[0], -m.dj / 2), (m.bz[1], -m.dj / 2), below - 30)
+            for k, st in enumerate(sorted(m.g["stages"], key=lambda e: e["z_center_mm"])):
+                pen.dim((m.bz[0], -m.dj / 2), (st["z_center_mm"], -m.dj / 2), below - 38 - 8 * k)
+                pen.dim((st["z_center_mm"], 0), (st["z_center_mm"], st["D2_mm"] / 2), -6, vertical=True, prefix="%%c", factor=2)
+                if st.get("volute_outer_mm"):
+                    pen.dim((st["z_exit_mm"], 0), (st["z_exit_mm"], -st["volute_outer_mm"] / 2), 8, vertical=True, prefix="%%c", factor=2)
 
-    views = [View(name, z0 - 40, -rbot, z1 + 40, rtop, draw, (14, 26, 36, 30))]
+    nst = len(m.g["stages"]) if m.g.get("machine_type", "between_bearing") != "between_bearing" else 0
+    views = [View(name, z0 - 40, -rbot, z1 + 40, rtop, draw, (14, 26, 36 + 8 * (nst + 1), 30))]
     views += [detail_view(m, letters[k], t, w, ps) for k, (t, w) in enumerate(wins)]
     return views, ps
 
 
 def section(m, first: bool) -> Layout:
-    views, ps = section_view(m, "Longitudinal section")
+    views, ps = section_view(m, f"Pinion {m.pin['pinion']}: longitudinal section" if m.pin else "Longitudinal section")
     notes = Table("Notes", [("", 132)], [["Hatching ISO 128-50: shafts, nuts and rings not hatched; blades and vanes shown in outline."],
                                          [f"Clearances in the details are radial, cold; rotor axial float {FLOAT_MM:g} mm."],
                                          ["Nozzles cut through their axes; see the nozzle schedule."]])
@@ -296,10 +321,55 @@ def _fits_table(rp: list) -> Table:
     return Table("Fits (interference on the diameter)", [("Part", 40), ("Bore", 16), ("Interf. mm", 18), ("Assy. °C", 16), ("Fit", 38)], rows, ROW_H)
 
 
+def shaft_mass(sh, rho: float = 7850.0) -> float:
+    """Mass of a turned part from its half-section (Pappus): m = rho 2 pi A r_c."""
+    g = sh.poly
+    return rho * 2 * math.pi * g.area * g.centroid.y * 1e-9 if not g.is_empty else 0.0
+
+
+def item_balloons(pen: Pen, ps: list, y_top: float, y_bot: float, x0: float, x1: float, row_of=None) -> None:
+    """Balloons for parts ps drawn in both halves: anchors inside each part (row +1: upper half, -1: lower half)."""
+    items, taken = [], []
+    for k, p in enumerate(sorted(ps, key=lambda q: q.poly.bounds[0])):
+        at = _anchor(p.poly, taken, pen)
+        if at is None:
+            continue
+        z, r = at
+        taken.append(pen.P(z, 0)[0])
+        row = row_of(p, k) if row_of else (1 if k % 2 == 0 else -1)
+        items.append((p.item, (z, row * r), row))
+    balloons(pen, items, y_top, y_bot, x0, x1)
+
+
+def gear_mark(pen: Pen, m, sh) -> None:
+    """Pinion gear: pitch lines (chain) across the tooth zone, root and tip lines; teeth not sectioned (ISO 2203)."""
+    gf = sh.features.get("gear")
+    if not gf:
+        return
+    za, zb, rp = gf["z0"], gf["z1"], gf["pitch_d"] / 2
+    for sg in (1, -1):
+        pen.line((za - 4, sg * rp), (zb + 4, sg * rp), "CENTRE")
+    gb = m.g.get("gearbox") or {}
+    beta = getattr(m.p.train, "gear_helix_angle_deg", None)
+    pen.text(((za + zb) / 2, -rp - 4 * pen.s), f"Gear: d = {2 * rp:.1f}, b = {zb - za:.0f}" + (f", helix {beta:g}°" if beta else ""), 2.0)
+    if gb:
+        pen.text(((za + zb) / 2, -rp - 7.5 * pen.s), f"mates bull gear %%c{gb['bull_gear_mm']:.0f}", 1.8)
+
+
+def rotor_casing(m) -> dict | None:
+    """The analysed casing of an overhung rotor or of this pinion (None for a between-bearing machine)."""
+    if m.g.get("machine_type", "between_bearing") == "between_bearing":
+        return None
+    pin = (m.pin or {}).get("pinion")
+    return next((c for c in m.res.get("casings") or [] if c.get("mass_properties") and (pin is None or c.get("pinion") == pin)), None)
+
+
 def rotor_assembly(m, first: bool) -> Layout:
     rp = [p for p in parts_of(m, "rotor")]
     z0, _, z1, rt = _bounds(rp)
     fi = m.g.get("fit_info", {})
+    geared = m.g.get("machine_type", "between_bearing") != "between_bearing"
+    sh = next((p for p in rp if p.id.endswith("shaft")), None)
     probes = fi.get("probes", []) if m.g.get("machine_type") != "integrally_geared" else m.pin.get("probes", []) if m.pin else []
     bps = fi.get("balance_planes") or []
     if m.pin:
@@ -323,19 +393,33 @@ def rotor_assembly(m, first: bool) -> Layout:
         imps = sorted([p for p in rp if "imp-" in p.id], key=lambda q: q.features["z_center"])
         for k, p in enumerate(imps):
             pen.dim((z0, rt), (p.features["z_center"], rt), 22 + 6 * k)
+        if geared:
+            if sh:
+                gear_mark(pen, m, sh)
+            item_balloons(pen, rp, pen.P(0, rt)[1] + 22 + 6 * nimp, pen.P(0, -rt)[1] - 26, pen.P(z0 - 40, 0)[0], pen.P(z1 + 40, 0)[0])
     nimp = sum("imp-" in p.id for p in rp)
-    v = View("Rotor assembly (upper half in section)", z0 - 50, -rt, z1 + 50, rt, draw, (14, 14, 30, 30 + 6 * nimp))
-    ms = m.ro["masses"]
-    shaft_kg = m.g["masses"]["rotor_kg"] - sum(x["mass_kg"] for x in ms) if not m.pin else 0
-    tot = sum(x["mass_kg"] for x in ms) + shaft_kg
+    extra = 16 if geared else 0
+    v = View(f"Pinion {m.pin['pinion']} rotor assembly (upper half in section, {_f(m.speed)} rpm)" if m.pin else "Rotor assembly (upper half in section)",
+             z0 - 50, -rt, z1 + 50, rt, draw, (14, 14, 30 + extra + (12 if geared else 0), 30 + 6 * nimp + extra))
+    ac = rotor_casing(m) if geared else None
+    if ac:                                                 # the analysed rotor (overhung or this pinion): its own mass properties
+        ms, mp = ac["rotor"]["masses"], ac["mass_properties"]
+        shaft_kg, tot, cog = mp["shaft_mass_kg"], mp["mass_kg"], mp["cg_m"] * 1e3
+    else:
+        ms = m.ro["masses"]
+        shaft_kg = (shaft_mass(sh) if sh else 0.0) if m.pin else m.g["masses"]["rotor_kg"] - sum(x["mass_kg"] for x in ms)
+        tot = sum(x["mass_kg"] for x in ms) + shaft_kg
+        cog = (sum(x["mass_kg"] * x["z_m"] * 1e3 for x in ms) + shaft_kg * m.z_end / 2) / max(tot, 1e-9)
     rows = [[x["label"], _f(x["mass_kg"], 1), _f(x["z_m"] * 1e3), _f(x.get("ip_kgm2") or 0, 3)] for x in ms]
-    cog = (sum(x["mass_kg"] * x["z_m"] * 1e3 for x in ms) + shaft_kg * m.z_end / 2) / max(tot, 1e-9)
-    rows += [["Shaft", _f(shaft_kg, 1), _f(m.z_end / 2), "-"], ["Total rotor (CG)", _f(tot, 1), _f(cog), "-"]]
+    rows += [["Shaft and other parts" if ac else "Shaft", _f(shaft_kg, 1), "-" if ac else _f(m.z_end / 2), "-"],
+             ["Total rotor (CG)", _f(tot, 1), _f(cog), _f(ac["mass_properties"]["ip_kgm2"], 3) if ac else "-"]]
     t1 = Table("Masses and inertia", [("Item", 40), ("Mass kg", 18), ("z mm", 16), ("Ip kgm²", 18)], rows, ROW_H)
-    t2 = Table("Data", [("Item", 44), ("Value", 46)], [
+    t2 = Table("Data", [("Item", 44), ("Value", 64 if geared else 46)], [
         ["Shaft material", str(m.shaft_mat)], ["Impeller material", str(m.imp_mat)], ["Journals", f"%%c{_f(m.dj)} x {_f(m.Lj)} mm"],
         ["Rated speed", f"{_f(m.speed)} rpm"], ["Balance planes", "BP1, BP2 (API 617 low-speed balance)"],
         ["Probe areas", "Marked; see the shaft drawing for runout"]], ROW_H)
+    if geared:
+        return Layout([[v]], [parts_table(rp, "Rotor parts"), _fits_table(rp), t1, t2], target=5)
     return Layout([[v]], [_fits_table(rp), t1, t2], target=5)
 
 
@@ -528,7 +612,8 @@ def stator_bb(m, first: bool) -> Layout:
 # ------------------------------------------------------------------------------------------------------------ assembly
 def clearance_table(m) -> Table:
     rows = [[r["location"], r["type"], "-" if r["design_mm"] is None else f"{r['design_mm']:.3f}", f"{r['cold_mm']:.3f}",
-             f"{r['float_min_mm']:.3f} / {r['float_max_mm']:.3f}", r["status"]] for r in m.g.get("clearances", []) if (r.get("location") or "")]
+             f"{r['float_min_mm']:.3f} / {r['float_max_mm']:.3f}", r["status"]] for r in m.g.get("clearances", []) if (r.get("location") or "")
+            and (not m.pin or r.get("pinion") == m.pin["pinion"])]
     return Table("Clearances (cold; at both float ends)", [("Location", 52), ("Type", 14), ("Design", 15), ("Cold", 15), ("Float ends", 26), ("Status", 14)], rows, ROW_H)
 
 
@@ -629,18 +714,3 @@ def impeller_sheet(m, first: bool, page: int = 0) -> Layout:
                                          ["Overspeed test at 115 % of MCS before final balancing (API 617)."],
                                          ["Blade angles linear in radius from the inlet to the outlet blade angle."]], ROW_H)
     return Layout([[v1, v2]], [td, ta, notes], target=2)
-
-
-# --------------------------------------------------------------------------------------------------------- IG / overhung
-def sections_by_rotor(m, first: bool) -> Layout:
-    """Integrally geared: one section per pinion; overhung: one section."""
-    from compsuite.drawings.views import M
-    if m.g.get("machine_type") == "integrally_geared":
-        rows, ps = [], []
-        for p in m.g["pinions"]:
-            vs, pp = section_view(M(m.p, m.res, p), f"Pinion {p['pinion']} section", details=False)
-            rows.append(vs)
-            ps += pp
-        return Layout(rows, [parts_table(ps)], target=5)
-    views, ps = section_view(m, "Longitudinal section")
-    return Layout([views[:1], views[1:]] if len(views) > 1 else [views], [parts_table(ps)], target=5)

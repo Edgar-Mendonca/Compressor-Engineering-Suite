@@ -51,9 +51,6 @@ function parseCSV(text: string): Json[] {
 const toCSV = (rows: Json[], cols: string[]) => [cols.join(","), ...rows.map((r) => cols.map((c) => r[c] ?? "").join(","))].join("\n");
 
 // ---------------------------------------------------------------- animation
-/** Horizontal cylinder with a vertical gradient. */
-export const Cyl = ({ x, y, w, h, g, rx = 3 }: { x: number; y: number; w: number; h: number; g: string; rx?: number }) =>
-  <rect x={x} y={y - h / 2} width={w} height={h} rx={rx} fill={`url(#${g})`} stroke="#1d2733" strokeWidth="1" />;
 /** 2.5D box: front face, top and right side. */
 export function Box({ x, y, w, h, c, d = 12, children }: { x: number; y: number; w: number; h: number; c: [string, string, string]; d?: number; children?: ReactNode }) {
   return <g>

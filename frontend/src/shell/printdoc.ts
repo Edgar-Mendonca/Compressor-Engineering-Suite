@@ -5,7 +5,7 @@
 //   harvest*()   the view's results as on screen: tables, charts (vector SVG, no hover), KPI strips, the inputs
 //   buildFlow()  the sections as blocks: check summary, results, "How it is calculated" (formula, substitution line)
 //   paginate()   blocks into sheets (title block on every sheet, a table row or a chart is never split)
-import katex from "katex";
+import { katexNow, loadKatex } from "../components/katexLazy";
 import { fmt, type Json } from "../api";
 import { MODULES } from "../modules";
 import { checksFor, counts } from "../pages/common";
@@ -34,8 +34,19 @@ const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&
 const tidy = (s: unknown) => String(s ?? "").replace(/degC/g, "°C").replace(/<=/g, "≤").replace(/>=/g, "≥");
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const today = () => { const d = new Date(); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
+/** KaTeX HTML of a formula; kept (the same formulas come back on every layout of the printout and in every case). */
+const TEX = new Map<string, string | null>();
 const tex = (t: string, strict = false): string | null => {
-  try { return katex.renderToString(t, { throwOnError: true, strict: strict ? "error" : "ignore", output: "html" }); } catch { return null; }
+  const k = `${strict ? 1 : 0}${t}`;
+  let h = TEX.get(k);
+  if (h === undefined) {
+    const katex = katexNow();   // loaded by harvestView / harvestOffscreen before a printout is built
+    if (!katex) return null;
+    try { h = katex.renderToString(t, { throwOnError: true, strict: strict ? "error" : "ignore", output: "html" }); } catch { h = null; }
+    if (TEX.size > 20000) TEX.clear();
+    TEX.set(k, h);
+  }
+  return h;
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -241,8 +252,27 @@ function splitEq(f: string): [string, string] | null {
 }
 const resVal = (v: unknown) => (typeof v === "number" ? fmt(v, Math.abs(v) >= 100 ? 1 : Math.abs(v) >= 1 ? 3 : 4) : Array.isArray(v) ? `${v.length} values` : String(v ?? "–"));
 export type StepLines = { formula: string; values: string | null; result: string; implicit: boolean; where: boolean };
-/** KaTeX HTML of a step: the formula, the substitution line (formula with the numbers put in) and the result with its unit. */
+const LINES = new WeakMap<object, StepLines>();
+/** KaTeX HTML of a step: the formula, the substitution line (formula with the numbers put in) and the result with its unit.
+ *  Kept per step of the results (the printout is laid out again on every change of its options). */
 export function stepLines(s: Json): StepLines {
+  if (!s || typeof s !== "object") return lines(s);
+  let L = LINES.get(s);
+  if (!L) { L = lines(s); LINES.set(s, L); }
+  return L;
+}
+/** Render the calculation steps of the results ahead of the printout, a slice at a time, while the views are collected. */
+export async function warmCalc(r: Json, stop: () => boolean) {
+  const steps: Json[] = allTraces(r).flatMap((t) => (t.trace.steps ?? []) as Json[]);
+  let t = performance.now();
+  for (const s of steps) {
+    if (stop()) return;
+    stepLines(s);
+    if (s?.symbol) tex(String(s.symbol));
+    if (performance.now() - t > 12) { await sleep(0); t = performance.now(); }
+  }
+}
+function lines(s: Json): StepLines {
   const f = String(s.formula ?? "");
   const formula = tex(f) ?? `<code>${esc(f)}</code>`;
   const eq = splitEq(f);
@@ -333,6 +363,14 @@ const tableBlock = (title: string, html: string) => `<div class="pblk ptab" data
 
 /** The results of a mounted page as printable blocks (document order): KPI strips, tables, charts, drawings. */
 export function harvestDom(root: HTMLElement, view: string): Harvest {
+  // A chart's SVG (matplotlib) carries a style rule for the whole document (*{stroke-linejoin: round; …}). While the views
+  // are collected side by side, the charts of the other views must not change how the drawings of this one are read.
+  const foreign = [...document.querySelectorAll<SVGStyleElement>(".plot .svg svg style")].filter((st) => !root.contains(st))
+    .map((st) => st.sheet).filter((sh): sh is CSSStyleSheet => !!sh && !sh.disabled);
+  foreign.forEach((sh) => { sh.disabled = true; });
+  try { return readDom(root, view); } finally { foreign.forEach((sh) => { sh.disabled = false; }); }
+}
+function readDom(root: HTMLElement, view: string): Harvest {
   const dark = isDark();
   const blocks: string[] = [];
   const taken = new Set<Element>();
@@ -429,21 +467,34 @@ export function harvestInputs(root: HTMLElement): [string, string, string, strin
   return rows.slice(0, 300);
 }
 
-/** Wait until a mounted page has drawn its charts (no loading placeholders, size steady), at most `max` ms. */
-async function settle(el: HTMLElement, max = 9000) {
-  const t0 = Date.now();
-  let last = -1, steady = 0;
-  await sleep(500);
-  while (Date.now() - t0 < max) {
-    const busy = el.querySelector(".ploading, .kskbox, [aria-busy=true]") || /Loading module|Drawing chart/.test(el.textContent ?? "");
-    const n = el.innerHTML.length;
-    if (!busy && n === last) { if (++steady >= 2) return; } else steady = 0;
-    last = n;
+const BUSY = ".ploading, .kskbox, [aria-busy=true]";
+const busyIn = (el: HTMLElement) => !!el.querySelector(BUSY) || /Loading module|Drawing chart/.test(el.textContent ?? "");
+/** Wait until a mounted page has drawn its results: something rendered, no loading placeholder left (a chart being drawn,
+ *  a calculation of the page still running on the server, a module loading) and nothing added, removed or resized over
+ *  three checks in a row (a frame apart). Animations inside drawings do not hold it up. At most `max` ms. */
+async function settle(el: HTMLElement, max = 120000) {
+  const t0 = performance.now();
+  let changed = true;
+  // elements added or removed, or a box resized (a size set from a ResizeObserver); not the inside of a drawing (animations)
+  const counts = (r: MutationRecord) => r.type === "childList" || !(r.target as Element).closest?.("svg") || (r.target as Element).matches?.("svg:not(svg svg)");
+  const mo = new MutationObserver((recs) => { if (recs.some(counts)) changed = true; });
+  mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "width", "height", "viewBox", "class"] });
+  try {
     await sleep(250);
-  }
+    let quiet = 0;
+    while (performance.now() - t0 < max) {
+      const ready = el.childElementCount > 0 && !changed && !busyIn(el);
+      changed = false;
+      quiet = ready ? quiet + 1 : 0;
+      if (quiet >= 3) return;
+      await new Promise((r) => requestAnimationFrame(r));   // a frame: resize observers and layout effects have run
+      await sleep(60);
+    }
+  } finally { mo.disconnect(); }
 }
 /** Harvest a view that is not on screen: mount its page off screen, wait for its charts, read it, unmount it. */
 export async function harvestOffscreen(v: View): Promise<Harvest> {
+  await loadKatex();
   const host = document.createElement("div");
   host.className = "prharvest";
   host.setAttribute("aria-hidden", "true");
@@ -455,11 +506,28 @@ export async function harvestOffscreen(v: View): Promise<Harvest> {
   try { await settle(isl); return harvestDom(isl, v.id); }
   finally { un(); setTimeout(() => host.remove(), 50); }
 }
+/** Harvest several views off screen side by side (`n` at a time): their server calculations and charts are fetched
+ *  together instead of one view after the other. The harvests come back in the order of `list`; a view that fails to
+ *  open is null. `done` reports progress. */
+export async function harvestMany(list: View[], n: number, done: (k: number) => void, stop: () => boolean): Promise<(Harvest | null)[]> {
+  const out: (Harvest | null)[] = list.map(() => null);
+  let next = 0, k = 0;
+  const worker = async () => {
+    while (next < list.length && !stop()) {
+      const i = next++;
+      try { out[i] = await harvestOffscreen(list[i]); } catch { out[i] = null; }
+      done(++k);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
+  return out;
+}
 /** The current view: read from the window when it is on screen (as the user left it), else off screen. */
 export async function harvestView(id: string): Promise<Harvest> {
+  await loadKatex();
   const v = viewOf(id === "setup" ? "project" : id);
   const live = document.querySelector(`main.pgscroll [data-island^="view:${v.id}:"]`) as HTMLElement | null;
-  if (live && live.childElementCount) { await settle(live, 4000); return harvestDom(live, v.id); }
+  if (live && live.childElementCount) { await settle(live); return harvestDom(live, v.id); }
   return harvestOffscreen(v);
 }
 /** Views that the whole-project printout takes, in view-bar order. */
@@ -722,20 +790,26 @@ export function paginate(d: Document, _flow: Flow, t: TitleData, docTitle: strin
   const probe = sheet(""); pages.appendChild(probe);
   const H0 = (probe.querySelector(".pbody") as HTMLElement).clientHeight - 2;
   probe.remove();
-  // measure every block; fix the column widths of tables so that their parts line up on every sheet
+  // fix the column widths of tables so that their parts line up on every sheet (all widths read first, then all set:
+  // one layout of the flow instead of one per table), then measure every block
   const els = [...flowEl.children] as HTMLElement[];
+  const fixed = els.map((el) => {
+    if ((el.dataset.k ?? "atom") !== "tab") return null;
+    const ref = el.querySelector("table")?.tBodies[0]?.rows[0];
+    return ref && ![...ref.cells].some((c) => c.colSpan > 1) ? [...ref.cells].map((c) => c.getBoundingClientRect().width) : null;
+  });
+  els.forEach((el, i) => {
+    const ws = fixed[i]; if (!ws) return;
+    const tb = el.querySelector("table") as HTMLTableElement;
+    const cg = d.createElement("colgroup"); cg.innerHTML = ws.map((w) => `<col style="width:${w.toFixed(2)}px">`).join("");
+    tb.insertBefore(cg, tb.firstChild); tb.style.tableLayout = "fixed";
+  });
   type M = { el: HTMLElement; k: string; h: number; cap?: number; thead?: number; rows?: number[]; brk: boolean };
   const outer = (el: HTMLElement) => { const cs = getComputedStyle(el); return el.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0); };
   const ms: M[] = els.map((el) => {
     const k = el.dataset.k ?? "atom", brk = el.classList.contains("brk");
     if (k !== "tab") return { el, k, h: outer(el), brk };
     const tb = el.querySelector("table") as HTMLTableElement;
-    const ref = tb.tBodies[0]?.rows[0];
-    if (ref && ![...ref.cells].some((c) => c.colSpan > 1)) {
-      const ws = [...ref.cells].map((c) => c.getBoundingClientRect().width);
-      const cg = d.createElement("colgroup"); cg.innerHTML = ws.map((w) => `<col style="width:${w.toFixed(2)}px">`).join("");
-      tb.insertBefore(cg, tb.firstChild); tb.style.tableLayout = "fixed";
-    }
     const rows = [...(tb.tBodies[0]?.rows ?? [])].map((r) => r.getBoundingClientRect().height);
     const th = tb.tHead?.getBoundingClientRect().height ?? 0;
     const cap = outer(el) - tb.getBoundingClientRect().height;
@@ -800,6 +874,7 @@ export function paginate(d: Document, _flow: Flow, t: TitleData, docTitle: strin
   const N = plan.length;
   [...pages.querySelectorAll(".ppage")].forEach((pg, i) => pg.querySelectorAll(".pgn").forEach((s) => { s.textContent = `${i + 1} of ${N}`; }));
   pages.querySelectorAll<HTMLElement>("[data-toc]").forEach((td) => { td.textContent = anchors[td.dataset.toc!] ? String(anchors[td.dataset.toc!]) : "–"; });
+  flowEl.style.display = "none";   // laid out into the sheets: no longer laid out itself (the preview zoom lays out the sheets alone)
   return N;
 }
 

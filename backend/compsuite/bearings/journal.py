@@ -23,12 +23,15 @@ analysis or vendor data for design.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 import numpy as np
-from scipy.optimize import brentq, fsolve
+from scipy.optimize import fsolve
 
 from compsuite.core.trace import record
+
+_COEF_CACHE: dict = {}
+_COEF_CACHE_MAX = 4096
 
 OIL_GRADES = {"ISO VG 32": (32.0, 5.4), "ISO VG 46": (46.0, 6.8), "ISO VG 68": (68.0, 8.7)}
 
@@ -88,67 +91,112 @@ class JournalBearing:
             pads.append((lead, lead + arc, pivot))
         return pads
 
-    def _line_pressure(self, th, h, dh_dth, dh_dt, mu, omega):
-        p = -mu * self.length**3 / (2 * h**3) * (omega * dh_dth + 2 * dh_dt)
-        return np.maximum(p, 0.0)
+    def _grid(self):
+        """Angular grid of every pad and its trigonometric factors, built once per geometry.
+        Rows are pads; the same np.linspace grid per pad as a pad-by-pad evaluation would use."""
+        key = (self.kind, self.n_pads, self.pad_arc_deg, self.pivot_offset, self.load_between_pads, self.n_theta)
+        g = self.__dict__.get("_grid_cache")
+        if g is not None and g[0] == key:
+            return g[1]
+        pads = self._pads()
+        tilting = pads[0][2] is not None
+        n = max(41, self.n_theta // 4) if tilting else self.n_theta
+        th = np.array([np.linspace(lead, trail, n) for lead, trail, _ in pads])
+        grid = {"th": th, "cos": np.cos(th), "sin": np.sin(th), "dth": np.diff(th, axis=-1), "tilting": tilting}
+        if tilting:
+            piv = np.array([pv for _, _, pv in pads])[:, None]
+            grid.update(cpv=np.cos(th - piv), spv=np.sin(th - piv))
+        self.__dict__["_grid_cache"] = (key, grid)
+        return grid
 
-    def _pad_force(self, pad, x, y, vx, vy, mu, omega, delta=None):
-        lead, trail, pivot = pad
-        th = np.linspace(lead, trail, self.n_theta if pivot is None else max(41, self.n_theta // 4))
+    def _film(self, g, rows, x, y, vx, vy, mu, omega, d):
+        """Film thickness and (cavitated) line pressure on the pads ``rows``.
+        ``d`` is the pad tilt per row, shape (k,) or (k, m) for m tilts per pad; the
+        angle axis is last. Same formulas as the short-bearing pressure above."""
         c = self.clearance
-        if pivot is None:
-            h = c - x * np.cos(th) - y * np.sin(th)
-            dh_dth = x * np.sin(th) - y * np.cos(th)
-            dh_dt = -vx * np.cos(th) - vy * np.sin(th)
+        cos, sin = g["cos"][rows], g["sin"][rows]
+        if d is not None and np.ndim(d) == 2:
+            cos, sin = cos[:, None, :], sin[:, None, :]
+        if not g["tilting"]:
+            h = c - x * cos - y * sin
+            dh_dth = x * sin - y * cos
         else:
             cp = c / (1 - self.preload)
+            cpv, spv = g["cpv"][rows], g["spv"][rows]
+            if np.ndim(d) == 2:
+                cpv, spv, d = cpv[:, None, :], spv[:, None, :], d[:, :, None]
+            else:
+                d = np.asarray(d, dtype=float)[:, None]
             # Pad tilt delta (rad x R) about the pivot opens/closes the film linearly.
-            d = 0.0 if delta is None else delta
-            h = cp - x * np.cos(th) - y * np.sin(th) - (cp - c) * np.cos(th - pivot) - d * np.sin(th - pivot)
-            dh_dth = x * np.sin(th) - y * np.cos(th) + (cp - c) * np.sin(th - pivot) - d * np.cos(th - pivot)
-            dh_dt = -vx * np.cos(th) - vy * np.sin(th)
+            h = cp - x * cos - y * sin - (cp - c) * cpv - d * spv
+            dh_dth = x * sin - y * cos + (cp - c) * spv - d * cpv
+        dh_dt = -vx * cos - vy * sin
         h = np.maximum(h, 1e-3 * c)
-        p = self._line_pressure(th, h, dh_dth, dh_dt, mu, omega)
-        Fx = -np.trapezoid(p * np.cos(th), th) * self.R
-        Fy = -np.trapezoid(p * np.sin(th), th) * self.R
-        M = np.trapezoid(p * np.sin(th - pivot), th) if pivot is not None else 0.0
-        return Fx, Fy, M, float(h.min()), th, h
+        p = -mu * self.length**3 / (2 * h**3) * (omega * dh_dth + 2 * dh_dt)
+        return h, np.maximum(p, 0.0)
 
-    def _pad_equilibrium_tilt(self, pad, x, y, vx, vy, mu, omega):
-        # Tilting the pad open (negative d) unloads it; the moment then
-        # vanishes trivially. The physical equilibrium is the sign change of
-        # the moment from negative to positive while the pad carries pressure.
+    @staticmethod
+    def _trap(dth, f):
+        """Trapezoid rule along the last axis (as numpy.trapezoid)."""
+        if f.ndim == 3:
+            dth = dth[:, None, :]
+        return (dth * (f[..., 1:] + f[..., :-1]) / 2.0).sum(-1)
+
+    def _moments(self, g, rows, x, y, vx, vy, mu, omega, d):
+        _, p = self._film(g, rows, x, y, vx, vy, mu, omega, d)
+        spv = g["spv"][rows]
+        return self._trap(g["dth"][rows], p * (spv[:, None, :] if np.ndim(d) == 2 else spv))
+
+    def _equilibrium_tilts(self, g, x, y, vx, vy, mu, omega) -> list:
+        """Tilt of every pad at zero moment about its pivot.
+
+        Tilting the pad open (negative d) unloads it; the moment then vanishes trivially. The physical
+        equilibrium is the first sign change of the moment from negative to positive on a 19-point tilt
+        grid (+-1.5 c) while the pad carries pressure, refined by Brent's method (xtol 1e-7 c) on every
+        pad at once. An unloaded pad floats: the most-closed tilt with no pressure is taken."""
         c = self.clearance
-        f = lambda d: self._pad_force(pad, x, y, vx, vy, mu, omega, d)[2]
+        n = g["th"].shape[0]
+        rows = np.arange(n)
         grid = np.linspace(-1.5 * c, 1.5 * c, 19)
-        vals = [f(d) for d in grid]
-        for i in range(len(grid) - 1):
-            if vals[i] < 0.0 < vals[i + 1]:
-                return brentq(f, grid[i], grid[i + 1], xtol=1e-7 * c)
-        # Unloaded pad: it floats, so take the most-closed tilt with no pressure.
-        unloaded = [d for d, v in zip(grid, vals) if v == 0.0]
-        return max(unloaded) if unloaded else 0.0
+        vals = self._moments(g, rows, x, y, vx, vy, mu, omega, np.broadcast_to(grid, (n, grid.size)))
+        out, brackets = [], {}
+        for k in range(n):
+            v = vals[k]
+            hit = np.nonzero((v[:-1] < 0.0) & (v[1:] > 0.0))[0]
+            if hit.size:
+                i = int(hit[0])
+                brackets[k] = (grid[i], grid[i + 1], v[i], v[i + 1])
+                out.append(None)
+            else:
+                unloaded = grid[v == 0.0]
+                out.append(unloaded.max() if unloaded.size else 0.0)
+        if brackets:
+            f = lambda ks, ds: self._moments(g, np.array(ks), x, y, vx, vy, mu, omega, np.array(ds))
+            for k, root in _brentq_batch(f, brackets, 1e-7 * c).items():
+                out[k] = root
+        return out
 
     def force(self, x, y, vx, vy, mu, omega, tilts=None):
         """Fluid force on the journal. ``tilts`` freezes the pad tilts; by
         default each pad is placed in moment equilibrium."""
+        g = self._grid()
+        n = g["th"].shape[0]
+        if not g["tilting"]:
+            used = [None]
+            d = None
+        else:
+            used = list(tilts) if tilts is not None else self._equilibrium_tilts(g, x, y, vx, vy, mu, omega)
+            d = np.array(used, dtype=float)
+        h, p = self._film(g, np.arange(n), x, y, vx, vy, mu, omega, d)
+        dth = g["dth"]
         Fx = Fy = 0.0
-        hmin = self.clearance
-        used = []
-        for i, pad in enumerate(self._pads()):
-            if pad[2] is None:
-                d = None
-            elif tilts is not None:
-                d = tilts[i]
-            else:
-                d = self._pad_equilibrium_tilt(pad, x, y, vx, vy, mu, omega)
-            used.append(d)
-            fx, fy, _, hm, _, _ = self._pad_force(pad, x, y, vx, vy, mu, omega, d)
-            Fx += fx
-            Fy += fy
-            hmin = min(hmin, hm)
+        fx = -self._trap(dth, p * g["cos"]) * self.R
+        fy = -self._trap(dth, p * g["sin"]) * self.R
+        for i in range(n):          # pad-by-pad summation order kept
+            Fx += fx[i]
+            Fy += fy[i]
         self._last_tilts = used
-        return Fx, Fy, hmin
+        return Fx, Fy, min(self.clearance, float(h.min()))
 
     # --------------------------------------------------------------- solve
     def equilibrium(self, W: float, mu: float, omega: float):
@@ -157,15 +205,28 @@ class JournalBearing:
             Fx, Fy, _ = self.force(q[0] * c, q[1] * c, 0, 0, mu, omega)
             return [Fx / W, (Fy - W) / W]
         guess = [0.05, -0.4] if self.kind == "plain_cylindrical" else [0.0, -0.3]
-        sol, info, ier, _ = fsolve(res, guess, full_output=True, xtol=1e-9)
+        sol, _, ier, _ = fsolve(res, guess, full_output=True, xtol=1e-9)
         if ier != 1 or np.max(np.abs(res(sol))) > 1e-4:
             for g in ([0.3, -0.6], [0.1, -0.8], [0.0, -0.1], [-0.2, -0.5]):
-                sol, info, ier, _ = fsolve(res, g, full_output=True, xtol=1e-9)
+                sol, _, ier, _ = fsolve(res, g, full_output=True, xtol=1e-9)
                 if ier == 1 and np.max(np.abs(res(sol))) < 1e-4:
                     break
         return sol[0] * c, sol[1] * c, ier == 1
 
     def coefficients(self, W: float, mu: float, omega: float) -> dict:
+        """Dynamic coefficients at the static equilibrium. A pure function of the geometry and (W, mu, omega):
+        repeated inputs (the same bearing at the same speed, load and oil state in another clearance case,
+        casing or run) are served from a bounded in-memory cache with bit-identical values."""
+        key = (tuple(getattr(self, f.name) for f in fields(self)), float(W), float(mu), float(omega))
+        hit = _COEF_CACHE.get(key)
+        if hit is None:
+            hit = self._coefficients(W, mu, omega)
+            if len(_COEF_CACHE) >= _COEF_CACHE_MAX:
+                _COEF_CACHE.pop(next(iter(_COEF_CACHE)))
+            _COEF_CACHE[key] = hit
+        return dict(hit)
+
+    def _coefficients(self, W: float, mu: float, omega: float) -> dict:
         x0, y0, ok = self.equilibrium(W, mu, omega)
         c = self.clearance
         dq = 1e-4 * c
@@ -201,6 +262,68 @@ class JournalBearing:
         arc = 2 * math.pi if self.kind == "plain_cylindrical" else self.n_pads * math.radians(self.pad_arc_deg)
         c_eff = self.clearance if self.kind == "plain_cylindrical" else self.clearance / (1 - self.preload) * 0.8
         return mu * (omega * self.R) ** 2 / c_eff * self.R * arc * self.length
+
+
+def _brentq_batch(f, brackets: dict, xtol: float, rtol: float = 4 * np.finfo(float).eps, maxiter: int = 100) -> dict:
+    """Brent's root finder (the algorithm of scipy.optimize.brentq, same steps and tolerances) run on several
+    independent brackets at once: ``f(keys, xs)`` evaluates all still-open problems in one vectorised call.
+    ``brackets`` = {key: (a, b, f(a), f(b))} with a sign change; returns {key: root}."""
+    keys = list(brackets)
+    fa_fb = f(keys + keys, [brackets[k][0] for k in keys] + [brackets[k][1] for k in keys])
+    st, out = {}, {}
+    for i, k in enumerate(keys):
+        a, b = brackets[k][:2]
+        fpre, fcur = float(fa_fb[i]), float(fa_fb[i + len(keys)])
+        if fpre == 0:
+            out[k] = a
+        elif fcur == 0:
+            out[k] = b
+        else:
+            st[k] = [a, b, 0.0, fpre, fcur, 0.0, 0.0, 0.0]   # xpre, xcur, xblk, fpre, fcur, fblk, spre, scur
+    for _ in range(maxiter):
+        if not st:
+            break
+        todo = []
+        for k, s in st.items():
+            xpre, xcur, xblk, fpre, fcur, fblk, spre, scur = s
+            if fpre != 0 and fcur != 0 and (math.copysign(1, fpre) != math.copysign(1, fcur)):
+                xblk, fblk = xpre, fpre
+                spre = scur = xcur - xpre
+            if abs(fblk) < abs(fcur):
+                xpre, xcur, xblk = xcur, xblk, xcur
+                fpre, fcur, fblk = fcur, fblk, fcur
+            delta = (xtol + rtol * abs(xcur)) / 2
+            sbis = (xblk - xcur) / 2
+            if fcur == 0 or abs(sbis) < delta:
+                out[k] = xcur
+                continue
+            if abs(spre) > delta and abs(fcur) < abs(fpre):
+                if xpre == xblk:
+                    stry = -fcur * (xcur - xpre) / (fcur - fpre)          # interpolate
+                else:
+                    dpre = (fpre - fcur) / (xpre - xcur)                   # extrapolate
+                    dblk = (fblk - fcur) / (xblk - xcur)
+                    stry = -fcur * (fblk * dblk - fpre * dpre) / (dblk * dpre * (fblk - fpre))
+                if 2 * abs(stry) < min(abs(spre), 3 * abs(sbis) - delta):
+                    spre, scur = scur, stry                                # good short step
+                else:
+                    spre = scur = sbis                                     # bisect
+            else:
+                spre = scur = sbis
+            xpre, fpre = xcur, fcur
+            xcur += scur if abs(scur) > delta else (delta if sbis > 0 else -delta)
+            s[:] = [xpre, xcur, xblk, fpre, fcur, fblk, spre, scur]
+            todo.append(k)
+        for k in list(st):
+            if k in out:
+                del st[k]
+        if todo:
+            fv = f(todo, [st[k][1] for k in todo])
+            for k, v in zip(todo, fv):
+                st[k][4] = float(v)
+    for k, s in st.items():      # not converged in maxiter: last iterate (scipy would raise)
+        out[k] = s[1]
+    return out
 
 
 def ocvirk_load(mu, omega, R, L, c, ecc):
