@@ -42,6 +42,7 @@ from compsuite.thermo.backends import stage_gas
 from compsuite.thermo.eos import water_psat
 
 SOUR_BAR = 0.003  # ISO 15156-2 threshold, 0.3 kPa
+MDMT_TOL_C = 0.5  # material ratings are °F values quoted rounded to 1 °C (-50 °F = -45.6 °C is written -46 °C)
 DEFAULT_BLADE_MM = 6.0  # impeller FEA smeared blade thickness
 PSIG_TO_BARA = lambda psig: psig * 0.0689476 + 1.01325
 SSC_X_RANGE, SSC_Y_RANGE = (1e-4, 100.0), (2.0, 7.0)
@@ -253,7 +254,7 @@ def assess_record(rec: dict, rows: list[dict], project, blade_t_mm: float | None
         need("Add the documented service basis (reference) and mark the record verified")
     for key, label, cond, val, unit in (
             ("max_temp_c", "maximum temperature", lambda lim, v: v <= lim, tmax, "°C"),
-            ("min_temp_c", "MDMT", lambda lim, v: v >= lim, tmin, "°C")):
+            ("min_temp_c", "MDMT", lambda lim, v: v >= lim - MDMT_TOL_C, tmin, "°C")):
         lim = rec.get(key)
         if lim is None:
             need(f"Record the material {label} limit")
@@ -336,13 +337,15 @@ def assess_record(rec: dict, rows: list[dict], project, blade_t_mm: float | None
             "acceptance": acc["status"]}
 
 
-def default_records(selection: list[dict]) -> list[dict]:
-    """Unverified records from the automatic selection (limits from the database, evidence missing)."""
+def default_records(selection: list[dict], stated: dict[str, str] | None = None) -> list[dict]:
+    """Unverified records from the automatic selection (limits from the database, evidence missing). `stated` (component ->
+    database key) puts the material the vendor's datasheet states in place of the proposal."""
     out = []
     for s in selection:
-        m = get_material(s["proposed"])
+        key = (stated or {}).get(s["component"]) or s["proposed"]
+        m = get_material(key)
         cra = m["family"] not in CS_FAMILIES or bool(s["overlay"])
-        out.append({"component": s["component"], "material": s["proposed"], "wetted_surface": s["overlay"] or s["proposed"],
+        out.append({"component": s["component"], "material": key, "wetted_surface": s["overlay"] or key,
                     "evidence_reference": "", "verified": False, "component_class": s["component_class"], "overlay": s["overlay"],
                     "min_temp_c": m["min_temp_c"], "max_temp_c": m["max_temp_c"], "max_hardness_hrc": m.get("sour_max_hrc"),
                     "measured_hardness_hrc": None, "max_wet_ph2s_bar": None, "max_dry_ph2s_bar": None, "max_pco2_bar": None,
@@ -451,7 +454,7 @@ def contaminant_checks(rows: list[dict], ma) -> list[dict]:
     return out
 
 
-def material_assessment(gas, sizing: dict, project, impellers: list[dict] | None = None) -> dict:
+def material_assessment(gas, sizing: dict, project, impellers: list[dict] | None = None, stated: dict[str, str] | None = None) -> dict:
     ma = project.material_assessment
     life = ma.service_life_years
     rec = record("materials.assessment", "Location-by-location sour/wet screening, automatic selection and checks against "
@@ -475,7 +478,7 @@ def material_assessment(gas, sizing: dict, project, impellers: list[dict] | None
     blade_basis = "input" if ma.impeller_blade_thickness_mm else ("impeller results" if bt else "default (impeller FEA blade)")
     selection = select_materials(rows, ma, blade_t)
     sel_by = {s["component"].lower(): s for s in selection}
-    records = [r.model_dump() for r in ma.records] if ma.records else default_records(selection)
+    records = [r.model_dump() for r in ma.records] if ma.records else default_records(selection, stated)
     sop_design = [] if ma.sop.protected else [r for r in rows if r["location"] == "SOP design"]
     sleeve = next((r for r in records if r["component"].strip().lower() == "shaft sleeve"), None)
     sleeved = sleeve is not None and _surface(sleeve)[1]

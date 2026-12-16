@@ -131,6 +131,11 @@ class ShaftDesign(BaseModel):
     impeller_material: str = "17-4PH H1150"
     shaft_diameter_at_impellers_mm: Optional[float] = None
     journal_diameter_mm: Optional[float] = None
+    balance_piston_diameter_mm: Optional[float] = Field(None, gt=0, description="Balance-piston (drum) diameter, e.g. from the vendor datasheet; "
+                                                        "blank = sized for the target residual thrust")
+    bearing_span_mm: Optional[float] = Field(None, gt=0, description="Journal bearing centre distance, e.g. from the vendor datasheet; blank = "
+                                             "from the stage pitches, seal zones and journals")
+    coupling_diameter_mm: Optional[float] = Field(None, gt=0, description="Shaft diameter at the coupling; blank = from the torque")
     coupling_overhang_mm: float = 260.0
     fillet_radius_ratio: float = Field(0.06, description="Shoulder fillet radius / smaller diameter")
     surface_finish: Literal["ground", "machined", "hot_rolled", "forged"] = "machined"
@@ -189,6 +194,7 @@ class SealDesign(Checked):
     labyrinth_clearance_mm: Optional[float] = Field(None, description="Radial; None = (0.0025 x D + 0.1 mm) / 2")
     labyrinth_pitch_mm: float = 4.0
     balance_piston_teeth: int = 20
+    balance_piston_clearance_mm: Optional[float] = Field(None, gt=0, description="Balance piston labyrinth, radial; None = as the other labyrinths")
     seal_vent_pressure_bara: float = 1.3
     dgs_reference_leakage_nm3_h: float = Field(5.0, description="Vendor leakage at reference pressure (per seal)")
     dgs_reference_pressure_bara: float = 50.0
@@ -564,6 +570,39 @@ class Construction(BaseModel):
     max_casing_capacity_am3_h: Optional[float] = None
     settle_out_pressure_bara: Optional[float] = None
     nozzles: list[Nozzle] = Field(default_factory=list)
+    # 0.7.5 – mechanical construction, pressure design and service (None / "" = not stated; the app uses its own estimate)
+    shaft_material: str = ""
+    diaphragm_material: str = ""
+    balance_piston_material: str = ""
+    balance_piston_diameter_mm: Optional[float] = None
+    materials: dict[str, str] = Field(default_factory=dict, description="Other component -> material as stated (e.g. bolting, labyrinths, sleeves)")
+    end_seal_type: str = Field("", description="Shaft end seal as stated, e.g. tandem dry gas seal")
+    bearing_journal_type: str = ""
+    bearing_thrust_type: str = ""
+    mcs_rpm: Optional[float] = Field(None, description="Maximum continuous speed stated by the vendor")
+    trip_rpm: Optional[float] = None
+    mawp_barg: Optional[float] = Field(None, description="Casing maximum allowable working pressure")
+    max_design_temperature_c: Optional[float] = Field(None, description="Casing maximum design temperature")
+    mdmt_c: Optional[float] = Field(None, description="Minimum design metal temperature")
+    hydrotest_barg: Optional[float] = None
+    relief_set_barg: Optional[float] = Field(None, description="Relief valve set pressure, when stated")
+    sour_service: Optional[bool] = Field(None, description="Datasheet marks sour (wet H2S) service; None = not stated")
+    h2s_mol_pct: Optional[float] = Field(None, description="H2S content stated for the material selection")
+    chlorides_ppm: Optional[float] = None
+    weights_kg: dict[str, float] = Field(default_factory=dict, description="e.g. rotor, upper casing half, bundle, compressor, maximum for maintenance")
+    source: dict[str, Any] = Field(default_factory=dict, description="field -> {page, box, label} for click-to-source")
+
+
+class ConstructionDetail(BaseModel):
+    """Construction data a datasheet states that Construction has no field for (kept beside it, shown and checked)."""
+    torsional_critical_speeds_rpm: list[float] = Field(default_factory=list, description="Train torsional natural frequencies as stated")
+    relief_set_barg_per_section: list[float] = Field(default_factory=list, description="Relief valve set pressure of each section, in order")
+    journal_diameter_mm: Optional[float] = Field(None, description="Shaft diameter at the journal bearings")
+    journal_length_mm: Optional[float] = Field(None, description="Journal bearing (pad) length")
+    bearing_span_mm: Optional[float] = Field(None, description="Journal bearing centre distance")
+    coupling_hub_mass_kg: Optional[float] = None
+    balance_piston_clearance_diametral_mm: Optional[float] = Field(None, description="Balance piston labyrinth clearance on the diameter")
+    balance_piston_leakage_kg_h: list[float] = Field(default_factory=list, description="Stated piston leakage: normal, then 2x clearance")
     source: dict[str, Any] = Field(default_factory=dict, description="field -> {page, box, label} for click-to-source")
 
 
@@ -585,6 +624,7 @@ class Bundle(BaseModel):
                                                              "(the same recycle through every section); None = from the datasheet, else per section")
     fixed_inputs: str = Field("", description="Fingerprint of the inputs when the machine was fixed (out-of-date marking)")
     construction: Construction = Field(default_factory=Construction)
+    construction_detail: ConstructionDetail = Field(default_factory=ConstructionDetail)
 
     def layout(self) -> str:
         return self.arrangement or ("back_to_back" if len(self.section_names) == 2 else "in_line")
@@ -616,6 +656,8 @@ class ProjectTargets(BaseModel):
     surge_margin_target_pct: float = Field(15.0, ge=0, le=60, description="Surge-margin target at every operating case (% of flow); below it the case needs attention")
     leakage_limit_pct: float = Field(5.0, gt=0, le=20, description="Eye + interstage seal leakage limit per stage, worst stage (% of mass flow); the stages' leakages recirculate separately, so they are not added")
     attention_fraction: float = Field(0.9, gt=0, le=1, description="A value at this fraction of its limit or beyond is flagged for attention")
+    vendor_tolerances: dict[str, float] = Field(default_factory=dict, description="Vendor comparison: tolerance per quantity key "
+                                                "(casebook.vendorcmp.TOLERANCES), overriding the default; empty = the defaults")
 
 
 class DatasheetLine(BaseModel):
@@ -635,6 +677,21 @@ class Datasheet(BaseModel):
     hidden: list[str] = Field(default_factory=list, description="Standard lines left out")
     values: dict[str, list[Optional[str]]] = Field(default_factory=dict, description="'bundle|section|case|line' -> one value per vendor")
     notes: str = ""
+
+
+class PressureDesign(BaseModel):
+    """0.7.5 pressure, temperature and MDMT checks of the casing (mechanical/pressure.py). Datasheet values in the case book's
+    construction data take precedence; these are the app's own assumptions."""
+    min_ambient_c: Optional[float] = Field(None, description="Lowest site ambient temperature; None = not stated (left out of the MDMT basis)")
+    design_temperature_margin_c: float = Field(15.0, ge=0, le=100, description="Margin of the max design temperature over the highest discharge temperature")
+    relief_margin_pct: float = Field(10.0, ge=0, le=50, description="Relief set above the highest discharge pressure (gauge), at least relief_margin_min_bar")
+    relief_margin_min_bar: float = Field(1.7, ge=0, le=20, description="Smallest relief margin above the highest discharge pressure (about 25 psi)")
+    hydrotest_factor: float = Field(1.5, ge=1.0, le=2.0, description="Hydrotest pressure over MAWP (API 617: 1.5), times the allowable-stress ratio")
+    blowdown_model: Literal["isenthalpic", "isentropic"] = Field("isenthalpic", description="Autorefrigeration basis of the MDMT: isenthalpic "
+                                                                 "(through the blowdown valve) or isentropic (gas left in the casing, a lower bound)")
+    blowdown_to_bara: Optional[float] = Field(None, gt=0, description="Blowdown end pressure; None = the site barometer")
+    blowdown_start_c: Optional[float] = Field(None, description="Gas temperature at the start of the blowdown; None = the lower of the "
+                                                                "settle-out temperature and the minimum ambient")
 
 
 class GeometryInputs(BaseModel):
@@ -750,6 +807,7 @@ class Project(BaseModel):
     criteria: Criteria = Field(default_factory=Criteria)
     casing_material: str = "ASTM A350 LF2"
     material_assessment: MaterialAssessment = Field(default_factory=MaterialAssessment)
+    pressure_design: PressureDesign = Field(default_factory=PressureDesign, description="Casing pressure, temperature and MDMT checks")
     impeller_vendor: list[ImpellerVendor] = Field(default_factory=list, description="Optional vendor impeller data (overrides estimates)")
     test_tags: dict[str, Any] = Field(default_factory=dict, description="User instrument tags for the shop test pages and reports (key -> tag or {tag, description})")
     test_doc: dict[str, Any] = Field(default_factory=dict, description="Test report document data: number, revision, client, equipment tag, sign-off names")

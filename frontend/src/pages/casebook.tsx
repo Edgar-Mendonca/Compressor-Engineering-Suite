@@ -173,6 +173,12 @@ export const CON: Record<string, [string, string]> = {
   critical_speeds_rpm: ["Critical speeds", "rpm"], casing_split: ["Casing split", ""], casing_material: ["Casing material", ""],
   impeller_material: ["Impeller material", ""], max_casing_capacity_am3_h: ["Maximum casing capacity", "Am³/h"],
   settle_out_pressure_bara: ["Settle-out pressure", "bara"], nozzles: ["Nozzle", ""],
+  shaft_material: ["Shaft material", ""], diaphragm_material: ["Diaphragm material", ""], balance_piston_material: ["Balance piston material", ""],
+  balance_piston_diameter_mm: ["Balance piston diameter", "mm"], materials: ["Other materials", ""], end_seal_type: ["Shaft end seal", ""],
+  bearing_journal_type: ["Journal bearings", ""], bearing_thrust_type: ["Thrust bearing", ""], mcs_rpm: ["Maximum continuous speed", "rpm"],
+  trip_rpm: ["Trip speed", "rpm"], mawp_barg: ["Maximum allowable working pressure", "barg"], max_design_temperature_c: ["Maximum design temperature", "°C"],
+  mdmt_c: ["Minimum design metal temperature", "°C"], hydrotest_barg: ["Hydrotest pressure", "barg"], relief_set_barg: ["Relief valve set pressure", "barg"],
+  sour_service: ["Sour service", ""], h2s_mol_pct: ["H₂S", "mol %"], chlorides_ppm: ["Chlorides", "ppm"], weights_kg: ["Weights", "kg"],
 };
 const num0 = (v: number) => fmt(v, Number.isInteger(v) ? 0 : 1);
 /** A construction value as text (lists with " / ", the settle-out pressure with its gauge note, a nozzle as one line). */
@@ -180,6 +186,8 @@ export function conText(field: string, v: Json): string {
   if (v == null || v === "") return "–";
   if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === "number" ? num0(x) : String(x))).join(" / ") : "–";
   if (field === "nozzles" && typeof v === "object") return [v.service, v.size, v.rating, v.facing, v.orientation].filter(Boolean).join(" · ");
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "object" && !("value" in v)) return Object.entries(v).map(([k, x]) => `${k}: ${typeof x === "number" ? num0(x) : String(x)}`).join(" · ") || "–";
   if (typeof v === "object" && "value" in v) return `${num0(v.value)} ${v.gauge ? "barg" : "bara"}`;
   return typeof v === "number" ? num0(v) : String(v);
 }
@@ -239,7 +247,7 @@ export function conditionRows(b: Json): Row[] {
 /** Sentences "where: what" as check-bar items. */
 // ------------------------------------------------------------------ machine of a bundle (0.6.2)
 /** A list of numbers typed as "15 / 15 / 17" (also commas or spaces); stored when the box is left or Enter is pressed. */
-function ListInput({ value, onChange, label, integer, width = 220 }: { value: number[]; onChange: (v: number[]) => void; label: string; integer?: boolean; width?: number }) {
+export function ListInput({ value, onChange, label, integer, width = 220 }: { value: number[]; onChange: (v: number[]) => void; label: string; integer?: boolean; width?: number }) {
   const show = (v: number[]) => (v ?? []).map((x) => String(x)).join(" / ");
   const [t, setT] = useState(show(value));
   const focus = useRef(false);
@@ -256,7 +264,7 @@ function ListInput({ value, onChange, label, integer, width = 220 }: { value: nu
 }
 
 /** A text box stored on every keystroke. */
-const TextIn = ({ value, onChange, label, width = 160 }: { value: string; onChange: (v: string) => void; label: string; width?: number }) =>
+export const TextIn = ({ value, onChange, label, width = 160 }: { value: string; onChange: (v: string) => void; label: string; width?: number }) =>
   <input className="inp" value={value ?? ""} aria-label={label} title={label} style={{ width }} onChange={(e) => onChange(e.target.value)} />;
 
 const blankMachine = () => ({ impellers: null, impeller_diameters_mm: [], vanes: [] });

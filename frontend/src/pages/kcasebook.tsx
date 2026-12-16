@@ -8,7 +8,7 @@ import { sub, type Ctx } from "./common";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout, usePageTab } from "../kit/kit";
 import { KActs, KBox, KBusy, KNote } from "./kc1";
 import { machineState } from "./fingerprint";
-import { CON, EMPTY_BOOK, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, kept, liveChecks,
+import { CON, EMPTY_BOOK, ListInput, TextIn, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, kept, liveChecks,
   inheritFrom, missingIn, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
 
 type Nav = Ctx & { open: (id: string) => void };
@@ -359,7 +359,8 @@ export function CaseBookPage(c: Nav) {
   const b = bundles[bIdx];
   const live = b ? liveChecks(book, cm.mw, bIdx) : [];
   const tabs = [{ id: "cond", label: "Conditions", n: b?.cases?.length }, { id: "gas", label: "Gas per section", n: (book.pseudo?.length ?? 0) ? `${book.pseudo.length} pseudo` : "" },
-    { id: "vendor", label: "Vendor data" }, { id: "checks", label: "Checks", n: live.filter((k) => k.status !== "pass").length || "" }];
+    { id: "vendor", label: "Vendor data" }, { id: "construction", label: "Construction", n: Object.keys(b?.construction ?? {}).filter((k) => k !== "source" && !blankCon(b.construction[k])).length || "" },
+    { id: "checks", label: "Checks", n: live.filter((k) => k.status !== "pass").length || "" }];
   const [tab, setTab] = usePageTab("cases", tabs);
   const addBundle = () => {
     setBook({ ...book, bundles: [...bundles, { name: `Bundle ${bundles.length + 1}`, section_names: ["Stage 1"],
@@ -379,7 +380,9 @@ export function CaseBookPage(c: Nav) {
     setBusy(true); setErr(""); setNotes(null);
     try {
       const r = await api.casebookApply({ ...c.project, case_book: book }, bIdx, siA);
-      c.setProject({ ...c.project, gas: r.project.gas, cases: r.project.cases, case_book: r.project.case_book });
+      const q = r.project;
+      c.setProject({ ...c.project, gas: q.gas, cases: q.cases, case_book: q.case_book, shaft: q.shaft, casing_material: q.casing_material,
+        design_basis: q.design_basis, seals: q.seals, bearings: q.bearings, impeller_vendor: q.impeller_vendor });
       setNotes(r.notes ?? []);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -498,6 +501,7 @@ export function CaseBookPage(c: Nav) {
   </>;
 
   const right = tab === "gas" ? <GasBook book={book} setBook={setBook} bi={bIdx} cm={cm} /> : tab === "vendor" ? <VendorTable b={b} />
+    : tab === "construction" ? <ConstructionBook project={{ ...c.project, case_book: book }} b={b} bi={bIdx} setBundle={setBundle} />
     : tab === "checks" ? (live.length ? <ResultTable testid="cb-checks" title={`Checks · ${b.name}`} rows={live} mark={(i) => markOf(i.status)} csvName="case_book_checks"
       cols={[{ key: "t", label: "Check", get: (i) => i.text, text: true, cls: () => "wrapc" }, { key: "s", label: "Result", get: (i) => i.status, text: true }]} />
       : <KNote kind="ok">No checks for this bundle.</KNote>) : conditions();
@@ -507,6 +511,84 @@ export function CaseBookPage(c: Nav) {
       <CheckBar items={liveItems(live, "Case book")} onShow={() => { setTab("checks"); return true; }} empty="No checks for this bundle." />
       <SplitLayout page="cases" left={inputs} right={<>{status}{right}</>} />
     </KitPage>
+  );
+}
+
+const blankCon = (v: Json) => v == null || v === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
+const CON_ORDER = ["impellers_total", "vanes", "impeller_diameters_mm", "impeller_material", "shaft_material", "shaft_diameters_impellers_mm", "shaft_diameter_coupling_mm",
+  "balance_piston_diameter_mm", "balance_piston_material", "diaphragm_material", "casing_split", "casing_material", "materials", "end_seal_type",
+  "bearing_journal_type", "bearing_thrust_type", "mcs_rpm", "trip_rpm", "critical_speeds_rpm", "mawp_barg", "hydrotest_barg", "relief_set_barg",
+  "max_design_temperature_c", "mdmt_c", "settle_out_pressure_bara", "max_casing_capacity_am3_h", "sour_service", "h2s_mol_pct", "chlorides_ppm", "weights_kg"];
+/** Construction items the datasheet states beyond the Construction fields (the bundle's construction detail). */
+const DETAIL: [string, string, string][] = [["journal_diameter_mm", "Journal diameter", "mm"], ["journal_length_mm", "Journal bearing length", "mm"],
+  ["bearing_span_mm", "Bearing span", "mm"], ["balance_piston_clearance_diametral_mm", "Balance-piston clearance (diametral)", "mm"],
+  ["balance_piston_leakage_kg_h", "Balance-piston leakage (normal / 2x clearance)", "kg/h"], ["coupling_hub_mass_kg", "Coupling hub mass", "kg"],
+  ["torsional_critical_speeds_rpm", "Torsional critical speeds", "rpm"], ["relief_set_barg_per_section", "Relief valve set pressure per section", "barg"]];
+const CON_INT = new Set(["vanes", "impellers_total"]);
+const CON_LIST = new Set(["vanes", "impeller_diameters_mm", "shaft_diameters_impellers_mm", "critical_speeds_rpm"]);
+
+/** Every construction item of a bundle: editable, the datasheet page it was read from, and what the analysis does with it
+ *  (vendor mode: the input it replaces when the case book is used for the analysis). */
+function ConstructionBook({ project, b, bi, setBundle }: { project: Json; b: Json; bi: number; setBundle: (nb: Json) => void }) {
+  const con: Json = b.construction ?? {};
+  const src: Json = con.source ?? {};
+  const setCon = (patch: Json) => setBundle({ ...b, construction: { ...con, ...patch } });
+  const [use, setUse] = useState<Record<string, Json>>({});
+  const key = JSON.stringify([con, b.construction_detail, b.mode, b.speed_rated_rpm, b.cases?.length]);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => { api.casebookConstruction(project, bi).then((r) => { if (live) setUse(Object.fromEntries((r.rows as Json[]).map((x) => [x.field, x]))); }).catch(() => live && setUse({})); }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [key, bi]); // eslint-disable-line react-hooks/exhaustive-deps
+  const edit = (f: string) => {
+    const v = con[f];
+    const label = CON[f]?.[0] ?? f;
+    if (f === "sour_service") return <select className="inp" aria-label={label} value={v == null ? "" : v ? "yes" : "no"}
+      onChange={(e) => setCon({ sour_service: e.target.value === "" ? null : e.target.value === "yes" })}><option value="">Not stated</option><option value="yes">Yes</option><option value="no">No</option></select>;
+    if (f === "casing_split") return <select className="inp" aria-label={label} value={v ?? ""} onChange={(e) => setCon({ casing_split: e.target.value })}>
+      <option value="">Not given</option><option value="horizontal">Horizontal (axial split)</option><option value="radial">Radial (barrel)</option></select>;
+    if (CON_LIST.has(f)) return <ListInput value={v ?? []} label={label} integer={CON_INT.has(f)} onChange={(x) => setCon({ [f]: x })} />;
+    if (f === "materials" || f === "weights_kg") {
+      const d: Record<string, Json> = v ?? {};
+      return <div className="kc1-dict">{Object.entries(d).map(([k, x]) => <div key={k}><span className="muted small">{k}</span> {f === "materials"
+        ? <TextIn value={String(x ?? "")} label={`${label}: ${k}`} onChange={(y) => setCon({ [f]: { ...d, [k]: y } })} />
+        : <Num value={x as number} label={`${label}: ${k} kg`} width={90} onChange={(y) => { const n = { ...d }; if (y == null) delete n[k]; else n[k] = y; setCon({ [f]: n }); }} />}</div>)}
+        {!Object.keys(d).length && "–"}</div>;
+    }
+    if (typeof v === "string" || ["casing_material", "impeller_material", "shaft_material", "diaphragm_material", "balance_piston_material", "end_seal_type",
+      "bearing_journal_type", "bearing_thrust_type"].includes(f)) return <TextIn value={v ?? ""} label={label} onChange={(x) => setCon({ [f]: x })} />;
+    return <Num value={v ?? null} label={`${label} ${CON[f]?.[1] ?? ""}`.trim()} width={90} onChange={(x) => setCon({ [f]: CON_INT.has(f) && x != null ? Math.round(x) : x })} />;
+  };
+  const stated = CON_ORDER.filter((f) => !blankCon(con[f]));
+  const rest = CON_ORDER.filter((f) => blankCon(con[f]));
+  const useCell = (f: string) => {
+    const u = use[f];
+    if (!u) return <span className="muted">Shown / checked only</span>;
+    const what = u.target ? `→ ${u.target}` : "";
+    return <span className={u.used ? "" : "muted"}>{u.used ? `Used ${what}` : "Not used"}{u.value != null && u.used ? ` = ${conText(f, u.value)}` : ""}{u.note ? ` – ${u.note}` : ""}</span>;
+  };
+  const row = (f: string) => <tr key={f}><th scope="row" className="q">{CON[f]?.[0] ?? f}{CON[f]?.[1] && <span className="u">{CON[f][1]}</span>}</th>
+    <td className="l">{edit(f)}</td><td>{src[f]?.page != null ? `p. ${src[f].page + 1}` : "–"}</td><td className="l wrapc">{useCell(f)}</td></tr>;
+  const nozzles: Json[] = con.nozzles ?? [];
+  const det: Json = b.construction_detail ?? {};
+  const setDet = (patch: Json) => setBundle({ ...b, construction_detail: { ...det, ...patch } });
+  return (
+    <KBox testid="cb-construction" title={`Construction · ${b.name}`} sub={`${stated.length} items stated · ${b.mode === "vendor" ? "vendor mode: stated values replace the estimates" : "design mode: shown and checked only"}`}
+      foot={<span>Read from the datasheet's construction pages; every value can be edited here. In vendor mode, "Use for the analysis" writes the used values into the
+        project inputs (Rotor, Casing, Seals, Bearings, Impeller) and lists each replacement in the notes and in the calculation steps; the inputs stay editable there.</span>}>
+      <table className="krt">
+        <thead><tr><th className="q">Item</th><th className="l">Value</th><th>Page</th><th className="l">Analysis</th></tr></thead>
+        <tbody>{stated.map(row)}
+          {DETAIL.filter(([k]) => !blankCon(det[k])).map(([k, l, u]) => <tr key={k}><th scope="row" className="q">{l}{u && <span className="u">{u}</span>}</th>
+            <td className="l">{Array.isArray(det[k]) ? <ListInput value={det[k]} label={l} onChange={(x) => setDet({ [k]: x })} />
+              : <Num value={det[k]} label={`${l} ${u}`.trim()} width={90} onChange={(x) => setDet({ [k]: x })} />}</td>
+            <td>{det.source?.[k]?.page != null ? `p. ${det.source[k].page + 1}` : "–"}</td><td className="l wrapc">{useCell(`detail.${k}`)}</td></tr>)}
+          {nozzles.length > 0 && <tr><th scope="row" className="q">Nozzles</th><td className="l wrapc" colSpan={2}>{nozzles.map((z, i) => <div key={i}>{conText("nozzles", z)}</div>)}</td>
+            <td className="l"><span className="muted">Shown only (edit in the Machine card)</span></td></tr>}
+        </tbody>
+      </table>
+      {rest.length > 0 && <Fold id="con-rest" open={false} title={`Not stated (${rest.length})`}><table className="krt"><tbody>{rest.map(row)}</tbody></table></Fold>}
+    </KBox>
   );
 }
 

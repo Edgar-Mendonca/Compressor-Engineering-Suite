@@ -51,6 +51,37 @@ def section_map(sec: dict, units: str = "SI") -> bytes:
     return b.getvalue()
 
 
+def vendor_blocks(run: dict) -> list[tuple]:
+    """0.7.5: the vendor comparison - tolerances with their basis, a summary per bundle and quantity, the worst deviations and the
+    bundle (speed, train power) and rotor (MCS, trip, critical speeds) rows."""
+    vc = run.get("vendor_comparison")
+    if not vc or not vc["rows"]:
+        return []
+    pu = {"%": "%", "K": "K", "points": "pts"}
+    out: list[tuple] = [("h2", "Comparison with the vendor"),
+                        ("p", f"{vc['summary']['within']} of {vc['summary']['compared']} vendor values within tolerance. " + ". ".join(vc["notes"]) + "."),
+                        ("table", ["Quantity", "Tolerance", "Basis"], [[t["item"], f"±{t['limit']:g} {'%' if t['kind'] == 'pct' else t['kind'].replace('pts', 'points')}",
+                                                                       t["basis"]] for t in vc["tolerances"]])]
+    for b in vc["bundles"]:
+        sm = b["summary"]
+        w = sm.get("worst")
+        out.append(("p", f"{b['bundle']}: {sm['within']} of {sm['compared']} within tolerance"
+                         + (f"; worst {w['item']} {w['diff']:+.1f} {pu.get(w['diff_unit'], w['diff_unit'])} ({w['case'] or 'rotor'}, {w['section']}, tolerance ±{w['limit']:g})" if w else "") + "."))
+        out.append(("table", ["Quantity", "Within", "Mean |deviation|", "Worst", "Case / section"],
+                    [[q["item"], f"{q['within']} / {q['n']}", "-" if q["mean_abs"] is None else f"{q['mean_abs']:.1f}",
+                      "-" if not q["worst"] else f"{q['worst']['diff']:+.1f} {pu.get(q['worst']['diff_unit'], '')}",
+                      "-" if not q["worst"] else f"{q['worst']['case'] or 'rotor'} / {q['worst']['section']}"] for q in sm["by_quantity"]]))
+        bad = sorted((x for x in vc["rows"] if x["bundle_index"] == b["bundle_index"] and x["status"] != "pass"), key=lambda x: -(x.get("ratio") or 0))[:25]
+        if bad:
+            out.append(("table", ["Section", "Case", "Quantity", "CentriForge", "Vendor", "Deviation", "Tolerance", "Status"],
+                        [[x["section"], x["case"] or "-", x["item"], _n(x["ours"], 1), _n(x["vendor"], 1),
+                          "-" if x["diff"] is None else f"{x['diff']:+.1f} {pu.get(x['diff_unit'], '')}", f"±{x['limit']:g}", x["status"]] for x in bad]))
+        for a in b.get("surge_anchor") or []:
+            out.append(("p", f"Surge line {b['bundle']} / {a['section']}: {a['cases']} cases anchored on the vendor's surge points (scale {a['min']:.3f}-{a['max']:.3f}, "
+                             f"map median {a['scale']:.3f}); cases without a vendor surge flow: {(a.get('fit') or {}).get('text', 'median')}."))
+    return out
+
+
 def blocks(project: Project, run: dict) -> list[tuple]:
     u = project.datasheet.units
     sm = run["summary"]
@@ -65,6 +96,7 @@ def blocks(project: Project, run: dict) -> list[tuple]:
            DS.show(s.get("machine", {}).get("impeller_diameter_mm"), "mm", u), _n(s.get("machine", {}).get("speed_rpm"), 0),
            str(len(s["cases"])), str(sum(c["feasible"] for c in s["cases"]))] for s in run["sections"]]),
     ]
+    out += vendor_blocks(run)
     for bu in run.get("bundles", []):
         mc = bu.get("machine", {})
         bd = mc.get("bundle", {})
@@ -248,9 +280,9 @@ def report_xlsx(project: Project, run: dict) -> bytes:
     sheet(ws, [f"{h} {u}".strip() for _k, h, u in keys],
           [[s["bundle"] if k == "bundle" else s["section"] if k == "section" else (float(c[k]) if isinstance(c.get(k), (int, float)) and not isinstance(c.get(k), bool) else
             ("yes" if c[k] else "no") if isinstance(c.get(k), bool) else c.get(k)) for k, _h, _u in keys] for s in run["sections"] for c in s["cases"]])
-    sheet(wb.create_sheet("Vendor comparison"), ["Bundle", "Section", "Case", "Item", "Unit", "CentriForge", "Vendor", "Difference", "Unit of difference", "Limit", "Status"],
-          [[s["bundle"], s["section"], c["case"], x["item"], x["unit"], x["ours"], x["vendor"], x["diff"], x["diff_unit"], x["limit"], x["status"]]
-           for s in run["sections"] for c in s["cases"] for x in c["compare"]])
+    sheet(wb.create_sheet("Vendor comparison"), ["Bundle", "Section", "Case", "Item", "Unit", "CentriForge", "Vendor", "Difference", "Unit of difference", "Tolerance", "Status"],
+          [[x["bundle"], x["section"], x["case"], x["item"], x["unit"], x["ours"], x["vendor"], x["diff"], x["diff_unit"], x["limit"], x["status"]]
+           for x in (run.get("vendor_comparison") or {}).get("rows", [])])
     sheet(wb.create_sheet("Checks"), ["Status", "Where", "Case", "Finding"], [[c["status"], c["where"], c["case"], c["text"]] for c in run["checks"]])
     sheet(wb.create_sheet("Maps"), ["Bundle", "Section", "Case", "Speed %", "Inlet flow Am³/h", "Head kJ/kg", "Efficiency %", "Pressure ratio", "Power kW"],
           [[s["bundle"], s["section"], c["case"], ln["speed_frac"] * 100, p["q_am3_h"], p["head_kj_kg"], p["eta_p"] * 100, p["pressure_ratio"], p["power_kw"]]

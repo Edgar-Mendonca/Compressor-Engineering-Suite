@@ -403,7 +403,7 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
         if th.get("piston_p_up_pa") and th.get("piston_face") == lay["piston_face"]:
             p_bp = th["piston_p_up_pa"]                  # the same pressure the rotor's thrust balance sized the piston on
         d_bp = rotor_geom["balance_piston_diameter_m"]
-        c_bp = clr(d_bp)
+        c_bp = sd.balance_piston_clearance_mm / 1e3 if sd.balance_piston_clearance_mm else clr(d_bp)   # stated (vendor) or as the others
         bp = labyrinth_leakage(p_bp, P1, T_bp, mw, gas.z(T_bp, p_bp), d_bp, c_bp, sd.balance_piston_teeth, pitch) if p_bp > P1 else \
             {"mass_flow_kg_s": 0.0, "area_m2": math.pi * d_bp * c_bp, "carry_over": hodkinson_carry_over(sd.balance_piston_teeth, c_bp, pitch),
              "martin_factor": 0.0, "last_tooth_choked": False}

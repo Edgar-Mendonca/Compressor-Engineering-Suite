@@ -212,3 +212,148 @@ def test_long_variant_names_stay_unique(result):
         c.name = long + (f" {c.group}" if c.group else "")
     q, _ = apply(Project(case_book=bk), 1, 0)
     assert len({c.name for c in q.cases}) == len(q.cases) == 3 and q.cases[1].name.endswith("MW+3")
+
+
+def test_construction_form_pages(result):
+    """API 617-style two-column form: a MATERIAL row belongs to the heading above it in the same half (impeller, shaft, balance
+    piston, casing, diaphragms; labyrinth sub-labels and bearing radial / thrust go to `materials`); torsional critical speeds are
+    not lateral ones; speeds, pressure design, service, seal, bearings and weights; MPa(g) converted to barg."""
+    b = {x.name: x for x in result.book.bundles}
+    m, s = b["Main Bundle"].construction, b["Small Bundle"].construction
+    assert m.critical_speeds_rpm == [4200, 11800]                      # 1350 / 6100 rpm are torsional
+    d = b["Main Bundle"].construction_detail
+    assert d.torsional_critical_speeds_rpm == [1350, 6100] and d.relief_set_barg_per_section == [31, 58]
+    assert (m.impeller_material, m.shaft_material, m.balance_piston_material) == ("ASTM A182 F6NM", "AISI 4140", "17-4PH")
+    assert (m.casing_material, m.diaphragm_material) == ("ASTM A216 WCB", "ASTM A216 WCB")
+    assert m.materials["labyrinths – interstage"] == "AA 6082" and m.materials["labyrinths – balance piston"] == "FILLED PTFE"
+    assert m.materials["bearings – thrust (pad)"] == "copper backed"   # the ticked option
+    assert (m.mcs_rpm, m.trip_rpm, m.balance_piston_diameter_mm) == (11550, 12700, 236)
+    assert (m.mawp_barg, m.hydrotest_barg, m.relief_set_barg, m.max_design_temperature_c, m.mdmt_c) == (62, 93, 58, 175, -29)
+    assert m.sour_service is True and m.h2s_mol_pct == pytest.approx(0.15) and m.chlorides_ppm == 35000
+    assert m.end_seal_type == "tandem dry gas seal" and (m.bearing_journal_type, m.bearing_thrust_type) == ("tilting pad", "tapered land")
+    assert m.weights_kg == {"compressor": 9800, "driver": 14500, "base": 6200, "rotor": 410, "driver rotor": 2900, "total shipping": 31800}
+    assert s.impellers_total == 8 and s.impeller_diameters_mm == [360, 360, 350, 350, 350, 340, 340, 340] and s.mawp_barg == pytest.approx(46.0)
+    assert s.impeller_material == "UNS N07718" and s.mcs_rpm == 13900 and s.materials == {}
+    assert {"page", "box", "label"} <= set(m.source["mawp_barg"]) and "ALLOWABLE" in m.source["mawp_barg"]["label"].upper()
+    assert any(c["status"] == "attention" and "3 impeller diameters for 7" in c["text"] for c in result.checks)
+
+
+def test_material_mapping():
+    from compsuite.casebook.construction import material_key
+    for txt, key in (("AISI 4340 with NACE MR0175", "AISI 4340 Q&T"), ("ASTM A350 LF2 CLASS 1", "ASTM A350 LF2"), ("ASTM B637-Gr.718", "Alloy 718"),
+                     ("B637 / 718", "Alloy 718"), ("17-4PH", "17-4PH H1150"), ("ASTM A182 F6NM", "ASTM A182 F6NM"), ("UNS N07718", "Alloy 718"),
+                     ("ASTM A350 LF2 / ASTM A352 LCB / UNS N06625", "ASTM A350 LF2"), ("ASTM A216 WCB", "ASTM A216 WCB")):
+        assert material_key(txt)[0] == key, txt
+    assert material_key("ASTM B209")[0] is None and "not in the materials database" in material_key("ASTM B209")[1]
+    assert material_key("ASTM A350 LF2", "impeller")[0] is None                   # listed for casing, not impeller use
+
+
+def test_apply_vendor_construction(result):
+    """Vendor mode: the stated construction replaces the estimates, each with a note; MCS / trip become % of the rated speed
+    (11550 / 11000 rpm = 105 %); impeller data per impeller. Design mode: nothing is replaced."""
+    book = result.book.model_copy(deep=True)
+    book.bundles[0].speed_rated_rpm = 11000
+    p, notes = apply(Project(case_book=book), 0, 0)
+    assert (p.shaft.impeller_material, p.shaft.material, p.casing_material) == ("ASTM A182 F6NM", "AISI 4140 Q&T", "ASTM A216 WCB")
+    assert p.design_basis.max_continuous_speed_pct == pytest.approx(105.0) and p.design_basis.trip_speed_pct == pytest.approx(100 * 12700 / 11000, abs=1e-3)
+    assert p.shaft.balance_piston_diameter_mm == 236 and p.shaft.shaft_diameter_at_impellers_mm == 120
+    assert p.seals.shaft_end_seal == "dry_gas_tandem" and p.bearings.journal_type == "tilting_pad" and p.bearings.rotor_weight_drawing_kg == 410
+    assert [v.blades for v in p.impeller_vendor] == [15, 15, 17, 15, 13, 13, 11] and all(v.D2_mm is None for v in p.impeller_vendor)  # 3 diameters for 7
+    assert any("Impeller material from the vendor datasheet" in n for n in notes) and any("Maximum continuous speed" in n for n in notes)
+    book.bundles[0].mode = "design"
+    q, notes2 = apply(Project(case_book=book), 0, 0)
+    assert q.shaft.impeller_material == Project().shaft.impeller_material and not any("vendor datasheet" in n for n in notes2)
+
+
+def test_march_per_impeller_diameters():
+    """Limiting cases of the per-impeller march: equal diameters give the one-diameter result; unequal ones share the section head
+    in proportion to D2^2 at one head coefficient, and the heads still add up to the section head."""
+    from compsuite.aero.sizing import _march
+    from compsuite.core.model import DesignBasis
+    from compsuite.thermo.backends import make_gas
+    gas = make_gas({"CH4": 90, "C2H6": 10}, "pr")
+    sec = {"T_in": 300.0, "P_in": 20e5, "head": 120e3}
+    a1, db = gas.state(300.0, 20e5).sound, DesignBasis()
+    one = _march(gas, 10.0, [sec], [3], 0.40, 230.0, db, a1)
+    same = _march(gas, 10.0, [sec], [3], 0.40, 230.0, db, a1, [0.40, 0.40, 0.40])
+    assert [x["head"] for x in same] == pytest.approx([x["head"] for x in one], rel=1e-12)
+    assert [x["eta"] for x in same] == pytest.approx([x["eta"] for x in one], rel=1e-12)
+    d = [0.42, 0.40, 0.38]
+    st = _march(gas, 10.0, [sec], [3], 0.40, 230.0, db, a1, d)
+    assert sum(x["head"] for x in st) == pytest.approx(120e3, rel=1e-12)
+    assert [x["U2_m_s"] for x in st] == pytest.approx([230.0 * di / 0.40 for di in d])
+    assert len({round(x["psi"], 12) for x in st}) == 1 and st[0]["head"] / st[2]["head"] == pytest.approx((0.42 / 0.38) ** 2)
+
+
+def test_vendor_construction_in_the_analysis():
+    """One run of the Small Bundle in vendor mode: every impeller at the vendor's tip diameter, MCS and trip at the vendor's
+    speeds, casing design pressure = MAWP + barometer, design temperature, impeller material, and the replacements in the record."""
+    from compsuite.core.workflow import run_project
+    r = extract(read(pdf(), "sheet.pdf"))
+    r.book.bundles[1].speed_rated_rpm = 13000
+    p, _ = apply(Project(case_book=r.book), 1, 0)
+    res = run_project(p, "fast")
+    cas = res["casings"][0]
+    assert [i["D2_mm"] for i in cas["impellers"]["impellers"]] == pytest.approx([360, 360, 350, 350, 350, 340, 340, 340])
+    st = res["sizing"]["stages"]
+    assert [x["U2_m_s"] for x in st] == pytest.approx([13000 * 3.141592653589793 / 30 * d / 2e3 for d in (360, 360, 350, 350, 350, 340, 340, 340)])
+    sp = cas["lateral"]["speeds"]
+    assert sp["mcs_rpm"] == pytest.approx(13900, rel=1e-6) and sp["trip_rpm"] == pytest.approx(15290, rel=1e-6)
+    c = res["geometry"]["casing"]
+    assert c["design_pressure_bara"] == pytest.approx(46.0 + BAROMETER) and c["design_pressure_from"] == "vendor MAWP" and c["type"] == "barrel"
+    assert res["materials"]["impeller"]["selected"]["key"] == "Alloy 718"
+    assert any("from the vendor datasheet" in a for a in res["sizing"]["trace"].assumptions)
+
+
+def test_stated_balance_piston_sets_the_thrust():
+    """A stated balance-piston diameter replaces the sized one; the piston force is dp pi/4 (d_bp^2 - d_s^2) and the residual
+    thrust = gross - piston force (hand check of the rotor's thrust balance)."""
+    import math
+    from compsuite.core.workflow import run_project
+    r = extract(read(pdf(), "sheet.pdf"))
+    p, _ = apply(Project(case_book=r.book), 1, 0)
+    p.shaft.balance_piston_diameter_mm = 260.0
+    rot = run_project(p, "fast")["casings"][0]["rotor"]
+    th = rot["thrust"]
+    assert rot["balance_piston_diameter_m"] == pytest.approx(0.260)
+    f = max(th["piston_p_up_pa"] - th["piston_p_down_pa"], 0) * math.pi / 4 * (0.260**2 - rot["seal_diameter_m"] ** 2)
+    assert th["balance_piston_n"] == pytest.approx(f, rel=1e-9) and th["residual_n"] == pytest.approx(th["gross_impeller_n"] - f, rel=1e-9)
+
+
+def test_fit_span_shrinks_seal_zones_then_gap_then_pitches():
+    """A stated bearing span: seal zones shrink to 0.20 m first, then the gap between sections to 0.3 D2, then the pitches."""
+    from compsuite.mechanical.rotor import _fit_span
+    pitches = [0.15] * 6
+    nat = 0.06 + 0.10 + 0.10 + 2 * 0.33 + 0.9 + 0.25                     # L_j + 0.10 + L_bp + 2 end zones + pitches + one gap
+    f = _fit_span(nat - 0.10, 0.06, 0.10, 0.33, pitches, 0.25, 1, 0.5)
+    assert f["natural_span"] == pytest.approx(nat) and f["end_zone"] == pytest.approx(0.28) and f["pitch_factor"] == 1.0
+    f = _fit_span(nat - 0.40, 0.06, 0.10, 0.33, pitches, 0.25, 1, 0.5)   # 0.26 from the zones, 0.10 from the gap, 0.04 from the pitches
+    assert (f["end_zone"], f["gap"]) == pytest.approx((0.20, 0.15)) and sum(f["pitches"]) == pytest.approx(0.86)
+    f = _fit_span(nat + 0.2, 0.06, 0.10, 0.33, pitches, 0.25, 1, 0.5)    # longer: every zone stretched alike
+    k = (nat + 0.2 - 0.26) / (nat - 0.26)
+    assert f["end_zone"] == pytest.approx(0.33 * k) and f["pitch_factor"] == pytest.approx(k)
+
+
+def test_vendor_rotor_data_in_the_rotor_model(result):
+    """Journal diameter and length, bearing span and balance-piston clearance stated on the sheet set the rotor and seal model in
+    vendor mode; the rotor mass is compared with the stated rotor weight (without the coupling half)."""
+    from compsuite.casebook.convert import apply
+    from compsuite.core.workflow import run_project
+    d = result.book.bundles[0].construction_detail
+    assert (d.journal_diameter_mm, d.journal_length_mm, d.bearing_span_mm) == (105, 66, 1650)
+    assert d.balance_piston_clearance_diametral_mm == pytest.approx(0.48) and d.balance_piston_leakage_kg_h == [900]
+    p = Project()
+    p.case_book = result.book.model_copy(deep=True)
+    q, notes = apply(p, 0, 1)
+    assert q.shaft.bearing_span_mm == 1650 and q.shaft.journal_diameter_mm == 105 and q.seals.balance_piston_clearance_mm == pytest.approx(0.24)
+    assert q.bearings.length_to_diameter == pytest.approx(66 / 105, abs=1e-4) and any("Bearing span from the vendor datasheet" in n for n in notes)
+    x = run_project(q, "fast")
+    ro = x["casings"][0]["rotor"]
+    assert ro["bearing_span_m"] == pytest.approx(1.65) and ro["journal_diameter_m"] == pytest.approx(0.105)
+    assert ro["bearing_z_m"][0] == pytest.approx(q.shaft.coupling_overhang_mm / 1e3)
+    assert x["casings"][0]["seals"]["balance_piston"]["clearance_mm"] == pytest.approx(0.24)
+    m = ro["shaft_mass_kg"]
+    assert ro["mass_without_coupling_kg"] == pytest.approx(m + sum(a["mass_kg"] for a in ro["masses"] if a["kind"] != "coupling"))
+    w = next(c for c in x["bundle"]["checks"] if c["item"] == "Rotor weight")
+    assert "410 kg" in w["text"] and w["status"] == "attention"
+    assert any("Bearing span 1650 mm as entered" in a for a in ro["trace"].assumptions)

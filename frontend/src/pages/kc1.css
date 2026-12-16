@@ -96,3 +96,5 @@
 .kpg .kc1-mach > .card { margin: 0; }
 .kpg .krt tbody th.q { vertical-align: middle; }
 .kpg .krt td { vertical-align: middle; }
+.kpg .kc1-dict { display: grid; gap: 3px; }
+.kpg .kc1-dict > div { display: flex; align-items: center; gap: 6px; justify-content: space-between; }

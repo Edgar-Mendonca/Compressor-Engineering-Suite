@@ -151,7 +151,7 @@ def impeller_geometry(stage: dict, D2: float, U2: float, m_dot: float, shaft_d: 
                      "uts_mpa": mo.get("uts_mpa", material["uts_mpa"]), "temperature_c": mo.get("temperature_c", material.get("temperature_c")),
                      "T_in_c": stage.get("T_in_c"), "T_out_c": stage.get("T_out_c"), "source": "vendor" if mo else "database"}
     if vendor:
-        g["max_tip_speed_for_material_m_s"] = math.sqrt(vendor.get("yield_mpa", material["yield_mpa"]) * 1e6 * yield_fraction / (rho_m * (3 + nu) / 4))
+        g["max_tip_speed_for_material_m_s"] = math.sqrt((vendor.get("yield_mpa") or material["yield_mpa"]) * 1e6 * yield_fraction / (rho_m * (3 + nu) / 4))
     return g
 
 

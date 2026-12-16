@@ -3,6 +3,17 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.5 - 2026-12-16
+- **Construction data from the datasheet**: impeller count, diameters and vanes per section, materials of impellers, shaft, balance piston, diaphragms and casing (and other parts), shaft and journal diameters, bearing span, casing split, MCS and trip speed, MAWP, design temperatures, MDMT, hydrotest and relief pressures, sour service, H2S and chlorides, seals and bearings, critical speeds (lateral and torsional kept apart), weights and nozzles; shown and editable on the new Construction tab of the Case book, each with its source page and how the analysis uses it
+- **The analysis uses the vendor's machine** in vendor mode: stated diameters, materials, speeds, journals and bearing span replace the estimates (each one recorded); the rotor layout is fitted to the stated bearing span and its mass checked against the stated rotor weight
+- **Vendor comparison**: every case and section, vendor against CentriForge – flows, recycle, head, efficiency, power, discharge temperature, speed, surge flow and turndown, critical speeds, MCS and trip – with tolerances stated and editable, a deviation chart and a summary; also in the all-cases report and Excel export
+- **Pressure design**: MAWP against the highest discharge of every case, the settle-out and relief pressures; hydrotest; design temperature against the hottest case
+- **MDMT**: against the suction and ambient temperatures and the blowdown (autorefrigeration) temperature; every pressure-part material checked for its impact-test rating
+- **Sour service** (ISO 15156 / NACE MR0175): H2S partial pressure over all cases against the threshold; every wetted material checked for acceptance, hardness and yield limits; chloride note for stainless grades; the datasheet's sour flag cross-checked
+- **Materials database**: low-temperature forgings and castings, shaft and impeller alloys (4340, Alloy 718, 17-4PH conditions, F6NM / CA6NM, 410, 420, duplex) with strength against temperature, impact-test temperature and sour-service status; spec texts on a datasheet are recognised
+- **One shaft speed**: every section of a bundle runs at the bundle's speed in the detailed analysis; the worst case's seals feed the lateral analysis; the surge line is anchored to the vendor's surge point of each case
+- Fixed: a dense-gas surge search that stopped at the end of its range; a per-impeller diameter stack that lost the map of light-gas cases; the vendor gas power compared with our shaft power
+
 ## 0.7.4 - 2026-12-16
 - **Much faster**: a full run of a large two-bundle project takes about 8 s instead of about 60 s – vectorised bearing film forces with a coefficient cache, one stacked solve for the unbalance response, a faster impeller FEA and a closed-form equation of state; pages load on demand (start-up code 1064 kB → 403 kB) and print previews build several pages at once. Results are unchanged (checked against the 0.7.3 values)
 - **Layout fixed**: panels no longer overlap or squash on laptop screens; charts keep their height, headers wrap, footers stay at the bottom – checked on every view at 1366×768

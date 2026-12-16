@@ -68,10 +68,12 @@ def test_low_flow_case_recycles(project):
 
 
 def test_compare_statuses():
-    out = {x["item"]: x for x in compare({"power_kw": 1030.0, "eta_p_pct": 78.0, "speed_rpm": None}, {"power_kw": 1000, "eta_p_pct": 82, "speed_rpm": 9000})}
-    assert out["Shaft power"]["status"] == "pass" and out["Shaft power"]["diff"] == pytest.approx(3.0)
+    # 0.7.5: the vendor's power line is gas power (the datasheet's "gas power" row): compared with our gas power, not shaft power
+    out = {x["item"]: x for x in compare({"gas_power_kw": 1030.0, "power_kw": 1045.0, "eta_p_pct": 78.0, "speed_rpm": None},
+                                         {"power_kw": 1000, "eta_p_pct": 82, "speed_rpm": 9000})}
+    assert out["Gas power"]["status"] == "pass" and out["Gas power"]["diff"] == pytest.approx(3.0)
+    assert out["Speed (bundle)"]["status"] == "review"
     assert out["Polytropic efficiency"]["status"] == "attention" and out["Polytropic efficiency"]["diff_unit"] == "points"
-    assert out["Speed"]["status"] == "review"
 
 
 def test_datasheet_vendors_custom_lines_and_checks(project, run):
@@ -312,8 +314,88 @@ def test_vendor_machine_surge_line_anchored_on_vendor_surge_flows(project):
     sz2 = build_machine(p, 0)
     a = next(x for x in sz2["bundle"]["surge_anchor"] if x["section"] == b.section_names[0])
     assert a["scale"] == pytest.approx(1.12, rel=0.01)
+    assert all(k == pytest.approx(1.12, rel=0.01) for k in a["per_case"].values())      # 0.7.5: one scale per case
     assert all(x.get("surge_scale") == a["scale"] for x in sz2["stages"] if x["section"] == 0)
-    assert any(x["name"].startswith("Surge line anchored") for x in sz2["trace"].steps)
+    assert any(x["name"].startswith("Surge line of the map") for x in sz2["trace"].steps)
+
+
+def test_surge_line_anchored_per_case_meets_each_vendor_surge_point(project):
+    """0.7.5 open item (c): each case runs on its own surge line. With vendor surge flows invented at different factors of the
+    generic curves per case (0.95 ... 1.25, as a MW / temperature dependence would give), the case's own surge line passes through
+    its vendor surge point (to 0.5 %), where one median scale would miss them by up to about 15 %."""
+    from compsuite.aero.performance import _limit_flow
+    from compsuite.casebook.convert import case_label
+    from compsuite.casebook.machine import build_machine, case_section_sizing, complete_cases, gas_of, section_sizing
+    from compsuite.core.units import bar_to_pa, c_to_k
+    p = project.model_copy(deep=True)
+    b = p.case_book.bundles[0]
+    b.mode = "vendor"
+    sz = build_machine(p, 0)
+    sub = section_sizing(sz, 0)
+    want = {}
+    for i, (c, s, oc) in enumerate(complete_cases(p.case_book, b, 0)):
+        g = gas_of(s.components)
+        T1, P1 = c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara)
+        nv = s.vendor.get("speed_rpm") or sz["speed_rpm"]
+        q = _limit_flow(g, sub, p.design_basis, T1, P1, nv / sz["speed_rpm"], sub["mass_flow_kg_s"], "surge") / g.density(T1, P1) * 3600
+        s.vendor.update({"surge_flow_m3_h": (0.95 + 0.1 * i) * q, "speed_rpm": nv})
+        want[case_label(c)] = (g, T1, P1, nv, s.vendor["surge_flow_m3_h"], oc.suction_temperature_c)
+    sz2 = build_machine(p, 0)
+    for lab, (g, T1, P1, nv, qv, t1) in want.items():
+        sc, how = case_section_sizing(sz2, 0, lab, g.mw(), t1)
+        assert "anchored" in how
+        q = _limit_flow(g, sc, p.design_basis, T1, P1, nv / sz2["speed_rpm"], sc["mass_flow_kg_s"], "surge") / g.density(T1, P1) * 3600
+        assert q == pytest.approx(qv, rel=5e-3)
+
+
+def test_surge_scale_fit_recovers_a_linear_law():
+    """Cases without a vendor surge flow: the least-squares line in molar mass and suction temperature recovers an exact law
+    k = 1.10 + 0.02 (M - 25) - 0.001 (T - 30), and is held inside the anchored range (no extrapolation)."""
+    from compsuite.casebook.machine import _fit_k, scale_for
+    pts = [(m, t, 1.10 + 0.02 * (m - 25) - 0.001 * (t - 30)) for m, t in ((22, 20), (25, 40), (28, 30), (24, 25), (27, 45), (26, 35))]
+    f = _fit_k(pts)
+    assert f["b"] == pytest.approx(0.02, abs=1e-9) and f["c"] == pytest.approx(-0.001, abs=1e-9)
+    sz = {"bundle": {"surge_anchor": [{"section_index": 0, "scale": 1.1, "per_case": {"A": 1.2}, "fit": f}]}}
+    assert scale_for(sz, 0, "A")[0] == 1.2
+    assert scale_for(sz, 0, "B", 26.0, 30.0)[0] == pytest.approx(1.12, abs=1e-9)
+    assert scale_for(sz, 0, "B", 60.0, 30.0)[0] == pytest.approx(f["hi"])               # held inside the anchored range
+    assert scale_for(sz, 1, "B", 26.0, 30.0) == (None, "")
+
+
+def test_vendor_comparison_table_tolerances_and_summary(project):
+    """0.7.5: every vendor value per case and section in one table with deviation, tolerance and status; hand-checked items."""
+    from types import SimpleNamespace
+    from compsuite.casebook.vendorcmp import item, rotor_items, section_items, summarise, tolerances
+    p = project.model_copy(deep=True)
+    tol = tolerances(p)
+    assert tol["gas_power"] == 4.0 and tol["discharge_t"] == 5.0
+    p.targets.vendor_tolerances = {"gas_power": 2.5}
+    assert tolerances(p)["gas_power"] == 2.5
+    x = item("discharge_t", 131.0, 125.0, tol)
+    assert x["diff"] == pytest.approx(6.0) and x["diff_unit"] == "K" and x["status"] == "attention"
+    sec = SimpleNamespace(vendor={"mass_flow_kg_h": 1000.0, "recycle_flow_kg_h": 400.0, "power_kw": 100.0}, inlet_flow_am3_h=500.0,
+                          discharge_temperature=257.0, temperature_unit="°F")
+    r = {"q_am3_h": 520.0, "net_flow_kg_h": 600.0, "mass_flow_kg_h": 1030.0, "recycle_kg_h": 430.0, "gas_power_kw": 103.0, "discharge_c": 127.0}
+    got = {x["key"]: x for x in section_items(r, sec, tol)}
+    assert got["net_mass_flow"]["vendor"] == 600.0 and got["net_mass_flow"]["diff"] == pytest.approx(0.0)
+    assert got["recycle"]["diff"] == pytest.approx(7.5) and got["recycle"]["status"] == "pass"
+    assert got["discharge_t"]["vendor"] == pytest.approx(125.0) and got["discharge_t"]["diff"] == pytest.approx(2.0)   # 257 °F = 125 °C
+    assert got["inlet_flow"]["diff"] == pytest.approx(4.0)
+    db = p.design_basis
+    con = SimpleNamespace(mcs_rpm=10500.0, trip_rpm=11800.0, critical_speeds_rpm=[4000.0, 900.0])
+    rot = {x["key"] + str(x["vendor"]): x for x in rotor_items(con, 10000.0, db, tol, [4300.0, 13000.0])}
+    assert rot["mcs10500.0"]["status"] == "pass" and rot["trip11800.0"]["diff"] == pytest.approx((11000 - 11800) / 11800 * 100)
+    assert rot["critical4000.0"]["diff"] == pytest.approx(7.5) and rot["critical900.0"]["status"] == "review"
+    sm = summarise(list(got.values()))
+    assert sm["within"] == 6 and sm["worst"]["item"] == "Inlet volume flow (machine)" and sm["worst"]["ratio"] == pytest.approx(4.0 / 5.0)
+
+
+def test_run_all_carries_the_vendor_comparison(run):
+    vc = run["vendor_comparison"]
+    assert vc["rows"] and {x["section"] for x in vc["rows"]} >= {"Stage 1", "Stage 2"}
+    assert vc["summary"]["compared"] == len(vc["rows"]) == run["summary"]["compared"]
+    assert {t["key"] for t in vc["tolerances"]} >= {"gas_power", "head", "discharge_t", "recycle", "critical", "mcs"}
+    assert all(r["case"] for r in vc["rows"] if r["section"] != "Rotor")
 
 
 def test_detailed_analysis_runs_every_section_and_worst_cases(project):
@@ -337,3 +419,30 @@ def test_detailed_analysis_runs_every_section_and_worst_cases(project):
     th = r["casings"][0]["thrust"]["impellers"]
     flows = {round(x["mass_flow_kg_s"], 6) for x in th}
     assert len(flows) == 2                                            # each section's impellers carry that section's flow
+
+
+def test_detailed_analysis_one_shaft_speed_and_worst_seal_case(project):
+    """0.7.5 open items (a) and (b): in the detailed analysis every case of the analysed section runs at its bundle's speed (one
+    shaft; a section that does not set it throttles), and the lateral analysis states which case its seal coefficients come
+    from - the one with the highest destabilising cross-coupling, never less than the design case's."""
+    from compsuite.casebook.convert import apply
+    from compsuite.core.workflow import run_project
+    q = project.model_copy(deep=True)
+    q.case_book.bundles[0].cases[1].sections[0].discharge_pressure *= 0.9     # stage 1 of Case B needs less: stage 2 sets the speed
+    p, _ = apply(q, 0, 0)
+    r = run_project(p, "fast")
+    rows = {x["case"]: x for x in r["bundle"]["operating"]["sections"][0]["rows"]}
+    led = 0
+    for op in r["operating_points"]:
+        row = rows.get(op["case"])
+        if row and row.get("speed_pct") and op.get("speed_frac"):
+            assert op["speed_frac"] * 100 == pytest.approx(row["speed_pct"], abs=0.11)
+            if not row["governs"] and row["own_speed_pct"] < row["speed_pct"] - 0.2:
+                led += 1
+                assert op["discharge_bara"] >= row["discharge_req_bara"] * 0.995 and any("one shaft" in n for n in op["notes"])
+    assert led >= 1                                                   # the fixture has cases set by the other section
+    sc = r["casings"][0]["lateral"]["seal_case"]
+    assert sc["text"] and sc["design"]["total_n_m"] > 0
+    if sc["case"]:
+        assert sc["worst"]["total_n_m"] > sc["design"]["total_n_m"]
+    assert r["bundle"]["vendor_rotor"]["rows"] is not None

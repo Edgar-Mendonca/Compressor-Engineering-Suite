@@ -259,20 +259,28 @@ def _distribute(n_total, heads):
     return out
 
 
-def _march(gas, m, sections, stages_per_section, D2, U2, db, a1):
+def _march(gas, m, sections, stages_per_section, D2, U2, db, a1, d2_stages=None):
+    """Stage-by-stage conditions of the sections. One tip diameter D2 (tip speed U2) for every impeller; or, with d2_stages
+    (one diameter per impeller of these sections, e.g. the vendor's), each impeller at its own U2,i = U2 D2,i / D2 with the
+    section head shared in proportion to U2,i^2 (the same head coefficient on every impeller of the section)."""
     stages, idx = [], 0
-    area = math.pi / 4 * D2**2
+    k0 = 0
     for si, (sec, n) in enumerate(zip(sections, stages_per_section)):
         T, P = sec["T_in"], sec["P_in"]
-        head_stage = sec["head"] / n
-        for _ in range(n):
+        per = bool(d2_stages) and len(d2_stages) >= k0 + n
+        ds = list(d2_stages[k0:k0 + n]) if per else [D2] * n
+        k0 += n
+        w = [d**2 for d in ds]
+        for j in range(n):
+            d2, u2 = ds[j], (U2 * ds[j] / D2 if per else U2)
+            head_stage = sec["head"] * w[j] / sum(w) if per else sec["head"] / n
             rho = gas.density(T, P)
             Q = m / rho
-            phi = Q / (area * U2)
-            eta = efficiency_correlation(phi, U2 / a1)
+            phi = Q / (math.pi / 4 * d2**2 * u2)
+            eta = efficiency_correlation(phi, u2 / a1)
             T2, P2 = _poly_step(gas, T, P, head_stage, eta)
-            stages.append({"index": idx, "section": si, "phi": phi, "psi": head_stage / U2**2, "eta": eta,
-                           "head": head_stage, "Q_in_m3_s": Q, "rho_in": rho, "rho_out": gas.density(T2, P2),
+            stages.append({"index": idx, "section": si, "phi": phi, "psi": head_stage / u2**2, "eta": eta,
+                           **({"D2_m": d2, "U2_m_s": u2} if per else {}), "head": head_stage, "Q_in_m3_s": Q, "rho_in": rho, "rho_out": gas.density(T2, P2),
                            "T_in_c": k_to_c(T), "T_out_c": k_to_c(T2), "P_in_bara": P / 1e5, "P_out_bara": P2 / 1e5,
                            "power_kw": m * head_stage / eta / 1e3, "mass_flow_kg_s": m})
             T, P, idx = T2, P2, idx + 1

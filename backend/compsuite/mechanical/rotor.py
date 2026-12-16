@@ -33,6 +33,33 @@ def coupling_estimate(torque: float) -> dict:
     return {"mass_kg": m, "outer_diameter_m": D, "ip_kgm2": ip, "it_kgm2": ip / 2 + m * 0.15**2 / 12}
 
 
+MIN_END_ZONE = 0.20      # m: shaft-end seal cartridge and its sleeve
+MIN_GAP = 0.30           # x D2: division wall / intercooler nozzle zone
+
+
+def _fit_span(span: float, L_j: float, L_bp: float, end_zone: float, pitches: list[float], gap: float, n_gaps: float, D2: float) -> dict:
+    """Axial layout fitted to a stated bearing span (e.g. the vendor's): the estimated seal zones shrink first (to 0.20 m), then
+    the gap between sections (to 0.3 D2), then the stage pitches in proportion; a longer span stretches every zone in
+    proportion. Returns the fitted zones and the factors used."""
+    fixed = L_j + 0.10 + L_bp
+    natural = fixed + 2 * end_zone + sum(pitches) + n_gaps * gap
+    need = natural - span
+    e, g, k = end_zone, gap, 1.0
+    if need > 0:
+        cut = min(need, 2 * max(end_zone - MIN_END_ZONE, 0.0))
+        e = end_zone - cut / 2
+        need -= cut
+        cut = min(need, n_gaps * max(gap - MIN_GAP * D2, 0.0))
+        g = gap - (cut / n_gaps if n_gaps else 0.0)
+        need -= cut
+        k = max((sum(pitches) - need) / sum(pitches), 0.3) if need > 0 else 1.0
+    elif need < 0:
+        f = (span - fixed) / (natural - fixed)
+        e, g, k = end_zone * f, gap * f, f
+    return {"end_zone": e, "gap": g, "pitches": [p * k for p in pitches], "pitch_factor": k, "natural_span": natural,
+            "end_zone_est": end_zone, "gap_est": gap}
+
+
 def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict], casing_power_w: float,
                 shaft_mat: dict, impeller_mat: dict) -> dict:
     sd = project.shaft
@@ -60,6 +87,8 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
         d_j = sd.journal_diameter_mm / 1e3 if sd.journal_diameter_mm else _round_up(0.75 * d_guess)
         L_j = project.bearings.length_to_diameter * d_j
         span = L_j + 0.10 + 2 * end_zone + sum(pitches) + section_gap + n_bp_len
+        if sd.bearing_span_mm:
+            span = sd.bearing_span_mm / 1e3
         if sd.shaft_diameter_at_impellers_mm:
             break
         # Slenderness sets the shaft, but never beyond a hub that still leaves an impeller
@@ -70,8 +99,13 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
         d_imp = d_new
     d_j = sd.journal_diameter_mm / 1e3 if sd.journal_diameter_mm else _round_up(0.75 * d_imp)
     d_seal = _round_up(0.95 * d_imp)
-    d_cpl = _round_up(max(d_torsion * 0.9, 0.6 * d_j))
+    d_cpl = sd.coupling_diameter_mm / 1e3 if sd.coupling_diameter_mm else _round_up(max(d_torsion * 0.9, 0.6 * d_j))
     L_j = project.bearings.length_to_diameter * d_j
+    gap_len = 0.5 * D2                      # division wall / intercooler nozzle zone between sections
+    fit = None
+    if sd.bearing_span_mm and not sd.sections_override:
+        fit = _fit_span(sd.bearing_span_mm / 1e3, L_j, n_bp_len, end_zone, pitches, gap_len, section_gap / (0.5 * D2) if D2 else 0, D2)
+        end_zone, pitches, gap_len = fit["end_zone"], fit["pitches"], fit["gap"]
 
     # --- thrust balance --------------------------------------------------------
     P_s = stages[0]["P_in_bara"] * 1e5
@@ -92,6 +126,9 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     btb = any(st.get("direction", 1) < 0 for st in stages)
     no_piston = btb and gross <= target          # back-to-back: no piston needed when the sections balance
     d_bp = d_imp if no_piston else max(d_bp, d_imp * 1.05)
+    d_bp_sized = d_bp
+    if sd.balance_piston_diameter_mm:            # stated (vendor datasheet / user): the residual thrust follows from it
+        d_bp = sd.balance_piston_diameter_mm / 1e3
     # The drum (or, without an enlarged piston, the shaft land at d_imp) carries dP on its annulus over the seal sleeve either way:
     # the same pressure difference that drives its leakage in the seal module.
     F_bp = max(dP, 0.0) * math.pi / 4 * (d_bp**2 - d_seal**2)
@@ -141,7 +178,7 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
         for n_, i in enumerate(order):
             st, prev = stages[i], stages[order[n_ - 1]] if n_ else None
             if prev is not None and st["section"] != prev["section"]:
-                add(0.5 * D2, d_imp, "Division wall" if st.get("direction", 1) != prev.get("direction", 1) else "Intercooler nozzle zone")
+                add(gap_len, d_imp, "Division wall" if st.get("direction", 1) != prev.get("direction", 1) else "Intercooler nozzle zone")
             z0 = add(pitches[i], d_imp, f"Impeller {st['index'] + 1}")
             imp_z[i] = z0 + pitches[i] / 2
         z_bp0 = add(n_bp_len, d_imp, "Balance piston")
@@ -177,20 +214,60 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
             masses.append(PointMass(label, zs, m_s, m_s * ((1.6 * d_seal) ** 2 + d_seal**2) / 8,
                                     m_s * (3 * ((1.6 * d_seal) ** 2 + d_seal**2) / 16 + 0.01) / 12, "sleeve"))
 
+    m_shaft = shaft_mat["density_kg_m3"] * sum(math.pi / 4 * (x.od**2 - x.id**2) * (x.z1 - x.z0) for x in sections)
+    m_cpl = sum(m.mass for m in masses if m.kind == "coupling")
+    m_rotor = m_shaft + sum(m.mass for m in masses) - m_cpl          # as a rotor weight is stated: without the coupling half
+    w_stated = project.bearings.rotor_weight_drawing_kg
     span = z_b2 - z_b1
+    if w_stated:
+        rec.sym(**{"m_{sh}": ("Shaft mass from the sections", "kg"), r"\Sigma m_a": ("Attached masses without the coupling half", "kg"),
+                   "m_r": ("Rotor mass without the coupling half", "kg"), "m_{stated}": ("Stated rotor weight", "kg")})
+        dev = (m_rotor / w_stated - 1) * 100
+        rec.step("Rotor mass against the stated weight", r"m_r = m_{sh} + \Sigma m_a",
+                 {"m_{sh}": (m_shaft, "kg"), r"\Sigma m_a": (m_rotor - m_shaft, "kg"), "m_{stated}": (w_stated, "kg")}, m_rotor, "kg", "m_r",
+                 note=f"{dev:+.1f} % against the stated {w_stated:.0f} kg (vendor datasheet or drawing); the coupling half is not part of a stated rotor weight",
+                 ui="Rotor mass")
+        if abs(dev) > 10:
+            rec.warn(f"Rotor mass {m_rotor:.0f} kg (without the coupling half) differs by {dev:+.0f} % from the stated {w_stated:.0f} kg: "
+                     "check the shaft diameters, bearing span and impeller masses")
     if span / d_imp > SLENDERNESS * 1.05:
         rec.warn(f"Bearing span / shaft diameter = {span / d_imp:.1f} exceeds {SLENDERNESS:.0f}: flexible rotor, check stability")
     if abs(residual) + swing > thrust_design + 1:
         rec.warn("Thrust swing exceeds thrust bearing capacity")
+    if sd.balance_piston_diameter_mm:
+        rec.assumptions.append(f"Balance-piston diameter {sd.balance_piston_diameter_mm:g} mm as entered (from the vendor datasheet when the case book "
+                               f"rates the vendor's machine) instead of {d_bp_sized * 1e3:.0f} mm sized for the target residual thrust")
+        if d_bp <= d_seal:
+            rec.warn(f"Balance-piston diameter {d_bp * 1e3:.0f} mm is not larger than the seal sleeve {d_seal * 1e3:.0f} mm: the piston carries no thrust")
     _steps(rec, sd, sizing, shaft_mat, impeller_mat, casing_power_w, omega, torque, tau_allow, d_torsion, d_imp, d_j, d_seal, D2,
            span, z_b1, z_b2, P_s, P_bp, gross, target, d_bp, F_bp, residual, swing, thrust_design, pad_area, d_in, d_collar,
            project.bearings.thrust_allowable_unit_load_mpa, n_bp_len, masses)
+    if fit:
+        rec.sym(**{"L_{s,est}": ("Bearing span from the estimated zones", "m"), "L_{e,est}": ("Estimated seal zone length", "m"),
+                   "L_e": ("Seal zone length", "m"), "k_p": ("Stage pitch factor", "-")})
+        rec.assumptions.append(f"Bearing span {sd.bearing_span_mm:g} mm as entered (from the vendor datasheet when the case book rates the vendor's "
+                               f"machine) instead of {fit['natural_span'] * 1e3:.0f} mm from the estimated zones: seal zones "
+                               f"{fit['end_zone_est'] * 1e3:.0f} -> {fit['end_zone'] * 1e3:.0f} mm, stage pitches x {fit['pitch_factor']:.2f}")
+        rec.step("Bearing span", "L_s = L_{s,stated}", {}, span * 1e3, "mm", "L_s", ui="Bearing span",
+                 note=f"As entered: from the vendor datasheet when the case book rates the vendor's machine (estimate {fit['natural_span'] * 1e3:.0f} mm)")
+        rec.step("Seal zone length", r"L_e = \max(0.20\ \mathrm{m},\ L_{e,est} - \tfrac{1}{2}(L_{s,est} - L_s))",
+                 {"L_{e,est}": (fit["end_zone_est"], "m"), "L_{s,est}": (fit["natural_span"], "m"), "L_s": (span, "m")}, fit["end_zone"] * 1e3, "mm", "L_e",
+                 note="The layout is fitted to the stated span: seal zones first, then the gap between sections, then the stage pitches")
+        rec.step("Stage pitch factor", "k_p = L_{pitch,fitted} / L_{pitch,est}", {}, fit["pitch_factor"], "-", "k_p",
+                 note="1 = the estimated stage pitches fit inside the stated span")
+        if fit["pitch_factor"] < 0.85:
+            rec.warn(f"The stated bearing span {sd.bearing_span_mm:g} mm leaves {fit['pitch_factor'] * 100:.0f} % of the estimated stage pitch: "
+                     "check the impeller axial widths")
+    if sd.coupling_diameter_mm:
+        rec.assumptions.append(f"Shaft diameter at the coupling {sd.coupling_diameter_mm:g} mm as entered (from the vendor datasheet when the case "
+                               "book rates the vendor's machine)")
     seal_locs = [(s.label, 0.5 * (s.z0 + s.z1), s.od) for s in sections if "Seal" in s.label or "Impeller" in s.label
                  or "Balance" in s.label]
     return {
         "sections": [{"z0_m": s.z0, "z1_m": s.z1, "od_m": s.od, "id_m": s.id, "label": s.label} for s in sections],
         "masses": [{"label": m.label, "kind": m.kind, "z_m": m.z, "mass_kg": m.mass, "ip_kgm2": m.ip, "it_kgm2": m.it}
                    for m in masses],
+        "mass_without_coupling_kg": m_rotor, "shaft_mass_kg": m_shaft, "rotor_weight_stated_kg": w_stated,
         "bearing_z_m": [z_b1, z_b2], "bearing_span_m": span, "span_to_diameter": span / d_imp,
         "shaft_diameter_impellers_m": d_imp, "journal_diameter_m": d_j, "journal_length_m": L_j,
         "seal_diameter_m": d_seal, "coupling_diameter_m": d_cpl, "coupling_hub_z_m": 0.06,
@@ -237,7 +314,11 @@ def _steps(rec, sd, sizing, shaft_mat, imp_mat, P, omega, T, tau_a, d_t, d, d_j,
     rec.step("Gross impeller thrust", r"F_g = \sum F_i", {}, F_g / 1e3, "kN", "F_g", row=0,
              note="Sum of the impeller thrusts from the impeller design", ui="Gross kN")
     dp = P_d - P_s
-    if F_g > F_t and dp > 0 and d_bp > d * 1.05 + 1e-12:
+    if sd.balance_piston_diameter_mm:
+        rec.step("Balance piston diameter", r"d_{bp} = d_{bp,stated}", {}, d_bp * 1e3, "mm", "d_{bp}",
+                 note="As entered: from the vendor datasheet when the case book rates the vendor's machine; the residual thrust follows",
+                 ui="Balance piston")
+    elif F_g > F_t and dp > 0 and d_bp > d * 1.05 + 1e-12:
         rec.step("Balance piston diameter", r"d_{bp} = \sqrt{\frac{4\,(F_g - F_t)}{\pi\,\Delta p} + d_s^2}",
                  {"F_g": (F_g, "N"), "F_t": (F_t, "N"), r"\Delta p": (dp, "Pa"), "d_s": (d_s, "m")}, d_bp * 1e3, "mm", "d_{bp}",
                  note="Piston sized so that the target thrust remains toward the coupling end", ui="Balance piston")

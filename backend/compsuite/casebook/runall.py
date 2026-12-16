@@ -9,24 +9,23 @@ from __future__ import annotations
 
 import math
 
+from scipy.optimize import brentq
+
 from compsuite.aero.performance import _limit_flow, operating_point, performance_map, stack
-from compsuite.casebook.convert import case_label, effective, missing, mw_of
-from compsuite.casebook.machine import (build_machine, complete_cases, construction_checks, control_margin, gas_of, recycle_arrangement,
-                                        section_sizing)
+from compsuite.casebook.convert import case_label, effective, missing, mw_of, to_c
+from compsuite.casebook.vendorcmp import BY_KEY, bundle_case_items, item, rotor_items, section_items, summarise, tolerances
+from compsuite.casebook.machine import (build_machine, case_section_sizing, complete_cases, construction_checks, control_margin, gas_of,
+                                        recycle_arrangement, section_sizing)
 from compsuite.compression.process import mass_flow
 from compsuite.core.model import Project
 from compsuite.core.units import bar_to_pa, c_to_k, k_to_c
 from compsuite.thermo.pseudo import register
 
-# vendor key, our key, label, unit, kind ("pct" = relative difference, "pts" = difference in points), attention limit
-COMPARE = [("power_kw", "power_kw", "Shaft power", "kW", "pct", 4.0),
-           ("head_kj_kg", "head_kj_kg", "Polytropic head", "kJ/kg", "pct", 5.0),
-           ("eta_p_pct", "eta_p_pct", "Polytropic efficiency", "%", "pts", 3.0),
-           ("speed_rpm", "speed_rpm", "Speed", "rpm", "pct", 5.0),
-           ("surge_flow_m3_h", "surge_flow_am3_h", "Surge flow", "Am³/h", "pct", 10.0),
-           ("turndown_pct", "turndown_pct", "Turndown", "%", "pts", 5.0),
-           ("recycle_flow_kg_h", "recycle_kg_h", "Recycle flow", "kg/h", "pct", 15.0),
-           ("mass_flow_kg_h", "mass_flow_kg_h", "Machine mass flow", "kg/h", "pct", 5.0)]
+# (vendor key, our key, label, unit, kind, limit) for the Performance datasheet's vendor-column checks; limits from vendorcmp
+COMPARE = [(vk, ok, BY_KEY[t][1], BY_KEY[t][2], "pts" if BY_KEY[t][3] == "pts" else "pct", BY_KEY[t][4]) for vk, ok, t in (
+    ("power_kw", "power_kw", "shaft_power"), ("head_kj_kg", "head_kj_kg", "head"), ("eta_p_pct", "eta_p_pct", "eta_p"),
+    ("speed_rpm", "speed_rpm", "speed"), ("surge_flow_m3_h", "surge_flow_am3_h", "surge_flow"), ("turndown_pct", "turndown_pct", "turndown"),
+    ("recycle_flow_kg_h", "recycle_kg_h", "recycle"), ("mass_flow_kg_h", "mass_flow_kg_h", "machine_mass_flow"))]
 SURGE_CONTROL = 0.10      # default anti-surge control line (design basis surge_control_margin)
 
 
@@ -34,17 +33,18 @@ def _f(v):
     return v if v is not None and isinstance(v, (int, float)) and math.isfinite(v) else None
 
 
-def compare(ours: dict, vendor: dict) -> list[dict]:
-    """Our result against each vendor value given: difference and a status word (pass within the limit, else attention)."""
-    out = []
-    for vk, ok, label, unit, kind, lim in COMPARE:
-        v, o = _f(vendor.get(vk)), _f(ours.get(ok))
-        if v is None:
-            continue
-        d = None if o is None else ((o - v) / v * 100 if kind == "pct" and v else o - v)
-        out.append({"item": label, "unit": unit, "ours": o, "vendor": v, "diff": d, "diff_unit": "%" if kind == "pct" else "points",
-                    "limit": lim, "status": "review" if d is None else ("pass" if abs(d) <= lim else "attention")})
-    return out
+def _n(v) -> str:
+    return "-" if v is None else f"{v:,.0f}"
+
+
+def compare(ours: dict, vendor: dict, tol: dict | None = None) -> list[dict]:
+    """Our result (a runall row) against the vendor values of a section (vendorcmp.TOLERANCES, default tolerances unless given)."""
+    from types import SimpleNamespace
+    tol = tol or {k: t[4] for k, t in BY_KEY.items()}
+    sec = SimpleNamespace(vendor=vendor, inlet_flow_am3_h=None, discharge_temperature=None, temperature_unit="°C")
+    out = section_items(ours, sec, tol)
+    sp = item("speed", ours.get("speed_rpm"), vendor.get("speed_rpm"), tol)
+    return out + ([sp] if sp else [])
 
 
 def _solve(gas, sizing, pc, oc, db, control: float | None, m_min: float | None = None) -> tuple[dict, float | None]:
@@ -100,7 +100,7 @@ def _row(c, s, oc, gas, op, rc, db) -> dict:
     sp, m, sm, gp, q = (_f(op.get(k)) for k in ("speed_frac", "mass_flow_kg_s", "surge_margin", "power_kw", "q_am3_h"))
     r = {"case": oc.name, "name": c.name, "group": c.group, "mw": gas.mw(), "mw_datasheet": s.mw, **_suction_props(gas, oc),
          "k1_datasheet": s.k1, "z1_datasheet": s.z1, "gas_note": oc.gas_note, "suction_bara": oc.suction_pressure_bara,
-         "suction_c": oc.suction_temperature_c, "discharge_req_bara": oc.discharge_pressure_bara, "discharge_c_datasheet": s.discharge_temperature,
+         "suction_c": oc.suction_temperature_c, "discharge_req_bara": oc.discharge_pressure_bara, "discharge_c_datasheet": to_c(s.discharge_temperature, s.temperature_unit),
          "vendor": dict(s.vendor), "feasible": bool(op.get("feasible")), "notes": list(op.get("notes", [])), "speed_rpm": _f(op.get("speed_rpm")),
          "speed_pct": sp * 100 if sp else None, "eta_p_pct": (_f(op.get("eta_p")) or 0) * 100 or None, "head_kj_kg": _f(op.get("head_kj_kg")),
          "gas_power_kw": gp, "power_kw": gp * (1 + db.mechanical_loss_fraction) if gp else None, "discharge_bara": _f(op.get("discharge_bara")),
@@ -131,7 +131,7 @@ def _couple(per: dict, blank: list, db, b, arr: str) -> dict:
                 for si, v in per.items():
                     m_net = v[5].get("net_flow_kg_s")
                     if m_net:
-                        v[5], v[6] = _solve(v[3], blank[si]["_sub"], v[4], v[2], db, v[7][0], m_net + shared)
+                        v[5], v[6] = _solve(v[3], v[8], v[4], v[2], db, v[7][0], m_net + shared)
                 own = {si: _f(v[5].get("speed_frac")) for si, v in per.items()}
         sp = [x for x in own.values() if x]
         s_b = max(sp) if sp else None
@@ -141,7 +141,7 @@ def _couple(per: dict, blank: list, db, b, arr: str) -> dict:
             x = own.get(si)
             if s_b and x and x < s_b - 2e-3 and len(per) > 1:
                 m_net = v[5].get("net_flow_kg_s")
-                m_op = _at_speed(v[3], blank[si]["_sub"], db, v[2], s_b, v[7][0], (m_net + shared) if (m_net and shared) else None)
+                m_op = _at_speed(v[3], v[8], db, v[2], s_b, v[7][0], (m_net + shared) if (m_net and shared) else None)
                 if m_op.get("speed_frac"):
                     m_op["notes"] = [f"Runs at the bundle speed {s_b * 100:.1f} % set by {b.section_names[gov]} (alone it would need {x * 100:.1f} %)"] + m_op["notes"]
                     if arr == "overall" and (m_op.get("recycle_kg_h") or 0) / 3600 > shared * 1.001 + 1e-6:
@@ -153,8 +153,55 @@ def _couple(per: dict, blank: list, db, b, arr: str) -> dict:
         for si, v in per.items():          # start again from each section alone, now with the larger shared recycle
             m_net = v[5].get("net_flow_kg_s")
             if m_net:
-                v[5], v[6] = _solve(v[3], blank[si]["_sub"], v[4], v[2], db, v[7][0], m_net + shared)
+                v[5], v[6] = _solve(v[3], v[8], v[4], v[2], db, v[7][0], m_net + shared)
         own = {si: _f(v[5].get("speed_frac")) for si, v in per.items()}
+    # A section run at the bundle speed on its anti-surge control line can fall short of its discharge pressure: with the speed
+    # its surge flow (and so its control-line flow) can rise faster than its head along the line, e.g. when a later impeller of
+    # the section becomes the one that limits. One shaft cannot run slower for it: the bundle speed is raised until the section
+    # meets its pressure (root search on the speed), and every section runs again at that speed.
+    if s_b and len(per) > 1:
+        def m_min(v):
+            m_net = v[5].get("net_flow_kg_s")
+            return (m_net + shared) if (m_net and shared) else None
+
+        def short(v, s):
+            o = _at_speed(v[3], v[8], db, v[2], s, v[7][0], m_min(v))
+            return (o.get("discharge_bara") or 0.0) - v[2].discharge_pressure_bara, o
+        for _ in range(3):
+            low = [si for si, v in per.items() if own.get(si) and v[5].get("speed_frac")
+                   and (v[5].get("discharge_bara") or 0.0) < v[2].discharge_pressure_bara * (1 - 1e-3)]
+            if not low:
+                break
+            si0 = low[0]
+            v0 = per[si0]
+            lo, hi = s_b, None            # first speed (steps of 0.5 %) at which the section makes its pressure, then a root search
+            for k in range(1, 61):
+                x = s_b + 0.005 * k
+                if x > 1.3:
+                    break
+                if short(v0, x)[0] >= 0:
+                    hi = x
+                    break
+                lo = x
+            if hi is None:
+                break
+            try:
+                s_new = brentq(lambda x: short(v0, x)[0], lo, hi, xtol=1e-4)
+            except ValueError:
+                break
+            p_had = v0[5].get("discharge_bara")
+            old = b.section_names[gov] if gov is not None else "another section"
+            s_old, s_b, gov = s_b, s_new, si0
+            for si, v in per.items():
+                o = _at_speed(v[3], v[8], db, v[2], s_b, v[7][0], m_min(v))
+                if not o.get("speed_frac"):
+                    continue
+                x = own.get(si)
+                o["notes"] = ([f"Sets the bundle speed {s_b * 100:.1f} %: at {s_old * 100:.1f} % (set by {old}) it reached only {p_had:.2f} bara on its "
+                               f"anti-surge control line, {v[2].discharge_pressure_bara:.2f} bara required (alone, at its own control-line flow, it "
+                               f"would need {x * 100:.1f} %)"] if si == si0 else
+                              [f"Runs at the bundle speed {s_b * 100:.1f} % set by {b.section_names[gov]}" + (f" (alone it would need {x * 100:.1f} %)" if x else "")]) + o["notes"]
+                v[5], v[6] = o, o.get("recycle_kg_h", v[6])
     return {"speed": s_b, "governs": gov, "own": own}
 
 
@@ -178,6 +225,7 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
     p = project.model_copy(deep=True)
     db = p.design_basis
     bd = sizing["bundle"]
+    tol = tolerances(project)
     rows: dict[int, dict[int, tuple]] = {}   # by case object: names can repeat
     for si, sec in enumerate(blank):
         sub = section_sizing(sizing, si)
@@ -194,8 +242,10 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
             pc = p.model_copy(deep=True)
             pc.cases = [oc_d]
             ctl = control_margin(db, b, c, si)
-            op, rc = _solve(gas, sub, pc, oc_d, db, ctl[0])
-            rows.setdefault(id(c), {})[si] = [c, s, oc_d, gas, pc, op, rc, ctl]
+            # the case's own surge line on a vendor-anchored machine (machine.scale_for), else the section as sized
+            sub_c, how = case_section_sizing(sizing, si, case_label(c), gas.mw(), oc.suction_temperature_c)
+            op, rc = _solve(gas, sub_c, pc, oc_d, db, ctl[0])
+            rows.setdefault(id(c), {})[si] = [c, s, oc_d, gas, pc, op, rc, ctl, sub_c, how]
     summary = {"bundle": b.name, "bundle_index": bi, "machine": {k: v for k, v in sizing.items() if k in ("configuration", "speed_rpm", "n_stages",
                "stages_per_section", "impeller_diameter_m", "tip_speed_m_s", "shaft_power_kw")} | {"bundle": bd, "warnings": list(sizing["trace"].warnings)}, "cases": []}
     arr, arr_why = recycle_arrangement(b)
@@ -205,18 +255,19 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
         coupled = _couple(per, blank, db, b, arr_c)
         s_b, gov = coupled["speed"], coupled["governs"]
         tot, ok = 0.0, True
-        for si, (c, s, oc, gas, pc, op, rc, ctl) in per.items():
+        for si, (c, s, oc, gas, pc, op, rc, ctl, sub_c, how) in per.items():
             own = coupled["own"].get(si)
             r = _row(c, s, oc, gas, op, rc, db)
             r["control_from"] = ctl[1]
+            r["surge_line"] = how or None
             r["recycle_arrangement"] = arr_c
             r["is_design"] = case_label(c) == bd["design_case"]
             r["governs"] = si == gov
             r["own_speed_pct"] = own * 100 if own else None
-            r["compare"] = compare(r, s.vendor)
+            r["compare"] = section_items(r, s, tol)
             if with_maps and r["speed_rpm"]:
                 try:
-                    mp = performance_map(gas, blank[si]["_sub"], pc, n_points=n_points)
+                    mp = performance_map(gas, sub_c, pc, n_points=n_points)
                     r["map"] = {"lines": mp["lines"], "surge_line": mp["surge_line"], "stonewall_line": mp["stonewall_line"]}
                 except Exception as e:  # noqa: BLE001
                     r["notes"].append(f"Map not drawn: {e}")
@@ -229,6 +280,8 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
                                  "speed_pct": s_b * 100 if s_b else None, "governing_section": b.section_names[gov] if gov is not None else None,
                                  "power_kw": tot, "feasible": ok, "sections": len(per),
                                  "recycle_kg_h": max((v[6] or 0 for v in per.values()), default=0) if arr_c == "overall" else sum(v[6] or 0 for v in per.values())})
+        bc = summary["cases"][-1]
+        bc["compare"] = bundle_case_items(bc, next(iter(per.values()))[1].vendor, tol)
     for sec in blank:
         sec.pop("_sub", None)
     return blank, summary
@@ -287,12 +340,58 @@ def run_all(project: Project, with_maps: bool = True, n_points: int = 9) -> dict
                 checks.append({"status": x["status"], "where": bu["bundle"], "case": "", "text": x["text"], "bundle_index": bu["bundle_index"]})
         for w in bu.get("machine", {}).get("warnings", []):
             checks.append({"status": "attention", "where": bu["bundle"], "case": "", "text": w, "bundle_index": bu["bundle_index"]})
-    return {"sections": sections, "bundles": bundles, "summary": summary, "checks": checks,
+    vc = vendor_comparison(project, sections, bundles)
+    for x in vc["rows"]:
+        if x["section"] in ("Bundle", "Rotor") and x["status"] != "pass":
+            checks.append({"status": x["status"], "where": x["bundle"], "case": x["case"], "bundle_index": x["bundle_index"],
+                           "text": f"{x['item']}: ours {_n(x['ours'])} vs vendor {_n(x['vendor'])} {x['unit']}"
+                                   + ("" if x["diff"] is None else f" ({x['diff']:+.1f} {x['diff_unit']}, limit ±{x['limit']:g})")})
+    summary["compared"], summary["within"] = vc["summary"]["compared"], vc["summary"]["within"]
+    for bu in bundles:
+        bv = next((x for x in vc["bundles"] if x["bundle_index"] == bu["bundle_index"]), None)
+        if bv:
+            bu["summary"]["compared"], bu["summary"]["within"] = bv["summary"]["compared"], bv["summary"]["within"]
+    return {"sections": sections, "bundles": bundles, "summary": summary, "checks": checks, "vendor_comparison": vc,
             "notes": ["Each bundle is one machine: all its sections on one shaft, sized or rated on the design case (highest vendor speed, else the rated, "
                       "design or guarantee case, else the first); every case runs on that machine with its own gas",
                       "One speed per case: the section that needs the highest speed sets it; the other sections throttle their excess pressure "
                       "or recycle", "Shaft power = gas power x (1 + mechanical loss fraction); vendor power is compared with shaft power",
                       "Generic stage curves: differences from the vendor of a few per cent are expected; use the comparison to question, not to reject"]}
+
+
+def vendor_comparison(project: Project, sections: list[dict], bundles: list[dict], criticals: dict | None = None) -> dict:
+    """Every comparison of the run in one flat table (bundle, section, case, quantity) with the tolerances, a summary over all
+    bundles and one per bundle. Section rows per case and section; "Bundle" rows per case (speed, shaft power); "Rotor" rows per
+    bundle (MCS, trip speed, and the critical speeds when `criticals` {bundle_index: [rpm]} comes from a detailed analysis)."""
+    tol = tolerances(project)
+    rows = []
+    for sec in sections:
+        for r in sec["cases"]:
+            for x in r.get("compare", []):
+                rows.append(dict(x, bundle=sec["bundle"], bundle_index=sec["bundle_index"], section=sec["section"], section_index=sec["section_index"],
+                                 case=r["case"], group=r.get("group", "")))
+    out_b = []
+    for bu in bundles:
+        bi = bu["bundle_index"]
+        b = project.case_book.bundles[bi]
+        for bc in bu.get("cases", []):
+            for x in bc.get("compare", []):
+                rows.append(dict(x, bundle=bu["bundle"], bundle_index=bi, section="Bundle", section_index=-1, case=bc["case"], group=""))
+        crit = (criticals or {}).get(bi)
+        for x in rotor_items(b.construction, (bu.get("machine") or {}).get("speed_rpm"), project.design_basis, tol, crit):
+            rows.append(dict(x, bundle=bu["bundle"], bundle_index=bi, section="Rotor", section_index=-2, case="", group=""))
+        mine = [x for x in rows if x["bundle_index"] == bi]
+        out_b.append({"bundle": bu["bundle"], "bundle_index": bi, "summary": summarise(mine),
+                      "criticals_compared": crit is not None, "surge_anchor": ((bu.get("machine") or {}).get("bundle") or {}).get("surge_anchor") or []})
+    return {"rows": rows, "summary": summarise(rows), "bundles": out_b,
+            "tolerances": [{"key": k, "item": t[1], "unit": t[2], "kind": t[3], "default": t[4], "limit": tol[k], "basis": t[5]} for k, t in BY_KEY.items()],
+            "notes": ["Deviation = CentriForge minus vendor, in per cent of the vendor value (K for temperature, points for efficiency and turndown)",
+                      "Vendor gas power is compared with our gas power; the vendor's train power with the sum of our sections' shaft power "
+                      "(gas power x (1 + mechanical loss)); train power may include gear and coupling losses we do not model",
+                      "Machine flows include the anti-surge recycle; the net mass flow is the vendor's machine flow less its recycle",
+                      "Inlet volume flow and discharge temperature are compared with the datasheet lines of the case",
+                      "Tolerances are comparison limits (differences worth asking the vendor about), not acceptance criteria; "
+                      "they can be changed per project"]}
 
 
 def mw_check(project: Project) -> list[str]:  # small helper for the datasheet

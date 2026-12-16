@@ -582,6 +582,9 @@ def between_bearing(project, res: dict, geo: dict) -> dict:
     if bp:
         rs = bp["od"] / 2
         R = max((bp_s.get("diameter_mm") or ro.get("balance_piston_diameter_m", 0) * 1e3) / 2, rs + max(BP_WALL * bp["od"], 6.0))
+        # a drum larger than the next eye seal (e.g. a stated vendor diameter) starts behind that seal's lip, not inside it
+        z_bp0 = max([bp["z0"]] + [q.poly.bounds[2] + 1.0 for q in sta if q.poly.bounds[0] < bp["z0"] < q.poly.bounds[2] and q.poly.bounds[1] < R])
+        bp = {**bp, "z0": min(z_bp0, bp["z1"] - 10.0)}
         drum = Part("bp-drum", "Balance piston", "rotating", box(bp["z0"], rs, bp["z1"], R), shaft_mat, features={"fit": fit(bp["od"]), "d": 2 * R},
                     views=("section", "rotor", "assembly"))
         rot.append(drum)

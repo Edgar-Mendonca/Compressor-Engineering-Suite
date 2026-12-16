@@ -86,3 +86,48 @@ def worst_seals(seal_analysis, gas, sub: dict, impellers: list[dict], project, r
             worst.update(balance_piston_pct=bp, bp_case=s["case"])
         worst["cases"] += 1
     return worst
+
+
+def destabilising(stages: list[dict], impellers: list[dict], seals: dict, rotor: dict, project, n_rated: float) -> dict:
+    """The destabilising cross-coupling a case puts on the rotor, for choosing the case the lateral analysis uses:
+    Q_A = sum of the API 617 anticipated cross-coupling of every impeller (power, tip diameter, the narrower of impeller and
+    diffuser width, density ratio across it) plus the cross-coupled stiffness k of every labyrinth (eye seals and balance piston,
+    bulk-flow estimate at MCS, nominal clearance). Both act the same way on the log decrement of the first forward mode, so their
+    sum ranks the cases (N/m)."""
+    import math
+
+    from compsuite.rotordynamics.stability import anticipated_qa_kn_mm, seal_coefficient_table, seal_inventory
+    qa = 0.0
+    for st, imp in zip(stages, impellers):
+        hc = min(imp["b2_mm"], imp.get("diffuser_width_mm") or imp["b2_mm"])
+        qa += anticipated_qa_kn_mm(st["power_kw"], imp["D2_mm"], hc, n_rated, st["rho_out"], st["rho_in"]) * 1e6
+    w = n_rated * project.design_basis.max_continuous_speed_pct / 100 * math.pi / 30
+    try:
+        rows = seal_coefficient_table(seal_inventory(stages, impellers, seals, rotor, project.seals), w, 0.0, project.seals)
+    except (KeyError, ValueError, ZeroDivisionError):
+        rows = []
+    ks = sum(r["k"] for r in rows)
+    return {"qa_n_m": qa, "seal_k_n_m": ks, "total_n_m": qa + ks}
+
+
+def worst_lateral(seal_analysis, gas, sub: dict, impellers: list[dict], project, rotor: dict, sets: list[dict], base: dict) -> dict | None:
+    """Open item (b) of 0.7.4: the case of the bundle with the highest destabilising cross-coupling (destabilising()) with its
+    stage conditions and seals; None when no case is worse than the design case (base = its seal analysis)."""
+    n = sub["speed_rpm"]
+    d0 = destabilising(sub["stages"], impellers, base, rotor, project, n)
+    best = None
+    for s in sets:
+        if len(s["stages"]) != len(sub["stages"]):
+            continue
+        sc = dict(sub, stages=s["stages"], _section_gas=s["gases"], mass_flow_kg_s=s["mass_flow_kg_s"], speed_rpm=s["speed_rpm"] or n)
+        try:
+            se = seal_analysis(gas, sc, impellers, project, rotor)
+        except Exception:  # noqa: BLE001 - a case the seal model cannot evaluate is left out
+            continue
+        d = destabilising(s["stages"], impellers, se, rotor, project, n)
+        if best is None or d["total_n_m"] > best["measure"]["total_n_m"]:
+            best = {"case": s["case"], "stages": s["stages"], "seals": se, "measure": d}
+    if best is None or best["measure"]["total_n_m"] <= d0["total_n_m"] * 1.001:
+        return {"case": None, "design": d0, "worst": best and {"case": best["case"], **best["measure"]}} if best else None
+    best["design"] = d0
+    return best

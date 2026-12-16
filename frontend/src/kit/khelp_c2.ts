@@ -29,6 +29,7 @@ export const C2_HELP: Record<string, Topic> = {
     how: ["A component only passes with a verified record; without one it needs evidence (attention).", "Run again to apply."] },
   "c2-ma-weld": { t: "Weld overlay", what: "Whether a corrosion-resistant weld overlay is needed on wetted carbon-steel surfaces, its alloy, thickness and the process steps." },
   "c2-ma-sop": { t: "Settle-out and standstill", what: "Settle-out pressure (SOP), its water dew point, the dew-point trip setpoint and the longest pressurised standstill." },
+  "c2-ma-pd": { t: "Pressure, temperature & MDMT", what: "Assumptions of the casing checks: minimum ambient, design-temperature margin, relief margin, hydrotest factor and the blowdown model of the MDMT. Datasheet construction values take precedence.", how: ["MAWP ≥ highest discharge, settle-out and relief; hydrotest ≥ factor × MAWP × S(20 °C)/S(T).", "MDMT ≤ lowest of suction, ambient and the blowdown temperature from settle-out on the gas model."] },
   "c2-ma-cont": { t: "Contaminants", what: "Oxygen, chlorides, mercury, solids and the other contaminants of the gas against their limits." },
   "c2-ma-comp": { t: "Components", what: "Every component with its service (wet / dry, SSC domain), the material proposed, overlay, NACE status, hardness and temperature limits, corrosion rate and loss against the acceptance limits, and the verdict." },
   "c2-ma-xsec": { t: "Cross-section", what: "Schematic half-section of the casing; each part coloured by its verdict (or wet / dry). Click a part to select it." },

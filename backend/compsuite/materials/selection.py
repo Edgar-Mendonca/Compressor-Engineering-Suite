@@ -139,7 +139,7 @@ def _base_cs(kind: str, env: dict) -> tuple[str, list[str]]:
     mdmt, tmax = env["mdmt_c"], env["tmax_c"]
     key = "ASTM A352 LCB (Mod)" if kind == "casting" else "ASTM A350 LF2"
     why = []
-    if mdmt < get_material(key)["min_temp_c"]:
+    if mdmt < get_material(key)["min_temp_c"] - 0.5:
         key = "ASTM A350 LF3"
         why.append(f"MDMT {mdmt:.0f} °C below the -46 °C rating of LF2/LCB: 3.5Ni LF3 (fabricated) proposed")
     if tmax > get_material(key)["max_temp_c"]:
@@ -232,14 +232,14 @@ def select_component(name: str, cls: str, zone: str, kind: str, rows: list[dict]
     status, note = nace_status(key, env["domain"])
     if overlay:
         note = f"Wetted surface {OVERLAY} overlay (ISO 15156-3); base: {note}"
-    if m["min_temp_c"] > mdmt:
+    if m["min_temp_c"] > mdmt + 0.5:
         why.append(f"WARNING: {key} rated to {m['min_temp_c']:.0f} °C, above MDMT {mdmt:.0f} °C")
     designation = m.get("designation", key) + (f" + {ma.weld_overlay.alloy} WO" if overlay else "")
     return {"component": name, "component_class": cls, "zone": zone, "wet": env["wet"], "domain": f"D{env['domain']}",
             "proposed": key, "designation": designation, "overlay": overlay, "rationale": why,
             "alternatives": [a for a in alts if a != key], "nace": status, "nace_note": note,
             "max_hrc": m.get("sour_max_hrc"), "min_temp_c": m["min_temp_c"], "max_temp_c": m["max_temp_c"], "mdmt_c": mdmt,
-            "mdmt_ok": m["min_temp_c"] <= mdmt, "environment": env}
+            "mdmt_ok": m["min_temp_c"] <= mdmt + 0.5, "environment": env}
 
 
 def select_materials(rows: list[dict], ma, blade_t_mm: float | None = None) -> list[dict]:

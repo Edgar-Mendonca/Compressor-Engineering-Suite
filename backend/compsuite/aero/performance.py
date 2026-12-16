@@ -41,13 +41,14 @@ def stack(gas, sizing, db, m: float, T1: float, P1: float, speed_frac: float) ->
             P = P - bar_to_pa(db.intercooler_pressure_drop_bar)
             prev_section = st["section"]
         rho = gas.density(T, P)
-        phi = m / rho / (area * U2)
+        u2 = st["U2_m_s"] * speed_frac if "U2_m_s" in st else U2     # an impeller of its own diameter (vendor datasheet)
+        phi = m / rho / ((math.pi / 4 * st["D2_m"]**2 if "D2_m" in st else area) * u2)
         r = phi / st["phi"]
         r_min, r_max = min(r_min, r), max(r_max, r)
         rs_min = min(rs_min, r / st.get("surge_scale", 1.0))
         psi = st["psi"] * sc.psi_ratio(r)
         eta = st["eta"] * sc.eta_ratio(r)
-        head = psi * U2**2
+        head = psi * u2**2
         if head <= 0:
             return {"valid": False, "stonewall": True, "surge": False, "r_min": r_min, "r_max": r_max}
         T0, P0 = T, P
@@ -139,6 +140,13 @@ def _limit_flow(gas, sizing, db, T1, P1, s, m_d, kind):
         if f_lo >= 0:
             return lo
         f_hi = f(hi)
+        # A denser gas than the design gas (or a vendor-anchored surge line) can put the surge mass flow above the design flow at
+        # this speed: the bracket is widened (up to 3.4 x) instead of returning its end as the surge flow.
+        for _ in range(3):
+            if f_hi > 0 or not stack(gas, sizing, db, hi * 1.5, T1, P1, s).get("valid"):
+                break
+            lo, hi = hi, hi * 1.5
+            f_hi = f(hi)
         if f_hi <= 0:
             return hi
         return brentq(f, lo, hi, xtol=1e-4 * m_d)

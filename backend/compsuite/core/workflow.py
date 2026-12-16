@@ -133,7 +133,20 @@ def run_project(project, level: str = "full") -> dict:
             r = rows_si.get(c.name)
             shared = (r.get("mass_flow_kg_h") or 0) / 3600 if r and r.get("recycle_arrangement") == "overall" and r.get("recycle_kg_h") else None
             ctl.append((control_margin(project.design_basis, b_, bc, si_)[0] if bc else project.design_basis.surge_control_margin, shared))
-    ops = [operating_point(g, sizing, project, c, control=k, m_min=mm) for g, c, (k, mm) in zip(gases, project.cases, ctl)]
+    subs = [sizing] * len(project.cases)
+    if full is not None:
+        # each case on its own surge line (vendor-anchored bundle: machine.scale_for); one record of the operating points
+        from compsuite.casebook.machine import case_section_sizing
+        from compsuite.core.trace import record as _record
+        sizing.setdefault("_op_rec", _record("aero.performance", "Operating points"))
+        subs = []
+        for g, c in zip(gases, project.cases):
+            sc, _ = case_section_sizing(full, si_, c.name, g.mw(), c.suction_temperature_c)
+            sc["_op_rec"] = sizing["_op_rec"]
+            subs.append(sc)
+    ops = [operating_point(g, sz, project, c, control=k, m_min=mm) for g, sz, c, (k, mm) in zip(gases, subs, project.cases, ctl)]
+    if full is not None:
+        _bundle_speed(project, full, b_secs, si_, gases, subs, ops, ctl)
     for c, op in zip(project.cases, ops):
         if c.gas_note:
             op.setdefault("notes", []).insert(0, c.gas_note[0].upper() + c.gas_note[1:])
@@ -215,12 +228,15 @@ def run_project(project, level: str = "full") -> dict:
         if not simple:      # overhung / integrally geared: only the layout here; their own rotors are analysed after the geometry
             casings.append({"stages": idxs, "impellers": imps, "rotor": rotor})
             continue
-        casings.append(analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, speed, level))
+        casings.append(analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, speed, level,
+                                     case_sets=b_sets if (b_sets and len(sizing["casings"]) == 1) else None))
     res["casings"] = casings
     if simple:
         _bundle_checks(res, project, full, casings)
-    res["material_assessment"] = material_assessment(gas, env or sizing, project,
-                                                     [i for c in casings for i in c["impellers"]["impellers"]])
+    con = book.bundles[full["bundle"]["index"]].construction if full is not None else None
+    proj_ma, stated = _stated_materials(project, con)
+    res["material_assessment"] = material_assessment(gas, env or sizing, proj_ma,
+                                                     [i for c in casings for i in c["impellers"]["impellers"]], stated=stated)
     if env is not None:
         res["material_assessment"]["trace"].assumptions.append(
             f"Bundle: at every stage the highest pressure and temperature of any of the {env['_envelope']['cases']} cases (hottest "
@@ -268,7 +284,8 @@ def run_project(project, level: str = "full") -> dict:
     if full is not None:
         from compsuite.casebook.machine import construction_checks
         res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], res.pop("_crit"), None,
-                                                      res["geometry"]["casing"]["design_pressure_bara"])
+                                                      res["geometry"]["casing"]["design_pressure_bara"],
+                                                      cas0["rotor"].get("mass_without_coupling_kg"))
 
     # Step 13b: CFD-lite of every impeller (full level only) for the checklist and the dashboard.
     if level == "full":
@@ -277,11 +294,108 @@ def run_project(project, level: str = "full") -> dict:
         res["cfdlite"] = project_screen(res, gas, project.geometry.diffuser_wall_roughness_um * 1e-6)
         res["cfdlite_elapsed_s"] = time.time() - t_cfd
 
+    # Step 13c: casing pressure / temperature / MDMT and sour-service checks over every case and section (0.7.5).
+    from compsuite.materials.service import sour_service
+    from compsuite.mechanical.pressure import pressure_design
+    p_rows = _pressure_rows(project, gases, cases, sizing, env, b_secs, gas)
+    sop_row = next((r for r in res["material_assessment"]["conditions"] if r["location"] == "SOP design"), None)
+    sop = {"P_bara": con.settle_out_pressure_bara if con is not None and con.settle_out_pressure_bara else
+           (sop_row["P_bara"] if sop_row else project.design_case().suction_pressure_bara),
+           "T_c": sop_row["T_c"] if sop_row else project.material_assessment.sop_temperature_c,
+           "gas": ((env or {}).get("_section_gas") or [gas])[0],
+           "source": "datasheet" if con is not None and con.settle_out_pressure_bara else
+           ("material assessment input" if project.material_assessment.sop_pressure_bara else "estimate: Ps + 0.45 (Pd - Ps) of the design case")}
+    res["pressure_design"] = pressure_design(project, res, p_rows, sop, con)
+    res["sour_service"] = sour_service(project, p_rows, sop, con, res["material_assessment"])
+
     # Step 14: verification.
     res["checklist"] = build_checklist(project, res)
     res["summary"] = summary(res)
     res["elapsed_s"] = time.time() - t0
     return res
+
+
+def _bundle_speed(project, full, b_secs, si, gases, subs, ops, ctl) -> None:
+    """Open item (a) of 0.7.4: on one shaft every section of the bundle runs at the bundle's speed for the case (set by the section
+    that needs the most, runall._couple). The operating points of the section analysed here are solved alone first; a case whose
+    bundle speed differs (another section sets it, or this one needs more on its control line) is run again at the bundle speed:
+    the excess pressure is throttled at the discharge and the recycle follows the control line at that speed (runall._at_speed)."""
+    from compsuite.aero.performance import _op_steps
+    from compsuite.casebook.runall import _at_speed
+    rows = {r["case"]: r for r in b_secs[si]["cases"]} if b_secs and si < len(b_secs) else {}
+    for i, (g, sz, c, (k, mm)) in enumerate(zip(gases, subs, project.cases, ctl)):
+        r = rows.get(c.name)
+        if not r or not r.get("speed_pct") or not ops[i].get("speed_frac"):
+            continue
+        s_b = r["speed_pct"] / 100
+        if abs(s_b - ops[i]["speed_frac"]) < 1e-3:
+            continue
+        o = _at_speed(g, sz, project.design_basis, c, s_b, k, mm)
+        if not o.get("speed_frac"):
+            continue
+        gov = next((x for x in b_secs if any(y["case"] == c.name and y.get("governs") for y in x["cases"])), None)
+        who = gov["section"] if gov else "the bundle"
+        o["case"] = c.name
+        o["notes"] = [f"Bundle speed {s_b * 100:.1f} % set by {who} (one shaft); alone this section would run at {ops[i]['speed_frac'] * 100:.1f} %"] + o["notes"]
+        rho = g.density(c.suction_temperature_c + 273.15, c.suction_pressure_bara * 1e5)
+        _op_steps(sz, i, o, {"head": o["head_kj_kg"] * 1e3, "eta": o["eta_p"]}, o["mass_flow_kg_s"], o["surge_flow_am3_h"] * rho / 3600,
+                  c.discharge_pressure_bara * 1e5, f"Fixed by the bundle: {who} sets {s_b * 100:.1f} %")
+        st = next((x for x in sz["_op_rec"].steps if x["row"] == i and x["name"] == "Operating speed"), None)
+        if st:
+            st.update(formula=r"s = s_{bundle} = \max_j s_j", note=f"One shaft: the section needing the highest speed ({who}) sets it; "
+                      f"this section throttles {o.get('excess_bar', 0):.2f} bar at the discharge")
+        ops[i] = o
+
+
+def _stated_materials(project, con):
+    """The project as the material assessment sees it with the bundle's stated construction data (MDMT, settle-out pressure),
+    and the component -> database key of the materials the datasheet states (records start from them, not the proposal)."""
+    if con is None:
+        return project, {}
+    from compsuite.materials.database import find_material
+    upd = {}
+    if con.mdmt_c is not None:
+        upd["mdmt_c"] = con.mdmt_c
+    if con.settle_out_pressure_bara and project.material_assessment.sop_pressure_bara is None:
+        upd["sop_pressure_bara"] = con.settle_out_pressure_bara
+    proj = project.model_copy(update={"material_assessment": project.material_assessment.model_copy(update=upd)}) if upd else project
+    stated = {}
+    for comps, txt in ((("Casing", "Inlet cover", "Discharge cover"), con.casing_material), (("First impeller", "Other impellers"), con.impeller_material),
+                       (("Shaft",), con.shaft_material), (("Diaphragms",), con.diaphragm_material), (("Balance drum",), con.balance_piston_material)):
+        k = find_material(txt) if txt else None
+        if k:
+            stated.update({c: k for c in comps})
+    return proj, stated
+
+
+def _pressure_rows(project, gases, cases, sizing, env, b_secs, gas) -> list[dict]:
+    """Suction / discharge pressure and temperature with the gas of every case and section, plus the stages of the design case
+    (or of the all-case envelope of a bundle): the basis of the pressure, temperature and sour checks."""
+    rows = []
+    if b_secs:
+        for x in b_secs:
+            for r in x["cases"]:
+                P = max(r.get("discharge_bara") or 0.0, r.get("discharge_req_bara") or 0.0)
+                if P:
+                    rows.append({"case": r["case"], "section": x["section"], "P_in_bara": r.get("suction_bara"), "T_in_c": r.get("suction_c"),
+                                 "P_out_bara": P, "T_out_c": r.get("discharge_c"), "gas": r.get("_gas")})
+    else:
+        single = sizing["n_sections"] == 1
+        for c, g, out in zip(project.cases, gases, cases):
+            d = out["discharge"]
+            T2 = ((d["T"] if isinstance(d, dict) else d.T) - 273.15) if single else None
+            rows.append({"case": c.name, "section": "", "casing": len(sizing.get("casings") or [0]) - 1,
+                         "P_in_bara": c.suction_pressure_bara, "T_in_c": c.suction_temperature_c,
+                         "P_out_bara": c.discharge_pressure_bara, "T_out_c": T2, "gas": g})
+    src = env or sizing
+    sec_gas = src.get("_section_gas")
+    cas_of = {i: ci for ci, idxs in enumerate(sizing.get("casings") or []) for i in idxs}
+    for st in src["stages"]:
+        rows.append({"case": f"Stage {st['index'] + 1} ({'all-case envelope' if env else 'design case'})", "section": "",
+                     "casing": cas_of.get(st["index"], 0),
+                     "P_in_bara": st["P_in_bara"], "T_in_c": st["T_in_c"], "P_out_bara": st["P_out_bara"], "T_out_c": st["T_out_c"],
+                     "gas": sec_gas[min(st.get("section", 0), len(sec_gas) - 1)] if sec_gas else gas})
+    return rows
 
 
 def _bundle_checks(res, project, full, casings) -> None:
@@ -291,12 +405,21 @@ def _bundle_checks(res, project, full, casings) -> None:
     lat = casings[0]["lateral"]
     crit = [c["speed_rpm"] for bc in (lat.get("bearing_cases") or [])[:1] for u in bc.get("unbalance") or [] for c in u.get("criticals", []) if c.get("speed_rpm")]
     res["_crit"] = crit
-    res["bundle"]["checks"] = construction_checks(project.case_book.bundles[full["bundle"]["index"]], crit, None)
+    res["bundle"]["checks"] = construction_checks(project.case_book.bundles[full["bundle"]["index"]], crit, None,
+                                                  rotor_mass_kg=casings[0]["rotor"].get("mass_without_coupling_kg"))
+    from compsuite.casebook.vendorcmp import rotor_items, summarise, tolerances
+    b = project.case_book.bundles[full["bundle"]["index"]]
+    rows = rotor_items(b.construction, full["speed_rpm"], project.design_basis, tolerances(project), crit)
+    res["bundle"]["vendor_rotor"] = {"bundle_index": full["bundle"]["index"], "criticals_rpm": sorted({round(c) for c in crit}), "rows": rows,
+                                     "summary": summarise(rows) if rows else None,
+                                     "seal_case": casings[0]["lateral"].get("seal_case")}
 
 
-def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, speed, level, extra_loads=None, label=None) -> dict:
+def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, speed, level, extra_loads=None, label=None,
+                  case_sets=None) -> dict:
     """Bearings, shaft integrity, seals, lateral rotordynamics, impeller stress and thrust of one rotor running at `speed`.
-    `extra_loads` {bearing: (Fx, Fy) N} adds static loads to the rotor weight (gear mesh forces of a pinion, y up)."""
+    `extra_loads` {bearing: (Fx, Fy) N} adds static loads to the rotor weight (gear mesh forces of a pinion, y up).
+    `case_sets` (casebook.envelope.case_stage_sets, a bundle): the lateral analysis uses the worst destabilising case."""
     db = project.design_basis
     omega = speed * math.pi / 30
     sub = dict(sub, speed_rpm=speed)
@@ -328,8 +451,30 @@ def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, sp
     static = fe.static_deflection(model, omega)
     shaft = shaft_integrity(model, rotor, shaft_mat, project, [s["power_kw"] * 1e3 for s in stages], omega, static)
     seals = seal_analysis(gas, sub, imps["impellers"], project, rotor)
-    lateral = lateral_analysis(model, rotor, sub, project, seals["total_wachel_q_n_m"], bcases, stages, imps["impellers"], seals) \
-        if level == "full" else _lateral_fast(model, rotor, sub, project, seals["total_wachel_q_n_m"])
+    # Open item (b) of 0.7.4: a bundle analysed over all its cases feeds the lateral model (Level I cross-coupling, Level II seal
+    # coefficients) with the stage conditions and seals of the case with the highest destabilising cross-coupling, when that case
+    # is worse than the design case; the case used is stated.
+    lat_stages, lat_seals, lat_case = stages, seals, None
+    if case_sets:
+        from compsuite.casebook.envelope import worst_lateral
+        wl = worst_lateral(seal_analysis, gas, sub, imps["impellers"], project, rotor, case_sets, seals)
+        if wl and wl.get("case"):
+            lat_stages, lat_seals = wl["stages"], wl["seals"]
+        lat_case = None if wl is None else {"case": wl.get("case"), "design": wl["design"],
+                                            "worst": wl["measure"] if wl.get("case") else wl.get("worst")}
+    lateral = lateral_analysis(model, rotor, sub, project, lat_seals["total_wachel_q_n_m"], bcases, lat_stages, imps["impellers"], lat_seals) \
+        if level == "full" else _lateral_fast(model, rotor, sub, project, lat_seals["total_wachel_q_n_m"])
+    if lat_case is not None:
+        lateral["seal_case"] = lat_case
+        tr = lateral.get("trace") or getattr(lateral.get("stability"), "get", lambda *_: None)("trace")
+        txt = (f"Stability and seal coefficients from the case {lat_case['case']} of the bundle: its destabilising cross-coupling "
+               f"(anticipated Q_A + labyrinth k) {lat_case['worst']['total_n_m'] / 1e6:.2f} MN/m exceeds the design case's "
+               f"{lat_case['design']['total_n_m'] / 1e6:.2f} MN/m") if lat_case["case"] else \
+              (f"Stability and seal coefficients from the design case: no case of the bundle has a higher destabilising cross-coupling "
+               f"(design {lat_case['design']['total_n_m'] / 1e6:.2f} MN/m)")
+        lat_case["text"] = txt
+        if tr is not None and hasattr(tr, "assumptions"):
+            tr.assumptions.append(txt)
     stress = impeller_stress(imps["impellers"], stages, imp_mat, lateral["speeds"], project.criteria)
     fea = impeller_fea(imps["impellers"], stages, imp_mat, lateral["speeds"], project.criteria) if level == "full" else None
     out = {"stages": [s["index"] for s in stages], "impellers": imps, "rotor": rotor, "bearings": tables, "bearing_rated": rated,

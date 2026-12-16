@@ -113,6 +113,22 @@ def apply_book(req: ApplyReq) -> dict:
     return {"project": p.model_dump(mode="json"), "notes": notes}
 
 
+class ConstructionReq(BaseModel):
+    project: dict[str, Any]
+    bundle: int = 0
+
+
+@router.post("/construction")
+def construction_rows(req: ConstructionReq) -> dict:
+    """What the analysis does with each construction item of a bundle (vendor mode): the input it replaces, the value written
+    there (materials mapped to the database) or why it is not used."""
+    from compsuite.casebook.construction import construction_use
+    p = Project.model_validate(req.project)
+    if not 0 <= req.bundle < len(p.case_book.bundles):
+        raise HTTPException(422, f"No bundle {req.bundle + 1} in the case book")
+    return {"rows": construction_use(p, req.bundle), "mode": p.case_book.bundles[req.bundle].mode}
+
+
 class RunAllReq(BaseModel):
     project: dict[str, Any]
     maps: bool = True

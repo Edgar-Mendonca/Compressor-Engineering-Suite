@@ -78,16 +78,54 @@ def tables():
 VENDOR = [("GAS POWER REQUIRED (kW)", (2100, 1650)), ("POLYTROPIC HEAD (N.m/kg)", (98000, 76000)), ("POLYTROPIC EFFICIENCY (%)", (80.5, 78.2)),
           ("SURGE FLOW RATE (m3/hr)", (6100, 1500)), ("TURNDOWN (%)", (25.0, 30.0)), ("TOLERANCE POWER (kW)", (2180, 1710))]
 BAROMETER = 1.008
-CONSTRUCTION = {  # two-column lines, as on a mechanical datasheet page (left, right)
-    "Main Bundle": [("FIRST CRITICAL 4200 RPM", "NO. VANES EA. IMPELLER 15/15/17/15/13/13/11"),
-                    ("SECOND CRITICAL 11800 RPM", "IMPELLER DIAMETER (MM) 340/330/320"),
-                    ("CASING SPLIT RADIAL", "DIA @ IMPELLERS (MM) 120 DIA @ COUPLING (MM) 95"),
-                    ("MAX. CASING CAPACITY (M3/h) 12000", ""),
-                    ("SUCTION - 1ST STAGE 12 inch # 300 RF TOP", ""), ("DISCHARGE - 2ND STAGE 8 inch # 600 RF TOP", "")],
-    "Small Bundle": [("FIRST CRITICAL 5100 RPM", "NO. VANES EA. IMPELLER 17/15/15/13/13/11/11/11"),
-                     ("CASING SPLIT RADIAL", "DIA @ IMPELLERS (MM) 220/215")],
+CONSTRUCTION = {  # two-column API-617-style form pages (left half, right half), one list per page; headings carry the component
+    "Main Bundle": [[("■ SPEEDS:", "■ IMPELLERS:"),
+                     ("MAX. CONT. 11550 RPM TRIP 12700 RPM", "NO. VANES EA. IMPELLER 15/15/17/15/13/13/11"),
+                     ("■ LATERAL CRITICAL SPEEDS (DAMPED)", "IMPELLER DIAMETER (MM) 340/330/320"),
+                     ("FIRST CRITICAL 4200 RPM", "MATERIAL ASTM A182 F6NM"),
+                     ("SECOND CRITICAL 11800 RPM", "■ SHAFT"),
+                     ("■ TORSIONAL CRITICAL SPEEDS:", "MATERIAL AISI 4140 (NOTE 4.2)"),
+                     ("FIRST CRITICAL 1350 RPM", "DIA @ IMPELLERS (MM) 120 DIA @ COUPLING (MM) 95"),
+                     ("SECOND CRITICAL 6100 RPM", "■ BALANCE PISTON:"),
+                     ("CASING SPLIT RADIAL", "MATERIAL 17-4PH AREA 0.02 (M2)"),
+                     ("■ CASING:", "DIAMETER (MM) 236"),
+                     ("", "NORMAL CLEARANCE (MM) 0.48 (DIAMETER)"),
+                     ("", "FLOW WITH NORMAL CLEARANCE (KG/H) 900"),
+                     ("MATERIAL ASTM A216 WCB (NOTE 4.1)", "■ LABYRINTHS:"),
+                     ("MAX. ALLOWABLE PRESS. 62 BARG", "INTERSTAGE"),
+                     ("TEST PRESS. (BARG): HELIUM 62 HYDRO 93 BARG", "TYPE SOLID TEETH MATERIAL AA 6082"),
+                     ("MAX. ALLOWABLE TEMPERATURE (°C) 175", "BALANCE PISTON"),
+                     ("MIN. DESIGN METAL TEMPERATURE (°C) -29", "TYPE ABRADABLE MATERIAL FILLED PTFE"),
+                     ("MAX. CASING CAPACITY (M3/h) 12000", "■ DIAPHRAGMS:"),
+                     ("● SYSTEM RELIEF VALVE SET PT. 58 BARG", "MATERIAL ASTM A216 WCB"),
+                     ("SUCTION - 1ST STAGE 12 inch # 300 RF TOP", ""), ("DISCHARGE - 2ND STAGE 8 inch # 600 RF TOP", "")],
+                    [("SHAFT SEALS:", ""),
+                     ("● SEAL TYPE DRY GAS SEAL (NOTE 5.1)", ""),
+                     ("BEARINGS AND BEARING HOUSINGS", ""),
+                     ("RADIAL", "THRUST"),
+                     ("■ TYPE TILTING PAD", "■ TYPE TAPERED LAND"),
+                     ("■ LENGTH (MM) 66 66", "■ UNIT LOADING (MAX Bar) 21.5"),
+                     ("■ SHAFT DIA. (MM) 105 105", "■ NO. PADS 6"),
+                     ("■ BASE MATERIAL STEEL", "■ PAD MATERIAL ○ STEEL BACKED ● COPPER BACKED"),
+                     ("■ BEARING SPAN 1650 MM", ""),
+                     ("", "■ WEIGHTS (KG):"),
+                     ("", "COMPR. 9800 DRIVER 14500 BASE 6200"),
+                     ("", "ROTORS: COMPR. 410 DRIVER 2900"),
+                     ("", "TOTAL SHIPPING WEIGHT 31800"),
+                     ("NOTES: 5.1 TANDEM DRY GAS SEAL WITH SEPARATION SEAL.", ""),
+                     ("WET SOUR GAS: H2S UP TO 1,500 PPM; CHLORIDES 35,000 PPM IN FREE WATER.", ""),
+                     ("ALL WETTED PARTS TO NACE MR0175 / ISO 15156.", ""),
+                     ("RELIEF VALVE SET PRESSURES FOR LP / HP SECTIONS: 31 AND 58 BARG RESPECTIVELY.", "")]],
+    "Small Bundle": [[("■ SPEEDS:", "■ IMPELLERS:"),
+                      ("MAX. CONT. 13900 RPM TRIP 15290 RPM", "NO. 8 DIAMETERS 360/360/350/350/350/340/340/340"),
+                      ("■ LATERAL CRITICAL SPEEDS (DAMPED)", "NO. VANES EA. IMPELLER 17/15/15/13/13/11/11/11"),
+                      ("FIRST CRITICAL 5100 RPM", "MATERIAL UNS N07718"),
+                      ("CASING SPLIT RADIAL", "DIA @ IMPELLERS (MM) 220/215"),
+                      ("■ CASING:", ""),
+                      ("MATERIAL ASTM A350 LF2 CLASS 1", ""),
+                      ("MAX. ALLOWABLE PRESS. 4.6 MPAG", "")]],
 }
-NOTE = "SETTLE OUT PRESSURE FOR THE COMPRESSOR TRAIN WITH COMMON CASING IS 18 BARG."
+NOTE = "SETTLE OUT PRESSURE FOR 1ST & 2ND STAGE (COMMON CASING) IS 18 BARG."
 
 
 def rows(cases):
@@ -114,21 +152,39 @@ def comp_rows(cases, shifts):
     return out
 
 
+def _font() -> tuple[str, str]:
+    """(regular, bold) font names: a TrueType font with the form bullets (■ ● ○ □, WGL4) when one is installed, else Helvetica
+    (the standard PDF fonts have no such glyphs)."""
+    import os
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                 "C:/Windows/Fonts/arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"):
+        if os.path.exists(path):
+            try:
+                pdfmetrics.registerFont(TTFont("FormSans", path))
+                return "FormSans", "FormSans"
+            except Exception:  # noqa: BLE001 - an unreadable font: try the next
+                continue
+    return "Helvetica", "Helvetica-Bold"
+
+
 def pdf() -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
+    reg, bold = _font()
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     W, H = A4
     for suffix, bname, cases, shifts in tables():
         for table in ("cond", "comp"):
             y = H - 50
-            c.setFont("Helvetica-Bold", 9)
+            c.setFont(bold, 9)
             c.drawString(40, y, "WORKED EXAMPLE PLANT - COMPRESSOR DATASHEET (INVENTED)")
             y -= 16
             c.drawString(40, y, f"Operating Conditions - {bname}{suffix}" if table == "cond" else f"Gas analysis - {bname}{suffix}")
             y -= 18
-            c.setFont("Helvetica", 7)
+            c.setFont(reg, 7)
             x0, dx = 200, 380 / (2 * len(cases))
             for i, (name, sub, _) in enumerate(cases):
                 c.drawCentredString(x0 + dx * (2 * i + 0.5) + dx / 2, y, name)
@@ -157,13 +213,14 @@ def pdf() -> bytes:
             c.showPage()
         if suffix:
             continue
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(40, H - 50, f"MECHANICAL DATA - {bname}")
-        c.setFont("Helvetica", 7)
-        for i, (left, right) in enumerate(CONSTRUCTION[bname]):
-            c.drawString(40, H - 80 - 11 * i, left)
-            c.drawString(320, H - 80 - 11 * i, right)
-        c.showPage()
+        for pg in CONSTRUCTION[bname]:
+            c.setFont(bold, 9)
+            c.drawString(40, H - 50, f"MECHANICAL DATA - {bname}")
+            c.setFont(reg, 7)
+            for i, (left, right) in enumerate(pg):
+                c.drawString(40, H - 80 - 11 * i, left)
+                c.drawString(320, H - 80 - 11 * i, right)
+            c.showPage()
     c.save()
     return buf.getvalue()
 
@@ -192,8 +249,9 @@ def xlsx() -> bytes:
         ws.append([NOTE])
         ws.append([])
         ws.append([f"MECHANICAL DATA - {bname}"])
-        for left, right in CONSTRUCTION[bname]:
-            ws.append([left, "", "", "", right])
+        for pg in CONSTRUCTION[bname]:
+            for left, right in pg:
+                ws.append([left, "", "", "", right])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

@@ -58,6 +58,7 @@ export const api = {
   casebookClients: () => req("GET", "/api/casebook/clients"),
   casebookFields: () => req("GET", "/api/casebook/fields"),
   casebookApply: (project: Json, bundle?: number, section?: number) => req("POST", "/api/casebook/apply", { project, bundle, section }),
+  casebookConstruction: (project: Json, bundle: number) => req("POST", "/api/casebook/construction", { project, bundle }),
   casebookPageUrl: (importId: string, page: number) => `/api/casebook/page/${importId}/${page}.png`,
   // all cases and the performance datasheet (0.6.1)
   casebookRunAll: (project: Json, maps = true, signal?: AbortSignal) => req("POST", "/api/casebook/runall", { project, maps }, signal),

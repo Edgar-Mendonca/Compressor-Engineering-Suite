@@ -101,8 +101,11 @@ export function MaterialsPage(c: Ctx) {
     finally { setBusy(false); }
   };
   const checks = checksFor(c.results, ["materials"]);
+  const pd = c.results?.pressure_design, ss = c.results?.sour_service;
+  const psChecks: Json[] = [...(pd?.checks ?? []), ...(ss?.checks ?? [])];
+  const psBad = psChecks.filter((k) => k.status === "fail").length;
   const tabs = [{ id: "results", label: "Components" }, { id: "service", label: "Service conditions", n: cond.length || "" }, { id: "overlay", label: "Overlay & SOP" },
-    { id: "db", label: "Database" }, { id: "checks", label: "Checks", n: checks.length || "" }, { id: "how", label: "How it is calculated" }];
+    { id: "pressure", label: "Pressure, MDMT & sour", n: psBad || "" }, { id: "db", label: "Database" }, { id: "checks", label: "Checks", n: checks.length || "" }, { id: "how", label: "How it is calculated" }];
   const [tab, setTab] = usePageTab("materials", tabs);
 
   const dp = res?.charts?.dew_point, ssc = res?.charts?.ssc;
@@ -142,6 +145,9 @@ export function MaterialsPage(c: Ctx) {
       <Fold id="in" title="Assessment inputs" help="c2-ma-in">
         <SchemaFields schema={c.schema} def="MaterialAssessment" value={ma} onChange={setMA} skip={["records", "weld_overlay", "sop", "contaminants"]} />
       </Fold>
+      <Fold id="pd" title="Pressure, temperature & MDMT" help="c2-ma-pd" open={false}><p className="muted" style={{ margin: "0 0 6px", fontSize: 11 }}>
+        Datasheet construction values (MAWP, relief, hydrotest, design temperatures, MDMT, materials) take precedence; these are the app's own assumptions.</p>
+        <SchemaFields schema={c.schema} def="PressureDesign" value={p.pressure_design ?? {}} onChange={(v) => c.setProject({ ...p, pressure_design: v })} /></Fold>
       <Fold id="weld" title="Weld overlay" help="c2-ma-weld" open={false}><SchemaFields schema={c.schema} def="WeldOverlay" value={ma.weld_overlay} onChange={(v) => setMA({ ...ma, weld_overlay: v })} /></Fold>
       <Fold id="sop" title="Settle-out (SOP) and standstill" help="c2-ma-sop" open={false}><SchemaFields schema={c.schema} def="SOPSettings" value={ma.sop} onChange={(v) => setMA({ ...ma, sop: v })} /></Fold>
       <Fold id="cont" title="Contaminants" help="c2-ma-cont" open={false}><SchemaFields schema={c.schema} def="Contaminants" value={ma.contaminants} onChange={(v) => setMA({ ...ma, contaminants: v })} /></Fold>
@@ -255,21 +261,61 @@ export function MaterialsPage(c: Ctx) {
     </div>
   </div>;
 
+  const S = pd?.summary ?? {};
+  const shv = (v: unknown, u: string, nd = 1) => (typeof v === "number" ? show(v, u, sys, nd).join(" ") : v == null ? "–" : String(v));
+  const pressureTab = <div className="kscroll">
+    {pd ? <>
+      <KpiStrip items={[{ label: "MAWP", value: S.mawp_barg, unit: "barg", nd: 2, sub: S.mawp_source, calc: "MAWP" },
+        { label: "Highest discharge", value: S.max_discharge_barg, unit: "barg", nd: 2 }, { label: "Settle-out", value: S.settle_out_barg, unit: "barg", nd: 2 },
+        { label: "Relief set", value: S.relief_barg, unit: "barg", nd: 2, sub: S.relief_source },
+        { label: "Hydrotest (required)", value: S.hydrotest_required_barg, unit: "barg", nd: 2, sub: S.hydrotest_barg != null ? `datasheet ${fmt(S.hydrotest_barg, 2)} barg` : "not stated", calc: "Hydrotest barg" },
+        { label: "Design T / hottest discharge", value: `${fmt(S.design_temperature_c, 0)} / ${fmt(S.max_discharge_c, 1)}`, unit: "-", sub: "°C" },
+        { label: "MDMT / governing low T", value: `${fmt(S.mdmt_c, 0)} / ${fmt(S.governing_low_c, 1)}`, unit: "-", sub: `°C · ${S.governing_low ?? ""}` },
+        { label: "Blowdown temperature", value: S.blowdown_c ?? "–", unit: "°C", nd: 1, sub: `isentropic bound ${fmt(S.blowdown_isentropic_c, 1)} °C`, calc: "Blowdown °C" },
+        { label: "Highest pH₂S", value: ss?.max_ph2s_kpa ?? "–", unit: "-", nd: 3, sub: `kPa · ${ss?.sour ? "sour" : "not sour"} (limit ${ss?.threshold_kpa ?? 0.3} kPa)`,
+          state: ss?.sour ? "att" : "ok", calc: "pH₂S kPa" }]} />
+      <ChecksTable items={psChecks} title="Pressure, temperature, MDMT and sour-service checks" sub="Datasheet values when stated, else the app's own; every case and section" />
+      <div className="krow">
+        <ResultTable title="Inputs and their source" testid="pd-inputs" rows={pd.inputs} cols={[tcol("i", "Item", (x) => x.item),
+          tcol("v", "Value", (x) => shv(x.value, x.unit || "-", x.unit === "barg" ? 2 : 1)), tcol("s", "Source", (x) => x.source, { cls: () => "mut wrap" })]} />
+        <ResultTable title="Wetted materials · ISO 15156" sub={ss?.sour ? `Sour: ${fmt(ss.max_ph2s_kpa, 3)} kPa at ${ss.worst?.where}` : "Not sour"} testid="ss-materials"
+          rows={ss?.materials ?? []} mark={(x) => sMark(x.status)}
+          cols={[tcol("c", "Component", (x) => x.component), tcol("m", "Material", (x) => <>{x.key ?? x.material}{x.key && x.material !== x.key && <span className="mut" style={{ display: "block", fontSize: 11 }}>{x.material}</span>}</>, { csv: (x) => x.key ?? x.material }),
+            tcol("p", "ISO 15156", (x) => (x.part ? `Part ${x.part} · ${x.iso_status}` : x.iso_status ?? "–")), ncol("h", "Max HRC", (x) => x.max_hrc ?? "–", "-", 0),
+            tcol("s", "Result", (x) => x.status), tcol("n", "Conditions", (x) => (x.notes ?? []).slice(0, 3).join("; "), { cls: () => "mut wrap" })]} />
+      </div>
+      <div className="krow">
+        <ResultTable title="Cases and sections" sub="Pressures and temperatures the checks use" testid="pd-cases" rows={pd.cases}
+          cols={[tcol("c", "Case / stage", (x) => x.case), tcol("s", "Section", (x) => x.section || "–"), ncol("pi", "Suction", (x) => x.P_in_bara, "bar(a)", 2),
+            ncol("ti", "Suction T", (x) => x.T_in_c, "°C", 1), ncol("po", "Discharge", (x) => x.P_out_bara, "bar(a)", 2), ncol("to", "Discharge T", (x) => x.T_out_c, "°C", 1)]} />
+        <ResultTable title="Blowdown from settle-out" sub={`to ${fmt(c.project.pressure_design?.blowdown_to_bara ?? c.project.case_book?.barometer_bara ?? 1.013, 3)} bar(a), gas model, vapour only`}
+          testid="pd-blowdown" rows={pd.blowdown} cols={[tcol("c", "Gas of", (x) => `${x.case}${x.section ? `, ${x.section}` : ""}`), ncol("mw", "MW", (x) => x.mw, "-", 2),
+            ncol("h", "Isenthalpic", (x) => x.isenthalpic_c, "°C", 1), ncol("s", "Isentropic", (x) => x.isentropic_c, "°C", 1)]} />
+        <ResultTable title="Pressure-part MDMT ratings" testid="pd-mdmt" rows={pd.materials} mark={(x) => sMark(x.status)}
+          cols={[tcol("c", "Part", (x) => x.component), tcol("m", "Grade", (x) => x.key ?? x.material), ncol("r", "Rated to", (x) => x.rating_c, "°C", 0),
+            tcol("b", "Basis", (x) => x.impact_basis ?? "", { cls: () => "mut wrap" })]} />
+      </div>
+    </> : <EmptyState text="Run the analysis to check the casing MAWP, hydrotest, design temperatures, MDMT and sour service." />}
+  </div>;
+
   const dbTab = <div className="kscroll">{db ? <ResultTable title="Material database" sub={db._notice} rows={db.materials}
     cols={[tcol("k", "Material", (m) => m.key), tcol("f", "Family", (m) => String(m.family).replace(/_/g, " ")), ncol("y", "Yield", (m) => m.yield_mpa, "MPa", 0, { sym: "Sy" }),
       ncol("u", "Tensile", (m) => m.uts_mpa, "MPa", 0, { sym: "Su" }), ncol("tn", "Min T", (m) => m.min_temp_c, "°C", 0), ncol("tx", "Max T", (m) => m.max_temp_c, "°C", 0),
-      ncol("h", "Sour max hardness", (m) => m.sour_max_hrc ?? "–", "-", 0, { sym: "HRC" }), tcol("c", "Corrosion", (m) => m.corrosion, { cls: () => "wrap" })]} />
+      ncol("h", "Sour max hardness", (m) => m.sour_max_hrc ?? "–", "-", 0, { sym: "HRC" }),
+      tcol("cv", "Impact test", (m) => (m.impact_test_c != null ? `${m.impact_test_c} °C` : "exempt"), { csv: (m) => String(m.impact_test_c ?? "") }),
+      tcol("iso", "ISO 15156", (m) => (m.iso15156?.part ? `Part ${m.iso15156.part} · ${m.iso15156.status}` : m.iso15156?.status ?? "–")),
+      tcol("c", "Corrosion", (m) => m.corrosion, { cls: () => "wrap" }), tcol("src", "Source", (m) => m.source ?? "", { cls: () => "mut wrap" })]} />
     : <Skeleton caption="Loading the material database" />}</div>;
 
   return (
     <KitPage id="materials">
-      {res.trace && <Register traces={[res.trace]} />}
+      {res.trace && <Register traces={[res.trace, pd?.trace, ss?.trace].filter(Boolean)} />}
       {header}
       <CheckBar items={checks} onShow={(i) => { const m = comps.find((x) => String(i.check).includes(x.component)); if (m) { setSel(m.component); setTab("results"); return true; } }} />
       {tab === "results" ? <SplitLayout page="materials" left={inputs} right={results} />
-        : tab === "service" ? service : tab === "overlay" ? overlay : tab === "db" ? dbTab
+        : tab === "service" ? service : tab === "overlay" ? overlay : tab === "pressure" ? pressureTab : tab === "db" ? dbTab
           : tab === "checks" ? <div className="kscroll"><ChecksTable items={checks} sub="Materials, from the verification checklist" /></div>
-            : <HowTab traces={[res.trace]} />}
+            : <HowTab traces={[res.trace, pd?.trace, ss?.trace]} />}
     </KitPage>
   );
 }

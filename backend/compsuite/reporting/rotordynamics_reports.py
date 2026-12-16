@@ -114,14 +114,15 @@ def _data_table(d, project, res, cas, L):
     sz, db = res["sizing"], project.design_basis
     mp, rot = L["mass_properties"], cas["rotor"]
     dw = project.bearings.rotor_weight_drawing_kg
-    dev = (mp["mass_kg"] / dw - 1) * 100 if dw else None
+    m_cmp = rot.get("mass_without_coupling_kg") or mp["mass_kg"]      # a drawing / datasheet rotor weight has no coupling half
+    dev = (m_cmp / dw - 1) * 100 if dw else None
     seal = project.seals.shaft_end_seal.replace("_", " ")
     d.table(["Item", "Value", "Item", "Value"], [
         ("Number of stages", len(cas["impellers"]["impellers"]), "Max absorbed power", f"{sz['shaft_power_kw']:.0f} kW"),
         ("Rated speed", f"{sz['speed_rpm']:.0f} rpm", "MSS / MCS / trip", f"{L['speeds']['min_rpm']:.0f} / {L['speeds']['mcs_rpm']:.0f} / {L['speeds']['trip_rpm']:.0f} rpm"),
         ("Driver", db.driver_type.replace("_", " "), "Coupling hub diameter", f"{rot['coupling_diameter_m'] * 1e3:.0f} mm"),
         ("Shaft-end seal", f"{seal}, nominal dia {rot['seal_diameter_m'] * 1e3:.0f} mm", "Balance drum dia", f"{rot.get('balance_piston_diameter_m', 0) * 1e3:.0f} mm"),
-        ("Rotor mass (model)", f"{mp['mass_kg']:.1f} kg", "Rotor mass (drawing)", f"{dw:.1f} kg ({dev:+.1f} %)" if dw else "enter in Bearings"),
+        ("Rotor mass (model)", f"{mp['mass_kg']:.1f} kg", "Rotor mass (drawing)", f"{dw:.1f} kg ({dev:+.1f} % w/o coupling)" if dw else "enter in Bearings"),
         ("Rotor length / bearing span L", f"{mp['length_m'] * 1e3:.0f} / {rot['bearing_span_m'] * 1e3:.0f} mm", "Avg shaft dia under impellers D",
          f"{rot['shaft_diameter_impellers_m'] * 1e3:.0f} mm (L/D {rot['span_to_diameter']:.2f})"),
     ], [0.07, 0.27, 0.52, 0.72], 7, 40)

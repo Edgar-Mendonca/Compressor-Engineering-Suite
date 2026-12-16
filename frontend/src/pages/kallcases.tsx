@@ -43,6 +43,9 @@ export function AllCasesPage(c: Nav) {
   const [sec, setSecState] = useState(picked.sec);
   const [view, setView] = useState("");          // "" = combined map of the design case, else a case name
   const [onlyDiff, setOnlyDiff] = useState(false);
+  const [vBundle, setVBundle] = useState("");     // vendor comparison filters: "" = every bundle / every section
+  const [vSec, setVSec] = useState("");
+  const [vQty, setVQty] = useState("gas_power");
   const [chkBundle, setChkBundle] = useState("");   // "" = every bundle, else a bundle index
   const [initial] = useState(() => { const t = nextTab.allcases; nextTab.allcases = ""; return t || undefined; });
   const setSec = (i: number) => { picked.sec = i; picked.kase = ""; setSecState(i); setView(""); };
@@ -51,7 +54,7 @@ export function AllCasesPage(c: Nav) {
   const checks: Json[] = res?.checks ?? [];
   const nBad = checks.filter((k) => k.status === "fail" || k.status === "attention").length;
   const tabs = [{ id: "results", label: "Results", n: sm ? `${sm.feasible}/${sm.cases}` : undefined }, { id: "curves", label: "Curves" },
-    { id: "vendor", label: "Vendor comparison", n: sm?.compared ? sm.compared - sm.within || "" : "" }, { id: "checks", label: "Checks", n: nBad || "" }, { id: "report", label: "Report" }];
+    { id: "vendor", label: "Vendor comparison", n: res?.vendor_comparison ? (res.vendor_comparison.summary.compared - res.vendor_comparison.summary.within) || "" : "" }, { id: "checks", label: "Checks", n: nBad || "" }, { id: "report", label: "Report" }];
   const [tab, setTab] = usePageTab("allcases", tabs, initial);
   const header = <PageHeader crumb={["Aero"]} title="All cases" help="allcases" tabs={ra.has ? tabs : undefined} tab={tab} onTab={setTab}
     tools={ra.busy ? <KBusy text="Running all cases…" /> : undefined} runLabel={ra.has ? (res ? "Run all cases again" : "Run all cases") : null} onRun={ra.run} />;
@@ -72,6 +75,21 @@ export function AllCasesPage(c: Nav) {
   const design = s.cases.find((r: Json) => r.is_design) ?? s.cases[0];
   const allBundles: Json[] = res.bundles ?? [];
   const firstSec = (bi: number) => Math.max(0, sections.findIndex((x) => x.bundle_index === bi));
+
+  // ---- vendor comparison (0.7.5): every case and section of every bundle; statuses follow the tolerances as edited now
+  const vc: Json = res.vendor_comparison ?? { rows: [], tolerances: [], summary: { compared: 0, within: 0 }, bundles: [] };
+  const vtOver: Record<string, number> = c.project.targets?.vendor_tolerances ?? {};
+  const tolOf = (k: string) => (vtOver[k] > 0 ? vtOver[k] : vc.tolerances.find((t: Json) => t.key === k)?.default);
+  const setTol = (k: string, v: number) => c.setProject({ ...c.project, targets: { ...(c.project.targets ?? {}), vendor_tolerances: { ...vtOver, [k]: v } } });
+  const detRot: Json = (c as Json).results?.bundle?.vendor_rotor;       // criticals: from the detailed analysis of the active bundle
+  const vRows: Json[] = vc.rows.filter((x: Json) => !(detRot && x.section === "Rotor" && x.bundle_index === detRot.bundle_index))
+    .concat(detRot ? (detRot.rows ?? []).map((x: Json) => ({ ...x, bundle: allBundles.find((b) => b.bundle_index === detRot.bundle_index)?.bundle ?? "", bundle_index: detRot.bundle_index, section: "Rotor", case: "" })) : [])
+    .map((x: Json) => { const lim = tolOf(x.key) ?? x.limit; const st = x.diff == null || x.status === "review" ? x.status : Math.abs(x.diff) <= lim + 1e-9 ? "pass" : "attention";
+      return { ...x, limit: lim, status: st, ratio: x.diff == null ? null : Math.abs(x.diff) / lim }; });
+  const vIn = vRows.filter((x) => vBundle === "" || String(x.bundle_index) === vBundle);
+  const vSections: string[] = [...new Set(vIn.map((x) => String(x.section)))];
+  const vShown = vIn.filter((x) => vSec === "" || x.section === vSec);
+  const vsum = { compared: vRows.length, within: vRows.filter((x) => x.status === "pass").length };
 
   const inputs = (
     <InputsPanel page="allcases">
@@ -100,9 +118,19 @@ export function AllCasesPage(c: Nav) {
           ...s.cases.map((r: Json) => [r.case, `${r.case}: its own map`] as [string, string])]}
           onChange={(v) => { setView(String(v)); setTab("curves"); }} />
       </Fold>
-      <Fold id="vendor" title="Vendor comparison" help="c1-ac-vendor" meta={sm.compared ? foldMeta(sm.within, sm.compared - sm.within) : <span>none</span>}>
-        <Field label="Only beyond the limit" title="Only differences beyond the limit" value={onlyDiff} kind="bool" onChange={(v) => { setOnlyDiff(!!v); setTab("vendor"); }} />
+      <Fold id="vendor" title="Vendor comparison" help="c1-ac-vendor" meta={vsum.compared ? foldMeta(vsum.within, vsum.compared - vsum.within) : <span>none</span>}>
+        {allBundles.length > 1 && <Field label="Bundle" value={vBundle} options={[["", "Every bundle"], ...allBundles.map((x) => [String(x.bundle_index), x.bundle] as [string, string])]}
+          onChange={(v) => { setVBundle(String(v)); setVSec(""); setTab("vendor"); }} />}
+        <Field label="Section" value={vSec} options={[["", "Every section"], ...vSections.map((x) => [x, x === "Bundle" ? "Bundle (speed, train power)" : x === "Rotor" ? "Rotor (critical, MCS, trip)" : x] as [string, string])]}
+          onChange={(v) => { setVSec(String(v)); setTab("vendor"); }} />
+        <Field label="Quantity in the chart" value={vQty} options={vc.tolerances.map((t: Json) => [t.key, t.item] as [string, string])} onChange={(v) => { setVQty(String(v)); setTab("vendor"); }} />
+        <Field label="Only beyond the tolerance" title="Only differences beyond the tolerance" value={onlyDiff} kind="bool" onChange={(v) => { setOnlyDiff(!!v); setTab("vendor"); }} />
         <KActs><button className="kbtn" onClick={() => c.open("datasheet")}>VENDOR VALUES ON DATASHEET ›</button></KActs>
+      </Fold>
+      <Fold id="vtol" title="Comparison tolerances" help="c1-ac-vendor" open={false} meta={<span>{Object.keys(vtOver).length ? `${Object.keys(vtOver).length} changed` : "defaults"}</span>}>
+        {vc.tolerances.map((t: Json) => <Field key={t.key} label={t.item} value={tolOf(t.key)} hint={`± ${t.kind === "pct" ? "%" : t.kind === "K" ? "K" : "points"} · default ${t.default} · ${t.basis}`}
+          onChange={(v) => setTol(t.key, Number(v))} />)}
+        {Object.keys(vtOver).length > 0 && <KActs><button className="kbtn" onClick={() => c.setProject({ ...c.project, targets: { ...(c.project.targets ?? {}), vendor_tolerances: {} } })}>BACK TO THE DEFAULTS</button></KActs>}
       </Fold>
     </InputsPanel>
   );
@@ -223,23 +251,65 @@ export function AllCasesPage(c: Nav) {
   };
 
   const vendor = () => {
-    const rows = s.cases.flatMap((r: Json) => (r.compare ?? []).map((x: Json) => ({ ...x, case: r.case })));
-    const shown = bySeverity(onlyDiff ? rows.filter((x: Json) => x.status !== "pass") : rows);
-    const dp = (v: number | null, u: string) => (v == null ? "–" : fmt(v, u === "rpm" || u === "kg/h" || u === "kW" ? 0 : 1));
-    const pts = (x: Json) => (x.diff_unit === "%" ? "%" : "points");
-    if (!rows.length) return <KNote>The datasheet gives no vendor values for {secLabel(s)}.</KNote>;
-    return <>
-      <ResultTable testid="ac-vendor" title={`CentriForge vs vendor · ${secLabel(s)}`} sub={onlyDiff ? "only differences beyond the limit" : `${rows.length} values`} rows={shown}
-        mark={(x) => markOf(x.status)} csvName={`vendor_${secLabel(s)}`}
-        cols={[{ key: "c", label: "Case", get: (x) => x.case, text: true }, { key: "i", label: "Item", get: (x) => x.item, text: true },
+    if (!vRows.length) return <KNote>The datasheet gives no vendor values to compare with. Enter them on the Case book or the Performance datasheet.</KNote>;
+    const pts = (x: Json) => (x.diff_unit === "%" ? "%" : x.diff_unit === "K" ? "K" : "points");
+    const dp = (v: number | null, u: string) => (v == null ? "–" : fmt(v, u === "rpm" || u === "kg/h" || u === "kW" || u === "Am³/h" ? 0 : 1));
+    const done = vShown.filter((x) => x.ratio != null);
+    const worst = done.reduce((a: Json, x: Json) => (!a || x.ratio > a.ratio ? x : a), null);
+    const within = vShown.filter((x) => x.status === "pass").length;
+    const byQ = vc.tolerances.map((t: Json) => { const xs = vShown.filter((x) => x.key === t.key); const d = xs.filter((x) => x.diff != null);
+      const w = d.reduce((a: Json, x: Json) => (!a || x.ratio > a.ratio ? x : a), null);
+      return { ...t, n: xs.length, within: xs.filter((x) => x.status === "pass").length, mean: d.length ? d.reduce((a, x) => a + Math.abs(x.diff), 0) / d.length : null, worst: w,
+        limit: tolOf(t.key) }; }).filter((q: Json) => q.n);
+    const q = vc.tolerances.find((t: Json) => t.key === vQty) ?? vc.tolerances[0];
+    const cr = vShown.filter((x) => x.key === q.key && x.diff != null);
+    const cases: string[] = [...new Set(cr.map((x) => `${x.bundle} · ${x.case || "rotor"}`))];
+    const secs: string[] = [...new Set(cr.map((x) => String(x.section)))];
+    const tl = tolOf(q.key) ?? q.default;
+    const shown = bySeverity(onlyDiff ? vShown.filter((x) => x.status !== "pass") : vShown);
+    const where = `${vBundle === "" ? "every bundle" : allBundles.find((b) => String(b.bundle_index) === vBundle)?.bundle ?? ""}${vSec ? ` · ${vSec}` : ""}`;
+    return <div className="ac-stack" style={{ display: "flex", flexDirection: "column", gap: 12, flex: "none" }}>
+      <KpiStrip items={[
+        { label: "Within tolerance", value: `${within} / ${vShown.length}`, sub: where, state: within === vShown.length ? "ok" : "att", calc: "" },
+        { label: "Worst deviation", value: worst ? `${worst.diff >= 0 ? "+" : "−"}${fmt(Math.abs(worst.diff), 1)} ${pts(worst)}` : "–",
+          sub: worst ? `${worst.item} · ${worst.case || "rotor"} · ${worst.section} (tolerance ±${fmt(worst.limit, 1)})` : "", state: worst && worst.ratio > 1 ? "att" : "ok", calc: "" },
+        { label: "Beyond tolerance", value: String(vShown.filter((x) => x.status === "attention").length), sub: "worth asking the vendor about", calc: "" },
+        { label: "Not compared", value: String(vShown.filter((x) => x.status === "review").length), sub: "no result of ours, or no matching critical", calc: "" }]} />
+      <ResultTable testid="ac-vendor-sum" title={`Summary per quantity · ${where}`} rows={byQ} mark={(x) => (x.within === x.n ? "ok" : "att")} csvName="vendor_summary"
+        onRow={(x) => setVQty(x.key)} sel={(x) => x.key === q.key}
+        cols={[{ key: "i", label: "Quantity", get: (x) => x.item, text: true }, { key: "w", label: "Within", get: (x) => `${x.within} / ${x.n}`, text: true },
+          { key: "t", label: "Tolerance", get: (x) => `±${fmt(x.limit, 1)} ${x.kind === "pct" ? "%" : x.kind === "K" ? "K" : "points"}`, text: true },
+          { key: "m", label: "Mean |deviation|", get: (x) => (x.mean == null ? "–" : `${fmt(x.mean, 1)} ${x.kind === "pct" ? "%" : x.kind === "K" ? "K" : "points"}`), text: true },
+          { key: "x", label: "Worst", get: (x) => (x.worst ? `${x.worst.diff >= 0 ? "+" : "−"}${fmt(Math.abs(x.worst.diff), 1)} · ${x.worst.case || "rotor"} · ${x.worst.section}` : "–"), text: true, cls: () => "wrapc" },
+          { key: "b", label: "Basis of the tolerance", get: (x) => x.basis, text: true, cls: () => "wrapc" }]}
+        foot={<span>Click a quantity to chart it; change the tolerances under Comparison tolerances. {(vc.notes ?? []).join(". ")}.</span>} />
+      {cr.length > 0 && <ChartFrame testid="ac-vendor-chart" title={`Deviation from the vendor · ${q.item}`} sub={`CentriForge − vendor, ${q.kind === "pct" ? "% of the vendor value" : q.kind === "K" ? "K" : "points"} · cases numbered as listed below`}
+        height={320} legend={[...secs.map((sx, i) => ({ label: sx, color: SERIES[i % SERIES.length], kind: "point" as const })), { label: `Tolerance ±${fmt(tl, 1)}`, color: SERIES[3], kind: "dash" as const }]}
+        readout={(p: PlotNear) => { const x = cr.filter((r) => r.section === secs[p.i])[p.j]; return x ? <Readout title={`${x.case || "rotor"} · ${x.section}`}
+          rows={[["CentriForge", dp(x.ours, x.unit), x.unit], ["Vendor", dp(x.vendor, x.unit), x.unit], ["Deviation", fmt(x.diff, 1), pts(x)]]} /> : null; }}
+        data={[...secs.map((sx, i) => { const xs = cr.filter((r) => r.section === sx); return { x: xs.map((r) => cases.indexOf(`${r.bundle} · ${r.case || "rotor"}`) + 1), y: xs.map((r) => r.diff),
+          mode: "markers", name: sx, marker: { color: SERIES[i % SERIES.length], size: 8 } }; }),
+          { x: [0.5, cases.length + 0.5], y: [tl, tl], mode: "lines", name: "+tol", line: { color: SERIES[3], width: 1.4, dash: "dash" } },
+          { x: [0.5, cases.length + 0.5], y: [-tl, -tl], mode: "lines", name: "-tol", line: { color: SERIES[3], width: 1.4, dash: "dash" } },
+          { x: [0.5, cases.length + 0.5], y: [0, 0], mode: "lines", name: "zero", line: { color: SERIES[7], width: 0.8 } }]}
+        layout={{ xaxis: { title: "Case number" }, yaxis: { title: `Deviation [${q.kind === "pct" ? "%" : q.kind === "K" ? "K" : "points"}]` } }} />}
+      {cr.length > 0 && <KNote>{cases.map((k, i) => <span key={k} style={{ marginRight: 12 }}><b>{i + 1}</b> {k}</span>)}</KNote>}
+      <ResultTable testid="ac-vendor" title={`CentriForge vs vendor · ${where}`} sub={onlyDiff ? "only differences beyond the tolerance" : `${vShown.length} values`} rows={shown}
+        mark={(x) => markOf(x.status)} csvName="vendor_comparison"
+        cols={[{ key: "b", label: "Bundle", get: (x) => x.bundle, text: true }, { key: "se", label: "Section", get: (x) => x.section, text: true },
+          { key: "c", label: "Case", get: (x) => x.case || "–", text: true }, { key: "i", label: "Quantity", get: (x) => x.item, text: true },
           { key: "o", label: "CentriForge", get: (x) => `${dp(x.ours, x.unit)} ${x.unit}`, text: false }, { key: "v", label: "Vendor", get: (x) => `${dp(x.vendor, x.unit)} ${x.unit}`, text: false },
-          { key: "d", label: "Difference", get: (x) => (x.diff == null ? "–" : `${x.diff >= 0 ? "+" : "−"}${fmt(Math.abs(x.diff), 1)} ${pts(x)}`), text: false },
-          { key: "l", label: "Limit", get: (x) => `±${fmt(x.limit, 0)} ${pts(x)}`, text: false },
-          { key: "s", label: "Status", get: (x) => (x.status === "pass" ? "within limit" : x.status), text: true }]}
-        foot={<span>Differences are CentriForge minus vendor: in per cent of the vendor value, or in points for efficiency and turndown. Vendor power is compared with our shaft power.
-          Enter more vendor values on the Performance datasheet.</span>} />
-      {!shown.length && <KNote kind="ok">Every vendor value is within its limit.</KNote>}
-    </>;
+          { key: "d", label: "Deviation", get: (x) => (x.diff == null ? "–" : `${x.diff >= 0 ? "+" : "−"}${fmt(Math.abs(x.diff), 1)} ${pts(x)}`), text: false },
+          { key: "l", label: "Tolerance", get: (x) => `±${fmt(x.limit, 1)} ${pts(x)}`, text: false },
+          { key: "s", label: "Status", get: (x) => (x.status === "pass" ? "within" : x.status === "review" ? "not compared" : "beyond"), text: true },
+          { key: "n", label: "Note", get: (x) => (x.source === "datasheet" ? "datasheet line" : x.status === "review" || x.section === "Rotor" ? x.basis : ""), text: true, cls: () => "wrapc" }]}
+        foot={<span>Deviation = CentriForge minus vendor. Critical speeds come from the detailed analysis of the active bundle
+          {detRot ? ` (${allBundles.find((b) => b.bundle_index === detRot.bundle_index)?.bundle ?? ""}: our lateral criticals ${(detRot.criticals_rpm ?? []).map((v: number) => fmt(v, 0)).join(", ") || "none"} rpm)` : ": run the analysis with the bundle analysis on to compare them"}.
+          {detRot?.seal_case?.text ? ` Lateral analysis: ${detRot.seal_case.text}.` : ""}</span>} />
+      {(vc.bundles ?? []).filter((b: Json) => b.surge_anchor?.length && (vBundle === "" || String(b.bundle_index) === vBundle)).map((b: Json) =>
+        <KNote key={b.bundle}><b>Surge line, {b.bundle}:</b> {b.surge_anchor.map((a: Json) => `${a.section}: ${a.cases} cases anchored on the vendor's surge points, scale ${fmt(a.min, 3)}–${fmt(a.max, 3)} (map: median ${fmt(a.scale, 3)}); other cases ${a.fit?.text ?? "median"}`).join(" · ")}.
+          Each case runs on its own surge line, through the vendor's surge point on our speed line for the vendor's operating point.</KNote>)}
+    </div>;
   };
 
   const body = () => {

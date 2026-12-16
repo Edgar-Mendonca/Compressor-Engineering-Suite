@@ -88,8 +88,30 @@ def _between_bearing(project, res: dict) -> dict:
         p_max = max([p_max] + [to_bara(s.discharge_pressure, s.discharge_pressure_unit, book.barometer_bara) or 0
                                for c in bundle.cases if c.use for s in c.sections])
     settle = con.settle_out_pressure_bara if con else None
-    p_des = g.design_pressure_bara or _up(1.1 * max(p_max, settle or 0), 0.5)
-    t_des = g.design_temperature_c if g.design_temperature_c is not None else _up(max(s["T_out_c"] for s in stages) + 15, 5)
+    vendor = bool(bundle and bundle.mode == "vendor")
+    p_est = _up(1.1 * max(p_max, settle or 0), 0.5)
+    t_est = _up(max(s["T_out_c"] for s in stages) + 15, 5)
+    p_from = t_from = "estimate"
+    if g.design_pressure_bara:
+        p_des, p_from = g.design_pressure_bara, "entered"
+    elif vendor and con.mawp_barg:
+        p_des, p_from = con.mawp_barg + book.barometer_bara, "vendor MAWP"
+    else:
+        p_des = p_est
+    if g.design_temperature_c is not None:
+        t_des, t_from = g.design_temperature_c, "entered"
+    elif vendor and con.max_design_temperature_c is not None:
+        t_des, t_from = con.max_design_temperature_c, "vendor maximum design temperature"
+    else:
+        t_des = t_est
+    if p_from == "vendor MAWP":
+        rec.sym(**{"p_{MAWP}": ("Casing MAWP from the vendor datasheet", "barg"), "p_b": ("Site barometer", "bara")})
+        rec.step("Casing design pressure", r"p_{des} = p_{MAWP} + p_b", {"p_{MAWP}": (con.mawp_barg, "barg"), "p_b": (book.barometer_bara, "bara")},
+                 p_des, "bara", "p_{des}", note=f"From the vendor datasheet (CentriForge estimate 1.1 x the highest pressure: {p_est:.1f} bara)")
+        if p_des < p_est / 1.1 - 1e-6:
+            rec.warn(f"Vendor MAWP {p_des:.1f} bara is below the highest case / settle-out pressure {p_est / 1.1:.1f} bara")
+    if t_from.startswith("vendor"):
+        rec.assumptions.append(f"Casing design temperature {t_des:g} °C from the vendor datasheet (estimate: highest discharge + 15 °C = {t_est:g} °C)")
     mat = at_temperature(project.casing_material, t_des)
     S = min(mat["uts_mpa"] / 3.5, mat["yield_mpa"] / 1.5)
     P = max(p_des - 1.01325, 0.1) / 10            # MPa gauge
@@ -161,8 +183,17 @@ def _between_bearing(project, res: dict) -> dict:
     pH2 = y_h2 * p_des
     ctype = g.casing_type
     if ctype == "auto":
-        radial = bool(con and "radial" in (con.casing_split or ""))
-        ctype = "barrel" if (radial or p_des > 70 or pH2 > H2_RADIAL_SPLIT_BAR) else "horizontal_split"
+        split = (con.casing_split or "").lower() if con else ""
+        radial = "radial" in split or "vertical" in split
+        horizontal = vendor and ("horizontal" in split or "axial" in split)
+        ctype = "barrel" if (radial or p_des > 70 or pH2 > H2_RADIAL_SPLIT_BAR) and not horizontal else "horizontal_split"
+        if split and (radial or horizontal):
+            rec.assumptions.append(f"Casing {('radially split (barrel)' if ctype == 'barrel' else 'horizontally split')} as the vendor datasheet states "
+                                   f"('{con.casing_split}')")
+        if horizontal and (p_des > 70 or pH2 > H2_RADIAL_SPLIT_BAR):
+            rec.warn(f"The vendor states a horizontally split casing at {p_des:.0f} bara design pressure"
+                     + (f" and {pH2:.1f} bar hydrogen partial pressure (API 617 asks for a radial split above {H2_RADIAL_SPLIT_BAR} bar)" if pH2 > H2_RADIAL_SPLIT_BAR else "")
+                     + ": check")
     sigma = P * (R + 0.6 * (t_shell - g.corrosion_allowance_mm)) / (g.weld_efficiency * (t_shell - g.corrosion_allowance_mm))
     rs = d_shaft / 2 + 15
     shapes.append({"layer": "CASING", "closed": True, "label": "Casing",
@@ -265,7 +296,8 @@ def _between_bearing(project, res: dict) -> dict:
             rec.warn(c["text"])
     return {"units": "mm", "casing": {"type": ctype, "inner_diameter_mm": ID, "outer_diameter_mm": OD, "shell_mm": t_shell, "end_cover_mm": t_head,
                                        "z0_mm": z0, "z1_mm": z1, "length_mm": z1 - z0, "material": project.casing_material,
-                                       "design_pressure_bara": p_des, "design_temperature_c": t_des, "allowable_mpa": S, "hoop_stress_mpa": sigma,
+                                       "design_pressure_bara": p_des, "design_temperature_c": t_des, "design_pressure_from": p_from, "design_temperature_from": t_from,
+                                       "design_pressure_estimate_bara": p_est, "design_temperature_estimate_c": t_est, "allowable_mpa": S, "hoop_stress_mpa": sigma,
                                        "required_bore_mm": id_req, "flange_class": cls},
             "stages": out_st, "nozzles": nozzles, "rotor": {"length_mm": z_end, "shaft_mm": d_shaft, "journal_mm": dj, "bearing_z_mm": [z * 1e3 for z in rotor["bearing_z_m"]],
                                                             "bearing_span_mm": rotor["bearing_span_m"] * 1e3},

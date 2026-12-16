@@ -203,6 +203,10 @@ def apply(project: Project, bundle: int | None = None, section: int | None = Non
     p.cases = cases
     p.case_book.active_bundle, p.case_book.active_section = bi, si
     p.case_book.bundle_analysis = True
+    # Rating the vendor's machine: the construction data the datasheet states replaces the CentriForge estimates (materials, speeds,
+    # diameters, seal and bearing type ...); each replacement is listed in the notes and in the bundle's calculation record.
+    from compsuite.casebook.construction import apply_construction
+    notes += apply_construction(p, bi)
     return p, notes
 
 

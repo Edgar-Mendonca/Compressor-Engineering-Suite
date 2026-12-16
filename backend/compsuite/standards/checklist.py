@@ -104,8 +104,14 @@ def _material_items(ma: dict) -> list[dict]:
                 note = "Hardness / SSC qualification to be certified" if nace != "not sour" else ""
             out.append(_status_item(cat, f"SSC / ISO 15156 - {name}: {sel['designation']}", f"Domain {sel['domain'][1:]} service",
                                     nace, st, "ISO 15156-2/3 (NACE MR0175)", mod, note))
-            out.append(_status_item(cat, f"MDMT - {name}", f"Material rating <= {sel['mdmt_c']:g} degC",
-                                    f"{sel['min_temp_c']:g} degC", "pass" if sel["mdmt_ok"] else "fail", "Design basis MDMT", mod))
+            # the recorded material (the datasheet's when stated, else the proposal) against the MDMT, 0.5 K for °F-rounded ratings
+            from compsuite.materials.database import get_material
+            try:
+                rating, mk = get_material(c["material"])["min_temp_c"], c["material"]
+            except KeyError:
+                rating, mk = sel["min_temp_c"], sel["proposed"]
+            out.append(_status_item(cat, f"MDMT - {name}: {mk}", f"Material rating <= {sel['mdmt_c']:g} degC",
+                                    f"{rating:g} degC", "pass" if rating <= sel["mdmt_c"] + 0.5 else "fail", "Design basis MDMT", mod))
         st = {"outside": "fail", "evidence": "attention", "within": "pass"}[c["status"]]
         out.append(_status_item(cat, f"Recorded limits - {name}: {c['material']}", "Within recorded, verified limits",
                                 "; ".join(c["failures"][:2]) or (f"{len(c['missing'])} evidence item(s) missing" if c["missing"]
@@ -124,6 +130,16 @@ def _material_items(ma: dict) -> list[dict]:
     for ck in ma.get("contaminants", []):
         out.append(_status_item(cat, f"Contaminant - {ck['item']}", ck["limit"], ck["value"] if ck["value"] is not None else "not specified",
                                 ck["status"], "Process data / API RP 581", mod, ck["note"]))
+    return out
+
+
+def _pressure_sour_items(res: dict) -> list[dict]:
+    """Casing pressure / temperature / MDMT (mechanical.pressure) and sour service (materials.service), module prefix "materials"
+    (the Materials page)."""
+    out = []
+    for key, cat, mod in (("pressure_design", "Pressure design", "materials.pressure"), ("sour_service", "Sour service", "materials.sour")):
+        for c in (res.get(key) or {}).get("checks", []):
+            out.append(_status_item(cat, c["check"], c["criterion"], c["value"], c["status"], c.get("reference", "-"), mod, c.get("note", "")))
     return out
 
 
@@ -280,6 +296,7 @@ def build_checklist(project, res: dict) -> dict:
                            sel["suitable"], "ISO 15156 / API 617", "materials",
                            "Record documented service limits and evidence for this material"))
     items += _material_items(res.get("material_assessment") or {})
+    items += _pressure_sour_items(res)
     for ci, cas in enumerate(res["casings"]):
         for f in (cas.get("impeller_fea") or {}).get("impellers", []):
             items.append(_item("Structural", f"Impeller FEA overspeed peak - casing {ci + 1} imp {f['impeller']}", "Peak von Mises <= Sy (local)",
@@ -298,7 +315,7 @@ def build_checklist(project, res: dict) -> dict:
             items.append(_item("Piping", f"{side.title()} line rho v^2", f"<= {project.piping.rho_v2_limit_pa:.0f} Pa",
                                f"{p['rho_v2_pa']:.0f} Pa (NPS {p['nps_in']})", p["rho_v2_pa"] <= project.piping.rho_v2_limit_pa,
                                "Industrial practice", "piping"))
-    for txt in ("Casing pressure design, hydrotest and nozzle loads (API 617 / ASME VIII)",
+    for txt in ("Casing pressure design and nozzle loads (API 617 / ASME VIII); MAWP, hydrotest and MDMT screened above",
                 "Confirm impeller 3D FEA on the vendor CAD geometry",
                 "Rotor balancing grade and procedure (API 617 2.6.8)",
                 "Confirm Level II stability with vendor seal / impeller coefficients",
