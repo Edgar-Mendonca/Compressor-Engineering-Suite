@@ -3,7 +3,8 @@
 Starts the API server on a free local port and opens it with pywebview
 (Edge WebView2 on Windows). Without pywebview it falls back to the
 default browser. ``--selftest`` runs one fast analysis and exits; the
-release build uses it to prove the bundle is complete.
+release build uses it to prove the bundle is complete. ``--mcp`` and
+``--mcp-file FILE`` run the AI Link's MCP modes on stdio (compsuite/ai).
 """
 
 from __future__ import annotations
@@ -228,6 +229,11 @@ def main() -> int:
         # A server child whose parent window already closed cannot attach to it (WinError 87): exit quietly
         # instead of showing the "unhandled exception" dialog.
         os._exit(0)
+    # AI Link (0.7.8): --mcp (the bridge Claude starts) and --mcp-file FILE (the tools on a file) speak MCP on stdio; no window
+    # opens, the window's log is not touched, and nothing heavy is loaded for the bridge.
+    from compsuite.ai.entry import mcp_main, wants_mcp
+    if wants_mcp(sys.argv[1:]):
+        return mcp_main(sys.argv[1:]) or 0
     if FROZEN and sys.stdout is None:  # windowed build: keep a log instead of a console
         sys.stdout = sys.stderr = open(data_dir() / "centriforge.log", "w", buffering=1, encoding="utf-8")
     if "--selftest" in sys.argv:

@@ -1,5 +1,5 @@
 // One command registry (Plan's cmds.ts way): the ribbon, the title bar, the keys and Tell Me all run these.
-// Each command does something real; features that come later (Send to Datum apps, AI Link) are not listed.
+// Each command does something real.
 import { createSignal } from "solid-js";
 import { download, download3d, downloadCasebookReport, downloadDrawings, type Json } from "../api";
 import { saveBlob, saveProject, toast } from "../files";
@@ -12,6 +12,7 @@ import { gettingStarted, glossary, shortcuts, whatIs } from "./helpui";
 import { GLOSSARY } from "./help";
 import { openHelpPanel } from "./helppanel";
 import { viewTitle } from "./viewtitle";
+import { aiLinkDialog } from "./ai";
 
 export type Cmd = { id: string; label: string; icon: string; where: string; keys?: string; run: () => unknown; title?: string };
 
@@ -91,6 +92,9 @@ const STATIC: Cmd[] = [
   C("x-step", "3D model (STEP)", "step3d", "Drawings › 3D model", withProject(guard(() => download3d("step", P())))),
   C("x-stl", "3D model (STL)", "stl", "Drawings › 3D model", withProject(guard(() => download3d("stl", P())))),
   C("x-project", "Project file (.cfproj)", "save", "File › Export", withProject((p) => saveProject(p, null))),
+  // Tools
+  C("ailink", "AI Link: your AI assistant works on this project", "ai", "Tools › AI", aiLinkDialog, undefined,
+    "Connect your own AI assistant (Claude Desktop or Claude Code, through MCP) to the project open here"),
   // View
   C("theme-auto", "Theme: Auto (follows Windows)", "theme", "View › Look", () => setTheme("auto")),
   C("theme-light", "Theme: Light", "theme", "View › Look", () => setTheme("light")),

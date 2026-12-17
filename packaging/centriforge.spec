@@ -1,4 +1,5 @@
-# PyInstaller build of the CentriForge desktop app (one folder, windowed).
+# PyInstaller build of the CentriForge desktop app (one folder, windowed), and CentriForge-link.exe beside it (0.7.8 AI Link:
+# the bridge alone, one small console program, standard library only; the Claude Desktop extension carries a copy of it).
 #   cd packaging && pyinstaller --noconfirm centriforge.spec
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -35,3 +36,14 @@ pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="CentriForge", console=False,
           icon=os.path.join(SPECPATH, "centriforge.ico"))
 coll = COLLECT(exe, a.binaries, a.datas, name="CentriForge")
+
+# ---- CentriForge-link.exe (AI Link bridge): MCP on stdio, passes each call to the open window. One file, console (Claude starts it
+# with pipes and no window), nothing of the engine. It goes into the app folder, so the installer and the extension find it.
+link_a = Analysis([os.path.join(SPECPATH, "link.py")], pathex=[os.path.join(ROOT, "backend")], hiddenimports=["compsuite.ai.bridge", "compsuite.ai.tools"],
+                  excludes=["numpy", "scipy", "pandas", "matplotlib", "pydantic", "fastapi", "starlette", "uvicorn", "webview", "tkinter",
+                            "CoolProp", "shapely", "ezdxf", "pdfplumber", "pdfminer", "pypdfium2", "docx", "PIL"])
+link_exe = EXE(PYZ(link_a.pure), link_a.scripts, link_a.binaries, link_a.datas, [], name="CentriForge-link", console=True,
+               icon=os.path.join(SPECPATH, "centriforge.ico"))
+import shutil  # noqa: E402
+_ext = ".exe" if os.name == "nt" else ""
+shutil.copy2(os.path.join(DISTPATH, "CentriForge-link" + _ext), os.path.join(DISTPATH, "CentriForge", "CentriForge-link" + _ext))

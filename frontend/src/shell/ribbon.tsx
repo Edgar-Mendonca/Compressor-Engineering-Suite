@@ -4,6 +4,7 @@ import { For, Show, createSignal, type JSX } from "solid-js";
 import type { Json } from "../api";
 import { applyScope, hasBook, pickCase, setAutosave, setProject, setTheme, store, THEMES } from "../store";
 import { CMDS, backstage, ribbonMin, setTab, setTellMe, tab, toggleRibbon } from "./cmds";
+import { aiOn } from "./ai";
 import { D, S } from "./state";
 import { helpCard } from "./helpui";
 import { Help, Icon, openMenu, type Item } from "./ui";
@@ -107,7 +108,7 @@ const V = (p: { v: string; l?: string; big?: boolean }) => <B c={`view:${p.v}`} 
 const cbItems = (): Item[] => [item("x-cb-docx", "Word (.docx)"), item("x-cb-pdf", "PDF"), item("x-cb-xlsx", "Excel (.xlsx)")];
 
 const TABS: [string, string][] = [["home", "Home"], ["aero", "Aero"], ["mech", "Mechanical"], ["dyn", "Dynamics"], ["aux", "Auxiliaries"], ["dwg", "Drawings"],
-  ["report", "Report"], ["test", "Test"], ["view", "View"], ["help", "Help"]];
+  ["report", "Report"], ["test", "Test"], ["tools", "Tools"], ["view", "View"], ["help", "Help"]];
 /** Contextual tabs: shown while their view is open (Chart Tools comes with the chart port in 0.7.x). */
 const CTX: { k: string; group: string; label: string; when: () => boolean }[] = [
   { k: "ctx3d", group: "3D Tools", label: "Model", when: () => S().page === "model3d" && !S().backstage },
@@ -222,6 +223,9 @@ export const Ribbon = () => {
       <Show when={t() === "test"}>
         <G l="Tests" h="g-tests"><V v="mrt" l="Running test" big /><V v="perftest" l="PTC 10" big /><V v="shoptest" l="Shop tests" big /></G>
         <G l="Studies" h="g-views"><V v="optimize" l="Optimise" big /></G>
+      </Show>
+      <Show when={t() === "tools"}>
+        <G l="AI" h="g-ai"><B c="ailink" l="AI Link" big on={aiOn()} /></G>
       </Show>
       <Show when={t() === "view"}>
         <G l="Look" h="g-theme">

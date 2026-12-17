@@ -9,7 +9,7 @@ import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, mark
 import { KActs, KBox, KBusy, KNote } from "./kc1";
 import { machineState } from "./fingerprint";
 import { OpenInSchema } from "../components/OpenInSchema";
-import { CON, EMPTY_BOOK, ListInput, TextIn, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, kept, liveChecks,
+import { CON, EMPTY_BOOK, ListInput, TextIn, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, importHook, kept, liveChecks,
   dataWarnings, inheritFrom, missingIn, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
 
 type Nav = Ctx & { open: (id: string) => void };
@@ -54,6 +54,10 @@ export function ImportPage(c: Nav) {
     setRes(r); setBook(r.book); setBaro0(r.book.barometer_bara); setBi(0); setSel(null); setMap({});
     setPage(r.pages.find((p: Json) => p.used)?.index ?? 0); setTab("review");
   };
+  useEffect(() => {   // a review the AI Link's assistant read (import_datasheet) lands here while the page is open
+    importHook.got = (r: Json) => { if (r.book?.source?.client) setClient(r.book.source.client); got(r); };
+    return () => { importHook.got = null; };
+  });
   const readFile = (f: File) => {
     setErr(""); setBusy(`Reading ${f.name}…`);
     const fr = new FileReader();

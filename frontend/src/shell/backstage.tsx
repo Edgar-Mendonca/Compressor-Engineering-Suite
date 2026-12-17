@@ -108,8 +108,7 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.8</span><b>AI Link</b><span>Claude reads and changes the open project.</span></div>
-            <div><span class="rmv">0.7.9</span><b>FEA on Datum Mesh</b><span>Impeller and disc stress solved by Datum Mesh, our solver as a cross-check.</span></div>
+          <div class="rmtile"><div class="next"><span class="rmv">0.7.9</span><b>FEA on Datum Mesh</b><span>Impeller and disc stress solved by Datum Mesh, our solver as a cross-check.</span></div>
             <div><span class="rmv">0.7.10</span><b>Bearings, seals and lube</b><span>Bearing film temperature, damper seals, thrust film, API 614 systems.</span></div></div></section>
       </div>
       <UpdateCard />

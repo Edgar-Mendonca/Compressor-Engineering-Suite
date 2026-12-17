@@ -26,6 +26,7 @@ from compsuite.api.datum_schema import router as datum_schema_router
 from compsuite.api.datum_calc import router as datum_calc_router
 from compsuite.api.printing import router as printing_router
 from compsuite.api.recovery import router as recovery_router
+from compsuite.ai.link import router as ai_router
 from compsuite.core.model import Project
 from compsuite.core.paths import database_path, resource_root
 from compsuite.core.storage import Store
@@ -55,6 +56,7 @@ app.include_router(printing_router)
 app.include_router(datum_plot_router)
 app.include_router(datum_schema_router)
 app.include_router(datum_calc_router)
+app.include_router(ai_router)
 store = Store(database_path())
 
 # Heavy engineering and reporting modules load on first use (or in the

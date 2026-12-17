@@ -25,6 +25,7 @@ const RIBBON: Record<string, Topic> = {
   "g-theme": { t: "Look", what: "Theme (Auto follows Windows, Light, Dark), text size and the zoom of the page area.", how: ["The zoom is also on the status bar.", "Ctrl+F1 collapses the ribbon to its tab names."] },
   "g-window": { t: "Window", what: "Parts of the window: the ribbon, the Tell Me box and the dashboard." },
   "g-help": { t: "Help", what: "Getting started, the glossary of compressor terms, the keyboard shortcuts, the theory handbook, the guided tutorial and what CentriForge is for." },
+  "g-ai": { t: "AI Link", what: "Your own AI assistant (Claude Desktop or Claude Code, through MCP) works on the project open here: it reads inputs, cases, results and calculation steps, explains checks, changes inputs and runs the analysis. Every change is one Undo step and a note says what it did; nothing is saved unless you ask. Off until you switch it on; only programs on this computer can reach it." },
   "g-tools3d": { t: "3D Tools", what: "Shown while the 3D model is in view: download it as STEP or STL." },
   "g-toolsdwg": { t: "Sheet Tools", what: "Shown while the drawings are in view: download the drawing set as DXF, DWG or PDF." },
 };

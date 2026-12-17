@@ -1,0 +1,23 @@
+/* 0.7.8 AI Link: the dialog (Tools › AI Link) and the status bar mark */
+.aild { display: grid; gap: 10px; }
+.aild .lead { margin: 0; color: var(--text2); line-height: 1.45; }
+.aild ol.steps { margin: 0; padding-left: 22px; display: grid; gap: 14px; }
+.aild ol.steps > li > b { color: var(--navy); }
+.aild ol.steps small { display: block; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+.aild .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.aild .aist { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line3); padding: 2px 7px; }
+.aild .aist.on { color: var(--ok-fg); border-color: var(--ok-fg); }
+.aild .cc { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.aild .cc > span { color: var(--text2); font-size: 12px; }
+.aild code, .aild pre.code { font: 11.5px var(--mono); background: var(--panel); border: 1px solid var(--line); padding: 2px 6px; user-select: all; overflow-wrap: anywhere; }
+.aild pre.code { padding: 8px; white-space: pre-wrap; margin: 6px 0; }
+.aild details summary { cursor: pointer; color: var(--text2); font-size: 12px; margin-top: 6px; }
+.aild ul.ex { margin: 6px 0 0; padding-left: 18px; color: var(--text2); }
+.aild .aimsg { margin: 0; padding: 8px 10px; border-left: 4px solid var(--green); background: var(--panel); }
+.aild .aimsg.err { border-left-color: var(--crit); }
+.aild details.file { border-top: 1px solid var(--line); padding-top: 8px; }
+.aild details.file p { margin: 6px 0; color: var(--text2); }
+.sbar .aimark { display: inline-flex; align-items: center; gap: 5px; color: var(--blue); font-weight: 600; }
+.sbar .aimark svg { width: 13px; height: 13px; }
+.sbar .aimark.busy { color: var(--warn-fg); }
+.sbar .aimark:hover { text-decoration: underline; }

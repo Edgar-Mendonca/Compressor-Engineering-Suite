@@ -23,6 +23,12 @@ function chartKey(data: Json[], layout: Json, datum = false) {
 /** What a chart frame (kit ChartFrame) can do with the chart: export it, open its editor, and read what it draws (the
  *  chart spec and the user's chart edits, for the Datum Plot copy). */
 export type PlotApi = { exportAs: (fmt: string) => Promise<void>; toggleEdit: () => void; chart: () => { spec: Json; opts: Json } };
+/** 0.7.8 AI Link: what the assistant can do with a chart on screen (shell/ai.tsx): read what it draws, change its settings as
+ *  the chart editor does, and make its export files. */
+export type PlotHandle = { title: () => string; meta: () => Json; data: () => Json[]; opts: () => Opts; base: () => Opts; drawn: () => boolean;
+  edit: (patch: Opts | null) => Opts; file: (fmt: string) => Promise<{ blob: Blob; name: string }> };
+/** Every chart on screen, by its drawing box (the element with class "plot"). */
+export const PLOTS = new Map<HTMLElement, PlotHandle>();
 /** The point under the cursor: series i, point j, its x / y. */
 export type PlotNear = { i: number; j: number; x: number; y: number; name: string; color: string };
 
@@ -132,7 +138,7 @@ export function Plot({ data, layout, height = 340, datum = false, bare = false, 
     setCursor({ fx, fy, x: fromFrac(ax, m.xlim, m.xlog), y: fromFrac(ay, m.ylim, m.ylog), near, a });
   };
 
-  const exportAs = async (fmt: string) => {
+  const fileOf = async (fmt: string) => {
     const name = (titleOf(layout?.title) || res?.meta?.labels?.y || "chart").replace(/[^\w-]+/g, "_");
     let blob: Blob;
     if (fmt === "csv") {
@@ -143,8 +149,37 @@ export function Plot({ data, layout, height = 340, datum = false, bare = false, 
     } else {
       blob = await (await post(`/api/plot/export/${fmt}`, { ...body, dpi: Number(opts.dpi ?? 600) })).blob();
     }
-    await saveBlob(blob, `${name}.${fmt}`);
+    return { blob, name: `${name}.${fmt}` };
   };
+  const exportAs = async (fmt: string) => { const f = await fileOf(fmt); await saveBlob(f.blob, f.name); };
+
+  // the AI Link's handle on this chart (reads the latest state through a ref)
+  const live = useRef({ opts, res, data, layout, fileOf, key });
+  live.current = { opts, res, data, layout, fileOf, key };
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    PLOTS.set(el, {
+      title: () => titleOf(live.current.layout?.title) || live.current.res?.meta?.labels?.title || "",
+      meta: () => live.current.res?.meta ?? null, data: () => live.current.data, opts: () => live.current.opts, base, drawn: () => !!live.current.res,
+      edit: (patch) => {
+        const k = live.current.key;
+        const next: Opts = patch === null ? { ...base() } : { ...live.current.opts };
+        if (patch) for (const [p, v] of Object.entries(patch)) {
+          if (p === "series") {
+            const ser: Json = { ...(next.series ?? {}) };
+            for (const [i, sv] of Object.entries(v as Json)) ser[i] = { ...(ser[i] ?? {}), ...(sv as Json) };
+            next.series = ser;
+          } else next[p] = v === "" || v === null ? undefined : v;
+        }
+        setOpts(next);
+        save(k, patch === null ? {} : next);
+        return next;
+      },
+      file: (fmt) => live.current.fileOf(fmt),
+    });
+    return () => { PLOTS.delete(el); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (apiRef) apiRef.current = { exportAs, toggleEdit: () => setEdit((e) => !e), chart: () => body };
   const meta = res?.meta;

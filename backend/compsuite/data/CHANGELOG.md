@@ -3,6 +3,13 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.8 - 2026-12-17
+- **AI Link**: your own AI assistant (Claude Desktop or Claude Code) works on the open project – Tools › AI Link: switch it on, Add to Claude Desktop (or the command line for Claude Code); "AI Link is on" in the status bar
+- **Every command has a tool** (56): read and set any input (checked like the pages, ranges reported), run by level, stage or case, results, checks, calculation steps, cases and case book, datasheet import with its review, construction data, vendor comparison, performance datasheet, impeller 3D FEA, shop tests, running test, PTC 10, transients, parametric and sensitivity studies and the optimiser, charts (edit and export), views, save, print to PDF, exports and the Datum hand-offs; the list is in docs/AI-TOOLS.md
+- **Ready-made requests**: review the design, explain a check, compare with the vendor, what-if on an input
+- **Safe**: off until you switch it on; this computer only, with a key; every change is one Undo step and shown on screen; unsaved work never overwritten unasked; files only where you open or save them
+- **Without the window**: CentriForge --mcp-file works on a saved project (open, new from an example, run, results, save, export)
+
 ## 0.7.7 - 2026-12-17
 - **Charts to Datum Plot**: a Datum Plot button on every chart writes a .dplot with the data table, axes and units, colours, log scales, limit and reference lines, bands and labelled operating points, and opens it in Datum Plot (one-way copy; what Datum Plot cannot show is listed in its notes)
 - **Hand checks to Datum Calc**: "Open in Datum Calc" on the How it is calculated tab of every page – for the page, all records, a record or one step; Datum Calc works each step out itself with units and checks its result against CentriForge's (about two thirds of all steps live; the rest carried as values with the reason)

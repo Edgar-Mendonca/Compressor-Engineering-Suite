@@ -40,6 +40,11 @@ export const TitleBlockFields = (p: { cols?: number }) => {
 };
 const PD_DEFAULT_REPORT = { document_no: "", doc_revision: "A", title: "", client: "", company: "", prepared_by: "", checked_by: "", approved_by: "", date: "" };
 
+/** For the AI Link's print_pdf (shell/ai.tsx): the scope, whether the sheets are laid out, and the finished sheets. */
+export const aiPrint: { scope: (s: PD.PrintOpts["scope"]) => void; ready: () => boolean; sheets: () => { html: string; name: string } | null } = {
+  scope: (s) => setOpts({ scope: s }), ready: () => false, sheets: () => null,
+};
+
 export const PrintPage = () => {
   let frame!: HTMLIFrameElement;
   let box!: HTMLDivElement;
@@ -116,6 +121,9 @@ export const PrintPage = () => {
     } catch (e) { toast({ text: (e as Error).message, error: true }); }
     finally { setBusy(false); }
   };
+  aiPrint.ready = () => !!hs() && pages() > 0 && !status();
+  aiPrint.sheets = () => { const d = frame?.contentDocument; return d && pages() ? { html: PD.sheetsDoc(d), name: fileName() } : null; };
+  onCleanup(() => { aiPrint.ready = () => false; aiPrint.sheets = () => null; });
   const printNow = () => { const w = frame.contentWindow; if (w && pages()) { w.focus(); w.print(); } };
 
   const names = () => PD.caseNames(S().results, S().project);

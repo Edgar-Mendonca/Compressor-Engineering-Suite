@@ -15,6 +15,7 @@ import { Ribbon, TitleBar } from "./ribbon";
 import { D, S, dotWord, machineWord, viewDot } from "./state";
 import { TellMe } from "./tellme";
 import { DialogHost, Help, Icon, Menu, Toasts, closeDialog, dialogOpen } from "./ui";
+import { AiMark, initAi } from "./ai";
 import { GROUP_NAMES, VIEWS, viewOf } from "./views";
 
 const SideBar = () => {
@@ -55,6 +56,7 @@ const StatusBar = () => {
         </Show>
         <span class="sep" /><span>{edition()}</span><span class="sep" /><span>{S().project?.datasheet?.units ?? "SI"}</span>
       </Show>
+      <AiMark />
       <span class="grow" />
       <span class="zoom"><button title="Zoom out" onClick={() => setZoom(S().zoom - 10)}><Icon n="zoom" /></button>
         <input type="range" min="50" max="200" step="10" aria-label="Zoom" value={S().zoom} onInput={(e) => setZoom(Number(e.currentTarget.value))} />
@@ -101,7 +103,7 @@ const keys = (e: KeyboardEvent) => {
 
 export const Shell = () => {
   init();
-  onMount(() => document.addEventListener("keydown", keys));
+  onMount(() => { document.addEventListener("keydown", keys); void initAi(); });
   onCleanup(() => { document.removeEventListener("keydown", keys); closeDialog(); });
   return (
     <div class="cfw">

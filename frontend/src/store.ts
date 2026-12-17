@@ -138,10 +138,11 @@ export const moveDoc = (id: string, to: number) => {
 // ---- project and run
 let draftT = 0, lastEdit = 0;
 const UNDO_MAX = 100;
-/** Change the open project (an undo step; keystrokes within half a second make one step). */
-export const setProject = (p: Json) => {
-  const now = Date.now(), merge = now - lastEdit < 500 && state.undo.length > 0;
-  lastEdit = now;
+/** Change the open project (an undo step; keystrokes within half a second make one step; `step` = always its own step,
+ *  as the AI Link's changes are). */
+export const setProject = (p: Json, step = false) => {
+  const now = Date.now(), merge = !step && now - lastEdit < 500 && state.undo.length > 0;
+  lastEdit = step ? 0 : now;
   const undo = merge || !state.project ? state.undo : [...state.undo, state.project].slice(-UNDO_MAX);
   store.set({ project: p, dirty: true, undo, redo: [] });
   window.clearTimeout(draftT);   // the draft is written once typing pauses, not on every keystroke
@@ -163,14 +164,14 @@ export const redo = () => {
 
 /** Runs of each document (a run keeps going and lands in its own tab when another tab is shown). */
 const aborts = new Map<string, AbortController>();
-export async function run(p: Json) {
+export async function run(p: Json, level: "full" | "fast" = "full") {
   const doc = state.active;
   aborts.get(doc)?.abort();
   const ac = new AbortController();
   aborts.set(doc, ac);
   store.set({ running: true, started: Date.now(), error: "" });
   try {
-    const r = await api.run(p, "full", ac.signal);
+    const r = await api.run(p, level, ac.signal);
     patchDoc(doc, { results: r, ranWith: runKey(p), casing: 0 });
   } catch (e) {
     if (!ac.signal.aborted) patchDoc(doc, { error: (e as Error).message });

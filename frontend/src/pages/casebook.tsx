@@ -274,6 +274,13 @@ export function conText(field: string, v: Json): string {
 export type Sel = { key?: string; page: number; box: number[] | null; text?: string };
 export type Kept = { res: Json; book: Json; client: string; bi: number; baro0: number };
 export const kept: { v: Kept | null } = { v: null };   // the last review survives a visit to another page
+/** 0.7.8 AI Link: a review the assistant read (import_datasheet) shown on the Datasheet import view; the open page takes it at
+ *  once (its `got`), otherwise it is kept for the page to show when it opens. */
+export const importHook: { got: ((r: Json) => void) | null } = { got: null };
+export const showImport = (r: Json, client = "") => {
+  if (importHook.got) importHook.got(r);
+  else kept.v = { res: r, book: r.book, client: client || r.book?.source?.client || "", bi: 0, baro0: r.book?.barometer_bara ?? 1.01325 };
+};
 
 export const fkey = (b: number, c: number, s: number, f: string) => `${b}|${c}|${s}|${f}`;
 /** The book field a finding fills ("vendor.flow_std" is stored per unit). */

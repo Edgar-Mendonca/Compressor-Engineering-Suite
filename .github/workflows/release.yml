@@ -59,6 +59,23 @@ jobs:
           ./dist/CentriForge/CentriForge.exe --selftest > selftest.txt 2>&1 || { cat selftest.txt "$CENTRIFORGE_HOME/centriforge.log" 2>/dev/null; exit 1; }
           cat selftest.txt "$CENTRIFORGE_HOME/centriforge.log" 2>/dev/null || true
           grep -qh "selftest ok" selftest.txt "$CENTRIFORGE_HOME/centriforge.log" 2>/dev/null
+      - name: Self-test the AI Link (MCP on stdio, no window)
+        timeout-minutes: 5
+        working-directory: packaging
+        shell: bash
+        env:
+          CENTRIFORGE_HOME: ${{ runner.temp }}/cfhome
+        run: |
+          test -f dist/CentriForge/CentriForge-link.exe
+          python -c "import json; from compsuite.examples import export_gas; open('ai.cfproj','w').write(json.dumps({'format':'centriforge-project','version':1,'project':export_gas().model_dump(mode='json')}))"
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+          call='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_summary","arguments":{}}}'
+          for exe in dist/CentriForge/CentriForge.exe dist/CentriForge/CentriForge-link.exe; do
+            printf '%s\n%s\n' "$init" "$call" | "$exe" --mcp > mcp.txt
+            cat mcp.txt; grep -q '"serverInfo"' mcp.txt; grep -q 'AI Link is off' mcp.txt
+          done
+          printf '%s\n%s\n' "$init" "$call" | dist/CentriForge/CentriForge.exe --mcp-file ai.cfproj > mcpfile.txt
+          cat mcpfile.txt; grep -q 'Example export gas compressor' mcpfile.txt
       - name: Build installer
         working-directory: packaging
         shell: pwsh

@@ -3,6 +3,7 @@
   compsuite example > project.json
   compsuite run project.json --out results/ [--fast]
   compsuite serve [--port 8000]
+  compsuite mcp [project.cfproj]      AI Link tools on a project file over MCP (stdio), e.g. for Claude Code
 """
 
 from __future__ import annotations
@@ -45,7 +46,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
     s.add_argument("--open", action="store_true", help="open the browser once the server is ready")
+    m = sub.add_parser("mcp", help="serve the AI Link's tools on a project file over MCP (stdio)")
+    m.add_argument("project", nargs="?")
     args = ap.parse_args(argv)
+    if args.cmd == "mcp":
+        from compsuite.ai.mcpfile import main as mcp_file
+        return mcp_file(["--mcp-file", args.project] if args.project else [])
 
     if args.cmd == "example":
         print(Project().model_dump_json(indent=2))
