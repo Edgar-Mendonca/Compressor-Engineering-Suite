@@ -74,7 +74,7 @@ def test_stepped_shaft_from_the_datasheet(book):
     assert u["casings"][0]["lateral"]["modes_at_mcs"][0]["freq_cpm"] == pytest.approx(u0["casings"][0]["lateral"]["modes_at_mcs"][0]["freq_cpm"],
                                                                                       rel=1e-9)
     # same axial layout, thinner second section: shaft mass difference by hand
-    assert [(s["z0_m"], s["z1_m"]) for s in ro["sections"]] == pytest.approx([(s["z0_m"], s["z1_m"]) for s in ru["sections"]])
+    assert [z for s in ro["sections"] for z in (s["z0_m"], s["z1_m"])] == pytest.approx([z for s in ru["sections"] for z in (s["z0_m"], s["z1_m"])])
     rho = cas["_shaft_material"]["density_kg_m3"]
     L = sum(s["z1_m"] - s["z0_m"] for s in ro["sections"] if s["od_m"] == pytest.approx(0.215))
     assert L > 0.3
