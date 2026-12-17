@@ -7,6 +7,7 @@ import { StageOverview, type StageInfo } from "../workflow";
 import { CASING_WORD, MACHINE_WORD } from "./drawings";
 import { useRunAllHeld } from "./allcases";
 import { applyScope, store } from "../store";
+import { OpenInSchema } from "../components/OpenInSchema";
 
 /** The page for each checklist module id, from the module list. */
 export function pageForCheck(mod: string): string | undefined {
@@ -57,7 +58,7 @@ export function DashboardPage(c: Ctx & { open: (id: string) => void; stale: bool
   const opMark = (o: Json): Mark => (!o.feasible ? "fail" : o.surge_margin < smLim ? "fail" : o.surge_margin < tgt || o.notes?.length ? "att" : "ok");
   return (
     <KitPage id="dashboard">
-      <PageHeader crumb={["Home"]} title="Project dashboard" help="dashboard" runLabel="Run all" />
+      <PageHeader crumb={["Home"]} title="Project dashboard" help="dashboard" runLabel="Run all" tools={<OpenInSchema project={project} />} />
       <CheckBar items={all} onShow={(i) => { const p = pageForCheck(i.module); if (p) { open(p); return true; } }} />
       <div className="kscroll" data-testid="dash">
         <div style={{ flex: "none", display: "flex", flexDirection: "column", gap: 12 }}>

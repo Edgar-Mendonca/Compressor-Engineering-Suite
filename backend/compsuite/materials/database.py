@@ -213,7 +213,7 @@ def screen_materials(use: str, max_temp_c: float, min_temp_c: float, ph2s_bar: f
         m = get_material(r["key"])
         cap = sour and m["family"] in ("low_alloy", "carbon_steel")
         fy = at_temperature(r["key"], max_temp_c)["yield_mpa"] / m["yield_mpa"]
-        f = r"S_{y,use} = \min\big(S_y(T),\ 550\,f_y(T)\big),\quad S_y(T) = f_y(T)\,S_y" if cap else r"S_{y,use} = S_y(T) = f_y(T)\,S_y"
+        f = r"S_{y,use} = \min\big(S_y(T),\ 550\ \mathrm{MPa}\,f_y(T)\big),\quad S_y(T) = f_y(T)\,S_y" if cap else r"S_{y,use} = S_y(T) = f_y(T)\,S_y"
         rec.step(f"Usable yield of {r['key']}", f, {"S_y": (m["yield_mpa"], "MPa"), "f_y(T)": fy, "T_{max}": (max_temp_c, "°C")},
                  r["usable_yield_mpa"], "MPa", "S_{y,use}", i, note="Derating factor interpolated in the table for the material family"
                  + ("; sour-service hardness limit caps the strength" if cap else ""))

@@ -4,10 +4,11 @@ import { FIELDS } from "../components/feaFields";
 import { MeridionalSketch, VelocityTriangles } from "../components/ImpellerSketches";
 import { Register } from "../components/Calc";
 import { MODULES } from "../modules";
-import { Lazy, cas, sub, ImpellerFEAView, SectionPlot, Kpis, Trace, checksFor, splitUnit, type Ctx } from "./common";
+import { Lazy, cas, sub, ImpellerFEAView, SectionPlot, Kpis, checksFor, splitUnit, type Ctx } from "./common";
 import { CheckBar, ChartFrame, colsOf, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton,
   SplitLayout, kfmt, usePageTab, useSys, type Mark } from "../kit/kit";
 import { digitsIn, show, toShown, toSI, unitIn } from "../kit/units";
+import { HowTab } from "./kc2";
 
 export function ImpellerFEA({ fea }: { fea: Json }) {
   const [sel, setSel] = useState(0);
@@ -209,7 +210,7 @@ export function ImpellerPage(c: Ctx) {
           : tab === "checks" ? <div className="kscroll"><ResultTable title="Checks" sub="Impellers and disk stress" rows={checks} mark={(i) => markOf(i.status)}
             cols={[{ key: "c", label: "Check", get: (i) => i.check, text: true, cls: () => "wrap" }, { key: "l", label: "Limit", get: (i) => String(i.criterion).replace(/<=/g, "≤").replace(/>=/g, "≥"), text: true },
               { key: "v", label: "Value", get: (i) => i.value }, { key: "r", label: "Reference", get: (i) => i.reference, text: true, cls: () => "mut" }]} /></div>
-            : <div className="kscroll content-06">{traces.map((t, i) => <Trace key={i} trace={t} />)}</div>}
+            : <HowTab traces={traces} />}
     </KitPage>
   );
 }

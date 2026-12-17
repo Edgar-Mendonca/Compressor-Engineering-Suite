@@ -142,7 +142,8 @@ export const pageOf = (module: string) => PAGE.find(([p]) => (module ?? "").star
 let THEORY: Record<string, string> = {};
 api.theory().then((l: Json[]) => { THEORY = Object.fromEntries(l.map((p) => [p.id, p.title])); }).catch(() => undefined);
 
-export function Steps({ trace }: { trace: Json }) {
+/** The steps of a record; ``action`` adds a control on each step's line (index in trace.steps), e.g. "Calc" (0.7.7). */
+export function Steps({ trace, action }: { trace: Json; action?: (i: number) => ReactNode }) {
   useRegister(trace);
   const steps = (trace?.steps ?? []) as Step[];
   const syms = Object.entries((trace?.symbols ?? {}) as Record<string, [string, string]>);
@@ -154,7 +155,7 @@ export function Steps({ trace }: { trace: Json }) {
       <h4>Calculation steps</h4>
       {rows.length > 1 && <div className="seg">{rows.map((r) => <button key={String(r)} className={r === row ? "on" : ""} onClick={() => setRow(r)}>{r == null ? "General" : `Row ${r + 1}`}</button>)}</div>}
       <ol className="steps">{steps.filter((s) => rows.length < 2 || s.row === row).map((s, i) => (
-        <li key={i}><details><summary><b>{s.name}</b> = {val(s.result)} {s.unit}</summary><StepCard entry={{ step: s, trace }} compact /></details></li>))}</ol>
+        <li key={i}><details><summary><b>{s.name}</b> = {val(s.result)} {s.unit}{action?.(steps.indexOf(s))}</summary><StepCard entry={{ step: s, trace }} compact /></details></li>))}</ol>
       {syms.length > 0 && <details><summary><b>Symbols</b> <span className="muted">({syms.length})</span></summary>
         <table className="t where"><thead><tr><th>Symbol</th><th>Meaning</th><th>Unit</th></tr></thead><tbody>
           {syms.map(([k, [m, u]]) => <tr key={k}><td><Tex tex={k} /></td><td>{m}</td><td>{u}</td></tr>)}</tbody></table></details>}

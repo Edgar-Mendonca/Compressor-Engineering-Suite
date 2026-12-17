@@ -4,10 +4,10 @@
 import { useEffect, useRef, useState } from "react";
 import { type Json } from "../api";
 import { Register } from "../components/Calc";
-import { Trace } from "./common";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Skeleton, SplitLayout, kfmt,
   usePageTab, type Mark } from "../kit/kit";
 import { EditGrid, ErrLine, KvTable, StatusMark, Steps } from "./kc3";
+import { HowTab } from "./kc2";
 
 type Ctx = { project: Json; results: Json; casing: number; setProject: (p: Json) => void; running?: boolean };
 const post = async (url: string, body: unknown) => {
@@ -244,7 +244,7 @@ export function ShopTestsPage(c: Ctx) {
       {d?.trace && <Register traces={[d.trace]} />}
       {header}{bar}
       {tab === "results" ? results() : tab === "residual" ? residual() : tab === "highspeed" ? highspeed() : tab === "overspeed" ? overspeed()
-        : <div className="kscroll content-06">{d?.trace ? <Trace trace={d.trace} /> : <p className="muted">Calculating…</p>}</div>}
+        : (d?.trace ? <HowTab traces={[d.trace]} /> : <div className="kscroll content-06"><p className="muted">Calculating…</p></div>)}
     </KitPage>
   );
 }

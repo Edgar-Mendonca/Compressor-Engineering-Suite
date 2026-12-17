@@ -5,10 +5,11 @@ import { useEffect, useState } from "react";
 import { api, type Json } from "../api";
 import { SERIES } from "../components/Plot";
 import { Register } from "../components/Calc";
-import { checksFor, Trace, type Ctx } from "./common";
+import { checksFor, type Ctx } from "./common";
 import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, PageHeader, ResultTable, Skeleton, SplitLayout,
   usePageTab, type Col } from "../kit/kit";
 import { KActs, KBusy, KNote } from "./kc1";
+import { HowTab } from "./kc2";
 
 // ------------------------------------------------------------------ process & aero
 const PROPS: [string, string, string][] = [["Z", "Compressibility Z", "–"], ["rho", "Density ρ", "kg/m³"], ["cp", "Heat capacity cp", "J/(kg·K)"], ["k", "Ratio cp/cv", "–"],
@@ -127,7 +128,7 @@ export function ThermoPage(c: Ctx) {
 
   const traces = r.cases.map((x: Json) => x.trace).filter(Boolean);
   const body = () => {
-    if (tab === "how") return <div className="kscroll content-06">{r.cases.map((x: Json) => x.trace && <Trace key={x.case} trace={x.trace} />)}</div>;
+    if (tab === "how") return <HowTab traces={r.cases.map((x: Json) => x.trace)} />;
     if (tab === "charts") return <SplitLayout page="thermo" left={inputs} right={<>
       {busy && <KBusy text="Computing the phase envelope…" />}{err && <KNote kind="err">{err}</KNote>}
       {propChart()}{envChart()}</>} />;

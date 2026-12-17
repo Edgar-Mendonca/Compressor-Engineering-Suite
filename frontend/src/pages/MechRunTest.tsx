@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Trace } from "./common";
 import { Register } from "../components/Calc";
 import { fmt, type Json } from "../api";
 import { LiveChart } from "../components/LiveChart";
@@ -10,6 +9,7 @@ import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiS
   usePageTab, type KItem } from "../kit/kit";
 import { EditGrid, ErrLine, KChart, KTagsPanel, KvTable, StatusMark, Steps } from "./kc3";
 import { layout, TagCard, TrainScene, type TrainSpec } from "../components/TrainScene";
+import { HowTab } from "./kc2";
 
 // Mechanical running test (API 617 9th ed. 8.3.2 / 8.3.3), backend testing/mrt.py: test train,
 // speed-time plan with the lube-oil sequences, predicted probe response along the plan, acceptance,
@@ -608,7 +608,7 @@ export function MechRunTestPage(c: Ctx) {
       <TestPageStyle />
       {d?.trace && <Register traces={[d.trace]} />}
       {header}{bar}
-      {tab === "inputs" ? inputs() : tab === "train" ? train() : tab === "plots" ? plotsTab() : tab === "how" ? <div className="kscroll content-06"><Trace trace={d.trace} /></div> : results()}
+      {tab === "inputs" ? inputs() : tab === "train" ? train() : tab === "plots" ? plotsTab() : tab === "how" ? <HowTab traces={[d.trace]} /> : results()}
       <div className="capture" aria-hidden="true"><TrainAnim d={d} T={T} still svgRef={(e) => { capRef.current = e; }} /></div>
     </KitPage>
   );

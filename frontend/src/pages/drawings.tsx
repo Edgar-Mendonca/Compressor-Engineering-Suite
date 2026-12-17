@@ -8,9 +8,10 @@ import { Register } from "../components/Calc";
 import { safeName, saveBlob } from "../files";
 import { AnalysisBanner, ProvisionalBanner } from "../workflow";
 import { DrawingSet, TitleBlock } from "./drawingset";
-import { checksFor, Trace, useAskedTab, type Ctx } from "./common";
+import { checksFor, useAskedTab, type Ctx } from "./common";
 import { CheckBar, EmptyState, Field, Fold, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Skeleton, SplitLayout, kfmt, usePageTab } from "../kit/kit";
 import { KvTable, StatusMark } from "./kc3";
+import { HowTab } from "./kc2";
 
 const MachineModel3D = lazy(() => import("../components/MachineModel3D").then((m) => ({ default: m.MachineModel3D })));
 
@@ -519,7 +520,7 @@ export function DrawingsPage(c: Ctx) {
   </div>;
 
   const body = tab === "drawings" ? <DrawingSet c={c} /> : tab === "section" ? section() : tab === "model3d" ? <Model3DTab c={c} /> : tab === "dims" ? dimsTab()
-    : tab === "titleblock" ? <TitleBlock c={c} /> : <div className="kscroll content-06"><Trace trace={g.trace} /></div>;
+    : tab === "titleblock" ? <TitleBlock c={c} /> : <HowTab traces={[g.trace]} />;
   return (
     <KitPage id="drawings">
       <Register traces={[g.trace]} />

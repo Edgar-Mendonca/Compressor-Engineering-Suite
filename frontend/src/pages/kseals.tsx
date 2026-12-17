@@ -4,12 +4,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { fmt, type Json } from "../api";
 import { Register } from "../components/Calc";
-import { cas, checksFor, sub, Trace, type Ctx } from "./common";
+import { cas, checksFor, sub, type Ctx } from "./common";
 import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton,
   SplitLayout, kfmt, usePageTab, useSys, type Col, type Mark } from "../kit/kit";
 import { SchemaFields } from "../kit/schema";
 import { show } from "../kit/units";
 import { TargetFields } from "./kbasis";
+import { HowTab } from "./kc2";
 
 export type Seal = {
   id: string; name: string; type: string; part?: string; d?: number; teeth?: number; cDesign?: number; cMin?: number; cCold?: number;
@@ -267,7 +268,7 @@ export function SealsPage(c: Ctx) {
           foot={<span>{cond.heater_required ? "Seal gas heater required." : "No seal gas heater needed."} Hydrocarbon dew point {cond.hydrocarbon_dew_point_c == null ? "none found" : `${fmt(cond.hydrocarbon_dew_point_c, 1)} °C`}; water dew point {cond.water_dew_point_c == null ? "none" : `${fmt(cond.water_dew_point_c, 1)} °C`}.</span>} />}
       </> : <EmptyState title="No dry gas seals" text={`The shaft-end seals are ${END[end.type] ?? end.type}. Pick a dry gas seal in the inputs (Clearances tab) to see the seal gas checks.`} actions={<span />} />}
     </div>;
-    return <div className="kscroll content-06"><Trace trace={se.trace} /></div>;
+    return <HowTab traces={[se.trace]} />;
   };
 
   return (

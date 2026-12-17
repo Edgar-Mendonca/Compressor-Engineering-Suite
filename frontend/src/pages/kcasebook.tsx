@@ -8,6 +8,7 @@ import { sub, type Ctx } from "./common";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout, usePageTab } from "../kit/kit";
 import { KActs, KBox, KBusy, KNote } from "./kc1";
 import { machineState } from "./fingerprint";
+import { OpenInSchema } from "../components/OpenInSchema";
 import { CON, EMPTY_BOOK, ListInput, TextIn, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, kept, liveChecks,
   dataWarnings, inheritFrom, missingIn, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
 
@@ -387,7 +388,7 @@ export function CaseBookPage(c: Nav) {
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const header = <PageHeader crumb={["Requirements"]} title="Case book" help="cases" tabs={b ? tabs : undefined} tab={tab} onTab={setTab}
-    tools={busy ? <KBusy text="Applying…" /> : undefined} runLabel={b ? "Use for the analysis" : null} onRun={apply} />;
+    tools={busy ? <KBusy text="Applying…" /> : b ? <OpenInSchema project={c.project} pick /> : undefined} runLabel={b ? "Use for the analysis" : null} onRun={apply} />;
 
   if (!b) {
     return <KitPage id="cases">{header}<CheckBar items={[]} empty="The checks of the case book show once it has cases." /><div className="kscroll">

@@ -7,10 +7,11 @@ import { api, fmt, type Json } from "../api";
 import { SERIES } from "../components/Plot";
 import { MODULES } from "../modules";
 import { pageForCheck } from "./Dashboard";
-import { counts, Disclaimer, Trace, type Ctx } from "./common";
+import { counts, Disclaimer, type Ctx } from "./common";
 import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Skeleton, SplitLayout,
   usePageTab, type Col } from "../kit/kit";
 import { KActs, KNote } from "./kc1";
+import { HowTab } from "./kc2";
 
 // ------------------------------------------------------------------ evaluate
 /** Plain names (with units) for the study metrics; `scale` turns fractions into % for display. */
@@ -157,8 +158,8 @@ export function OptimizePage(c: Ctx) {
       <PageHeader crumb={["Test"]} title="Optimisation" help="optimize" tabs={tabs} tab={tab} onTab={setTab}
         runLabel={act[tab]?.[0] ?? null} onRun={() => act[tab]?.[1]()} />
       <CheckBar items={checks} empty="The constraint of an optimisation is checked here once it has run; studies have no checks of their own." />
-      {tab === "how" ? <div className="kscroll content-06">{traces.length ? traces.map((x, i) => <Trace key={i} trace={x.trace} />)
-        : <p className="muted">Run a study, a sensitivity or an optimisation to see how it is calculated.</p>}</div>
+      {tab === "how" ? <HowTab traces={traces.map((x) => x.trace)}
+        empty={<p className="muted">Run a study, a sensitivity or an optimisation to see how it is calculated.</p>} />
         : <SplitLayout page="optimize" left={inputs} right={right()} />}
     </KitPage>
   );

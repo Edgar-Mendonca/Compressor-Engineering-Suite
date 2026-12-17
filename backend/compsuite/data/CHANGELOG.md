@@ -3,6 +3,13 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.7 - 2026-12-17
+- **Charts to Datum Plot**: a Datum Plot button on every chart writes a .dplot with the data table, axes and units, colours, log scales, limit and reference lines, bands and labelled operating points, and opens it in Datum Plot (one-way copy; what Datum Plot cannot show is listed in its notes)
+- **Hand checks to Datum Calc**: "Open in Datum Calc" on the How it is calculated tab of every page – for the page, all records, a record or one step; Datum Calc works each step out itself with units and checks its result against CentriForge's (about two thirds of all steps live; the rest carried as values with the reason)
+- **Flow diagram to Datum Schema**: "Open in Datum Schema" on the Dashboard, Case book and Gas & duty pages writes a process flow diagram of the train – scrubbers, compressor sections, coolers and knockouts, side streams, anti-surge loops, driver and gearbox – with stream and equipment data for every case
+- Files go to the Datum folder in the CentriForge data folder and open with the Datum app installed; when none is installed the path is shown
+- Calculation records completed where a given value was missing (seal discharge coefficients, stress concentration fit)
+
 ## 0.7.6 - 2026-12-17
 - **Stepped shaft**: the rotor takes a shaft diameter under each impeller, section or zone between sections when the datasheet states them; impeller bores and masses follow; the seal sleeves step down to a stated journal
 - **Balance piston from its area**: when the datasheet gives the piston area, the piston diameter follows from it; piston leakage at normal and twice the clearance, compared with the vendor's

@@ -5,6 +5,7 @@ import type { Json } from "../api";
 import { ChartFrame, markOf, ResultTable, type Col, type Legend } from "../kit/kit";
 import "../kit/khelp_c2";
 import { Trace } from "./common";
+import { CalcBar } from "./kcalc";
 
 /** Okabe–Ito based series colours (the kit's --c1…). */
 export const PAL = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#7B4FA8", "#56B4E9", "#5B6878", "#CC79A7"];
@@ -43,8 +44,10 @@ export function ChecksTable({ items, title = "Checks", sub, empty }: { items: Js
 }
 
 /** "How it is calculated": the traces with their formulas (KaTeX) and assumptions. */
-export function HowTab({ traces, note }: { traces: Json[]; note?: ReactNode }) {
-  return <div className="kscroll content-06">{note && <p className="muted">{note}</p>}{traces.filter(Boolean).map((t, i) => <Trace key={i} trace={t} />)}</div>;
+export function HowTab({ traces, note, module, empty }: { traces: Json[]; note?: ReactNode; module?: string; empty?: ReactNode }) {
+  const ts = traces.filter(Boolean);
+  return <div className="kscroll content-06"><CalcBar traces={ts} module={module ?? [...new Set(ts.map((t) => t.module))].join(", ")}>
+    {note && <p className="muted">{note}</p>}{ts.length ? ts.map((t, i) => <Trace key={i} trace={t} />) : empty}</CalcBar></div>;
 }
 
 /** Pass / fail word. */

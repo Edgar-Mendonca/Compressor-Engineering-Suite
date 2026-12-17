@@ -4,7 +4,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fmt, type Json } from "../api";
 import { Register } from "../components/Calc";
-import { Trace } from "./common";
 import { safeName, saveFrom } from "../files";
 import { LiveChart } from "../components/LiveChart";
 import { ramp } from "../components/feaFields";
@@ -12,6 +11,7 @@ import { svgToPng } from "../components/testTags";
 import type { Ctx } from "./common";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, PageHeader, Panel, ResultTable, Skeleton, SplitLayout, usePageTab, type Col } from "../kit/kit";
 import { KActs, KNote } from "./kc1";
+import { HowTab } from "./kc2";
 
 // CFD-lite (backend aero/cfdlite.py): meridional streamline-curvature field, blade-to-blade loading and plan view,
 // vaneless diffuser / stall / volute, return-vane cascade, checks, report and CFD export. Particles move along the
@@ -291,7 +291,7 @@ export function CfdPage(c: Ctx) {
       {r?.trace && <Register traces={[r.trace]} />}
       {header}
       <CheckBar items={checks} empty={busy ? "Solving the stage flow…" : "The checks of CFD-lite appear once the stage flow is solved."} onShow={() => { setTab("results"); return false; }} />
-      {tab === "how" ? <div className="kscroll content-06">{r ? <Trace trace={r.trace} /> : wait}</div> : <SplitLayout page="cfd" left={inputs} right={right()} />}
+      {tab === "how" ? (r ? <HowTab traces={[r.trace]} /> : <div className="kscroll content-06">{wait}</div>) : <SplitLayout page="cfd" left={inputs} right={right()} />}
     </KitPage>
   );
 }

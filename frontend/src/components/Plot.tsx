@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import type { Json } from "../api";
 import { saveBlob } from "../files";
+import { toDatumPlot } from "../kit/datumplot";
 
 // Charts are drawn by the backend with matplotlib in a GraphPad Prism style and
 // shown as SVG. This component adds the data cursor, the chart editor and exports.
@@ -19,8 +20,9 @@ function chartKey(data: Json[], layout: Json, datum = false) {
   return `cf.chart.${datum ? "d." : ""}${t}`;
 }
 
-/** What a chart frame (kit ChartFrame) can do with the chart: export it and open its editor. */
-export type PlotApi = { exportAs: (fmt: string) => Promise<void>; toggleEdit: () => void };
+/** What a chart frame (kit ChartFrame) can do with the chart: export it, open its editor, and read what it draws (the
+ *  chart spec and the user's chart edits, for the Datum Plot copy). */
+export type PlotApi = { exportAs: (fmt: string) => Promise<void>; toggleEdit: () => void; chart: () => { spec: Json; opts: Json } };
 /** The point under the cursor: series i, point j, its x / y. */
 export type PlotNear = { i: number; j: number; x: number; y: number; name: string; color: string };
 
@@ -144,7 +146,7 @@ export function Plot({ data, layout, height = 340, datum = false, bare = false, 
     await saveBlob(blob, `${name}.${fmt}`);
   };
 
-  if (apiRef) apiRef.current = { exportAs, toggleEdit: () => setEdit((e) => !e) };
+  if (apiRef) apiRef.current = { exportAs, toggleEdit: () => setEdit((e) => !e), chart: () => body };
   const meta = res?.meta;
   const lim = (k: string, i: number) => (opts[k]?.[i] ?? "");
   const setLim = (k: string, i: number, v: string) => {
@@ -158,6 +160,8 @@ export function Plot({ data, layout, height = 340, datum = false, bare = false, 
       {!bare && <div className="pbar">
         <button className={`chip ${edit ? "on" : ""}`} onClick={() => setEdit(!edit)}>Edit chart</button>
         {["png", "svg", "pdf", "csv"].map((f) => <button key={f} className="chip" onClick={() => exportAs(f)}>{f.toUpperCase()}</button>)}
+        <button className="chip" title="Copy this chart to Datum Plot (a .dplot file, opened in Datum Plot; a one-way copy)"
+          onClick={() => toDatumPlot(body, titleOf(layout?.title) || res?.meta?.labels?.title || "", "", box.current)}>Datum Plot</button>
       </div>}
       <div ref={box} className={`plot ${datum ? "datum" : ""}`} style={{ minHeight: h }} onMouseMove={onMove} onMouseLeave={() => setCursor(null)}>
         {res ? <div className="svg" dangerouslySetInnerHTML={{ __html: res.svg }} /> : <div className="ploading" style={{ height: h }}>Drawing chart…</div>}

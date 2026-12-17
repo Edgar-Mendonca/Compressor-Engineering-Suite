@@ -1,6 +1,7 @@
 import { createContext, lazy, Suspense, useContext } from "react";
 import type { Json } from "../api";
 import { Steps, Val, openTheory, pageOf } from "../components/Calc";
+import { CalcButton } from "./kcalc";
 
 export const ImpellerFEAView = lazy(() => import("../components/ImpellerFEAView").then((m) => ({ default: m.ImpellerFEAView })));
 export const SectionPlot = lazy(() => import("../components/ImpellerFEAView").then((m) => ({ default: m.SectionPlot })));
@@ -74,10 +75,11 @@ export function Trace({ trace }: { trace: Json }) {
   return (
     <details className="card" style={{ marginTop: 14 }}>
       <summary>How this is calculated <span className="muted">— {trace.method}</span></summary>
-      {pageOf(trace.module) && <button className="chip" style={{ float: "right" }} onClick={() => openTheory(pageOf(trace.module))}>Theory handbook ›</button>}
+      <span style={{ float: "right", display: "flex", gap: 6 }}><CalcButton trace={trace} />
+        {pageOf(trace.module) && <button className="chip" onClick={() => openTheory(pageOf(trace.module))}>Theory handbook ›</button>}</span>
       <h4>Assumptions</h4>
       <ul>{trace.assumptions.map((a: string) => <li key={a}>{a}</li>)}</ul>
-      <Steps trace={trace} />
+      <Steps trace={trace} action={(i) => <CalcButton trace={trace} step={i} small />} />
       {trace.warnings.length > 0 && <ul>{trace.warnings.map((w: string) => <li key={w} className="status attention">{w}</li>)}</ul>}
       <p className="muted">Engine {trace.engine} · v{trace.version} · inputs {trace.inputs_hash}</p>
     </details>

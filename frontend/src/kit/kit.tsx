@@ -10,6 +10,7 @@ import { saveBlob, toast } from "../files";
 import { splitUnit, useAskedTab } from "../pages/common";
 import { helpCard } from "../shell/helpui";
 import { isStale, ls, run, setProject, store, type State } from "../store";
+import { toDatumPlot } from "./datumplot";
 import { registerHelp } from "./khelp";
 import "./khelp_c3";
 import { digitsIn, kfmt, kparse, systemOf, toSI, toShown, unitIn, type System } from "./units";
@@ -352,7 +353,8 @@ export function ResultTable({ title, sub, cols, rows, mark, sel, onRow, foot, to
 
 // ---------------------------------------------------------------- chart frame
 export type Legend = { label: ReactNode; color: string; kind?: "line" | "dash" | "dot" | "band" | "diamond" | "ring" | "point" };
-/** Datum Plot style chart: title, subtitle and legend in the frame header, Export menu (PNG, SVG, PDF, CSV, edit), hover readout.
+/** Datum Plot style chart: title, subtitle and legend in the frame header, Datum Plot (0.7.7: the chart as a .dplot opened in
+ *  Datum Plot, a one-way copy), Export menu (PNG, SVG, PDF, CSV, edit), hover readout.
  *  The chart is drawn by the app's chart engine (components/Plot, backend prism.py) in its "datum" look. */
 export function ChartFrame({ title, sub, legend, data, layout, height = 340, readout, tools, testid }: {
   title: ReactNode; sub?: ReactNode; legend?: Legend[]; data: Json[]; layout?: Json; height?: number; readout?: (p: PlotNear) => ReactNode;
@@ -368,6 +370,15 @@ export function ChartFrame({ title, sub, legend, data, layout, height = 340, rea
   }, [menu]);
   const go = (f: string) => { setMenu(false); if (f === "edit") api.current?.toggleEdit(); else api.current?.exportAs(f).catch((e) => toast({ text: (e as Error).message, error: true })); };
   const lay = useMemo(() => ({ ...(layout ?? {}), legend_pos: "none" }), [layout]);
+  const [sending, setSending] = useState(false);
+  const toPlot = async () => {
+    const c = api.current?.chart();
+    if (!c || sending) return;
+    const hd = box.current?.querySelector("header .ttl");
+    setSending(true);
+    try { await toDatumPlot(c, hd?.querySelector("b")?.textContent?.trim() ?? "", hd?.querySelector("small")?.textContent?.trim() ?? "", box.current); }
+    finally { setSending(false); }
+  };
   return (
     <figure className="kcfr" ref={box} data-testid={testid} style={{ margin: 0 }}>
       <header>
@@ -377,6 +388,11 @@ export function ChartFrame({ title, sub, legend, data, layout, height = 340, rea
             {l.kind === "diamond" ? <i className="dm" /> : l.kind === "ring" ? <i className="tg" /> : l.kind === "point" ? <i className="dot" />
               : <i className={`sw ${l.kind === "dash" ? "da" : l.kind === "dot" ? "do" : l.kind === "band" ? "bd" : ""}`} />}{l.label}</span>))}</div>}
         <div className="tools" style={legend ? undefined : { marginLeft: "auto" }}>{tools}
+          <button className="kbtn kdplot" data-testid="to-datum-plot" disabled={sending} onClick={toPlot}
+            title="Open this chart in Datum Plot: its series, axes, units and reference lines as a .dplot document (a one-way copy)">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1v9.5H11" stroke="currentColor" fill="none" strokeWidth="1.1" />
+              <path d="M2.5 9C4.5 8.5 6 5.5 9.5 3" stroke="currentColor" fill="none" strokeWidth="1.1" /><path d="M9.5 1.4l1.4 1.4-1.4 1.4-1.4-1.4z" fill="#F2B233" /></svg>
+            {sending ? "SENDING…" : "DATUM PLOT"}</button>
           <button className="kbtn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1v7M3 4l3-3 3 3M1.5 8v2.5h9V8" stroke="currentColor" fill="none" strokeWidth="1.2" /></svg>EXPORT ▾</button></div>
       </header>

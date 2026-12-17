@@ -28,15 +28,20 @@ SURFACE = {"ground": (1.58, -0.085), "machined": (4.51, -0.265), "hot_rolled": (
 RELIABILITY = [(0.5, 1.0), (0.9, 0.897), (0.95, 0.868), (0.99, 0.814), (0.999, 0.753), (0.9999, 0.702)]
 
 
+def kt_fit(D: float, d: float, table) -> tuple[float, float]:
+    """Chart fit K_t = A (r/d)^b: A and b interpolated in D/d (clamped to the table)."""
+    rows = sorted(table)
+    ratios = [t[0] for t in rows]
+    rr = min(max(D / d, ratios[0]), ratios[-1])
+    return float(np.interp(rr, ratios, [t[1] for t in rows])), float(np.interp(rr, ratios, [t[2] for t in rows]))
+
+
 def kt_shoulder(D: float, d: float, r: float, table) -> float:
     ratio = D / d
     if ratio <= 1.0 + 1e-6:
         return 1.0
-    rows = sorted(table)
-    ratios = [t[0] for t in rows]
-    rr = min(max(ratio, ratios[0]), ratios[-1])
-    A = float(np.interp(rr, ratios, [t[1] for t in rows]))
-    b = float(np.interp(rr, ratios, [t[2] for t in rows]))
+    ratios = sorted(t[0] for t in table)
+    A, b = kt_fit(D, d, table)
     kt = A * (r / d) ** b
     if ratio < ratios[0]:
         kt = 1 + (kt - 1) * (ratio - 1) / (ratios[0] - 1)
@@ -89,7 +94,9 @@ def _point_steps(rec, i, d, di, r, D, ktb, ktt, kf, kfs, M, T, sb, tau, sax, F_a
                    "z_k": ("Position of load or bearing k", "m"), "R_k": ("Bearing reaction", "N"), "W_k": ("Gravity load at a node", "N"),
                    "P_k": ("Stage power", "W"), r"\omega": ("Shaft angular speed", "rad/s")})
     if r:
-        rec.step("Bending stress concentration factor", r"K_t = A\,(r/d)^{b}", {"D": (D, "m"), "d": (d, "m"), "r": (r, "m")}, ktb, "", "K_t", row=i,
+        A, b = kt_fit(D, d, KT_BEND)
+        rec.step("Bending stress concentration factor", r"K_t = A\,(r/d)^{b}", {"D": (D, "m"), "d": (d, "m"), "r": (r, "m"), "A": A, "b": b},
+                 ktb, "", "K_t", row=i,
                  note="A and b read from the stepped round bar chart fits, interpolated in D/d", ui="Kt b")
         q = (kf - 1) / (ktb - 1) if ktb > 1 else notch_sensitivity(mat["uts_mpa"], r)
         rec.step("Fatigue notch factor", r"K_f = 1 + q\,(K_t - 1)", {"q": q, "K_t": ktb}, kf, "", "K_f", row=i,
@@ -98,7 +105,7 @@ def _point_steps(rec, i, d, di, r, D, ktb, ktt, kf, kfs, M, T, sb, tau, sax, F_a
              note="Statics of the gravity loads W and bearing reactions R to the left of the point", ui="M N·m")
     rec.step("Torque", r"T(z) = \sum_{\text{impellers beyond } z} P_k/\omega", {}, T, "N·m", "T", row=i,
              note="Each impeller takes its own stage power out of the shaft", ui="T N·m")
-    rec.step("Bending stress", r"\sigma_b = \frac{32\,M\,d}{\pi\,(d^4 - d_i^4)}", {"M": (M, "N·m"), "d": (d, "m"), "d_i": (di, "m")}, sb, "MPa", r"\sigma_b", row=i, ui="σb MPa")
+    rec.step("Bending stress", r"\sigma_b = \frac{32\,|M|\,d}{\pi\,(d^4 - d_i^4)}", {"M": (M, "N·m"), "d": (d, "m"), "d_i": (di, "m")}, sb, "MPa", r"\sigma_b", row=i, ui="σb MPa")
     rec.step("Torsional shear stress", r"\tau = \frac{16\,T\,d}{\pi\,(d^4 - d_i^4)}", {"T": (T, "N·m"), "d": (d, "m"), "d_i": (di, "m")}, tau, "MPa", r"\tau", row=i, ui="τ MPa")
     rec.step("Axial stress", r"\sigma_{ax} = \frac{4\,F_{ax}}{\pi\,(d^2 - d_i^2)}", {"F_{ax}": (F_ax, "N"), "d": (d, "m"), "d_i": (di, "m")},
              sax, "MPa", r"\sigma_{ax}", row=i)
@@ -221,7 +228,7 @@ def shaft_integrity(model, rotor: dict, mat: dict, project, stage_powers_w: list
              note=f"Lowest yield safety factor of all checked points, at z = {crit_y['z_m'] * 1e3:.0f} mm")
     rec.step("Mid-span sag", r"K\,y = F_g", {"F_g": (W.sum(), "N")}, sag_mid * 1e6, "µm", "y_{mid}",
              note="Static deflection under gravity from the finite-element shaft model on its bearings, read at mid-span")
-    rec.step("Equivalent static stiffness", r"k_s = \frac{\sum W}{y_{mid} - \tfrac{1}{2}(y_{b1} + y_{b2})}",
+    rec.step("Equivalent static stiffness", r"k_s = \frac{\sum W}{\left|y_{mid} - \tfrac{1}{2}(y_{b1} + y_{b2})\right|}",
              {r"\sum W": (W.sum(), "N"), "y_{mid}": (float(np.interp(mid, z, y)), "m"), "y_{b1}": (ybrg[0], "m"), "y_{b2}": (ybrg[1], "m")},
              stiffness / 1e6, "MN/m", "k_s")
     return {"points": points, "moment_diagram": {"z_m": z.tolist(), "moment_nm": M.tolist(), "torque_nm": T.tolist()},

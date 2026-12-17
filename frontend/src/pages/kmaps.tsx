@@ -7,10 +7,11 @@ import { Register } from "../components/Calc";
 import { FixMachineCard } from "../workflow";
 import { MachineEditor } from "./casebook";
 import { machineState } from "./fingerprint";
-import { checksFor, Trace, type Ctx } from "./common";
+import { checksFor, type Ctx } from "./common";
 import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Readout, ResultTable, Seg,
   Skeleton, SplitLayout, kfmt, usePageTab, useSys, type Col, type Mark } from "../kit/kit";
 import { show } from "../kit/units";
+import { HowTab } from "./kc2";
 
 type View = "head" | "pressure_ratio" | "eta_p" | "power_kw";
 const VIEWS: [View, string][] = [["head", "Head"], ["pressure_ratio", "Pressure ratio"], ["eta_p", "Efficiency"], ["power_kw", "Power"]];
@@ -188,7 +189,7 @@ export function MapPage(c: Ctx) {
       cols={[{ key: "c", label: "Check", get: (i) => i.check.replace(/<=/g, "≤").replace(/>=/g, "≥"), text: true, cls: () => "wrap" },
         { key: "l", label: "Limit", get: (i) => i.criterion.replace(/<=/g, "≤").replace(/>=/g, "≥"), text: true },
         { key: "v", label: "Value", get: (i) => i.value }, { key: "r", label: "Reference", get: (i) => i.reference, text: true, cls: () => "mut" }]} /></div>;
-    if (tab === "how") return <div className="kscroll content-06"><Trace trace={sz.trace} /><Trace trace={pm.trace} /></div>;
+    if (tab === "how") return <HowTab traces={[sz.trace, pm.trace]} />;
     return (
       <SplitLayout page="maps" left={<MapInputs c={c} />} right={<>
         {bundleMode && <FixMachineCard c={c} onEdit={() => setTab("machine")} />}

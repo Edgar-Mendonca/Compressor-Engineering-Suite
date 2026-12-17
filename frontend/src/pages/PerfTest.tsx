@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Trace } from "./common";
 import { Register, Val } from "../components/Calc";
 import { fmt, type Json } from "../api";
 import { LiveChart, type Series } from "../components/LiveChart";
@@ -9,6 +8,7 @@ import { CheckBar, EmptyState, Field, Fold, InputsPanel, KitPage, KpiStrip, mark
   colsOf, usePageTab, type KItem } from "../kit/kit";
 import { BlurText, EditGrid, ErrLine, KChart, KTagsPanel, KvTable, StatusMark, Steps, tracesOf } from "./kc3";
 import { Arrow, Block, layout, TagCard, TrainScene, type TrainSpec } from "../components/TrainScene";
+import { HowTab } from "./kc2";
 
 // Shop performance test to ASME PTC 10-2022, backend testing/ptc10.py: Type 1 / Type 2 test design with
 // every test-gas combination screened, an animated 2.5D closed loop (gas flow, seal-gas system, surge),
@@ -599,7 +599,7 @@ export function PerfTestPage(c: Ctx) {
       <TestPageStyle />
       {(s.trace ?? d.trace) && <Register traces={[s.trace ?? d.trace]} />}
       {header}{bar}
-      {tab === "inputs" ? inputs() : tab === "loop" ? loopTab() : tab === "curves" ? curvesTab() : tab === "how" ? <div className="kscroll content-06"><Trace trace={s.trace ?? d.trace} /></div> : results()}
+      {tab === "inputs" ? inputs() : tab === "loop" ? loopTab() : tab === "curves" ? curvesTab() : tab === "how" ? <HowTab traces={[s.trace ?? d.trace]} /> : results()}
       {s.lines && <div className="capture" aria-hidden="true"><LoopAnim key={`cap-${secKey}-${sel?.gas}-${sel?.N_rpm}`} s={s} d={d} T={T} spec={spec} still svgRef={(e) => { capRef.current = e; }} /></div>}
     </KitPage>
   );

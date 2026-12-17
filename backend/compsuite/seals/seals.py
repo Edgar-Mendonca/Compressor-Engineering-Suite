@@ -222,8 +222,9 @@ def _stage_steps(rec, i, st, imp, sx, nxt, eye, inter, q, m, omega, sd, mw, gas)
                   "r_2": (r2, "m"), "r_h": (inter["diameter_m"] / 2, "m")}, inter["p_a"] / 1e5, "bara", "p_b", row=i,
                  note="Disc-side cavity behind the impeller, forced vortex at K ω down to the diaphragm bore")
         rec.step("Interstage leakage", r"\dot m = C_d\,\gamma\,\pi D c\,\frac{p_u}{\sqrt{Z\,R_s\,T_u}}\,\sqrt{\frac{1 - (p_d/p_u)^2}{N - \ln(p_d/p_u)}}",
-                 {"D": (inter["diameter_m"], "m"), "p_u": (inter["p_up"], "Pa"), "p_d": (inter["p_down"], "Pa"), "T_u": (inter["T_up"], "K"),
-                  r"\gamma": inter["carry_over"], "A": (inter["area_m2"], "m²"), r"p_{1,next}": (inter["p_b"], "Pa")},
+                 {"C_d": 0.71, "D": (inter["diameter_m"], "m"), "c": (inter["clearance_m"], "m"), "p_u": (inter["p_up"], "Pa"),
+                  "p_d": (inter["p_down"], "Pa"), "T_u": (inter["T_up"], "K"), "Z": gas.z(inter["T_up"], inter["p_up"]), "R_s": (rs, "J/(kg K)"),
+                  "N": sd.labyrinth_teeth, r"\gamma": inter["carry_over"], "A": (inter["area_m2"], "m²"), r"p_{1,next}": (inter["p_b"], "Pa")},
                  inter["mass_flow_kg_s"], "kg/s", r"\dot m", row=i,
                  note=(f"Diaphragm shaft seal: back cavity of impeller {st['index'] + 1} to the eye of impeller {nxt}"
                        + (" — REVERSED: the next eye is at the higher pressure (the diffuser and return channel recover more than the "
@@ -453,7 +454,8 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
     if bp is not None:
         rec.step("Balance piston leakage", r"\dot m = C_d\,\gamma\,A\,\frac{p_u}{\sqrt{Z\,R_s\,T_u}}\,\sqrt{\frac{1 - (p_d/p_u)^2}{N - \ln(p_d/p_u)}}",
                  {"C_d": 0.71, r"\gamma": bp["carry_over"], "A": (bp["area_m2"], "m²"), "p_u": (p_bp, "Pa"), "p_d": (P1, "Pa"), "T_u": (T_bp, "K"),
-                  "N": sd.balance_piston_teeth, "Z": gas.z(T_bp, p_bp), "R_s": (R / (mw / 1000.0), "J/(kg K)")}, bp_pct, "%", r"\dot m",
+                  "N": sd.balance_piston_teeth, "Z": gas.z(T_bp, p_bp), "R_s": (R / (mw / 1000.0), "J/(kg K)"), r"\dot m_c": (m, "kg/s")},
+                 bp_pct, "%", r"\dot m",
                  note=f"{bp['mass_flow_kg_s']:.3f} kg/s as a share of the compressor flow ({bp['mass_flow_2x_clearance_kg_s']:.3f} kg/s at twice the "
                       "clearance); "
                       + ("discharge to suction across the piston" if lay["piston_face"] == "back" else

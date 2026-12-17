@@ -21,6 +21,9 @@ from pydantic import BaseModel, Field
 from compsuite import APP_NAME, __version__
 from compsuite.api.appinfo import router as appinfo_router
 from compsuite.api.casebook import router as casebook_router
+from compsuite.api.datum_plot import router as datum_plot_router
+from compsuite.api.datum_schema import router as datum_schema_router
+from compsuite.api.datum_calc import router as datum_calc_router
 from compsuite.api.printing import router as printing_router
 from compsuite.api.recovery import router as recovery_router
 from compsuite.core.model import Project
@@ -49,6 +52,9 @@ app.include_router(appinfo_router)
 app.include_router(casebook_router)
 app.include_router(recovery_router)
 app.include_router(printing_router)
+app.include_router(datum_plot_router)
+app.include_router(datum_schema_router)
+app.include_router(datum_calc_router)
 store = Store(database_path())
 
 # Heavy engineering and reporting modules load on first use (or in the

@@ -5,6 +5,7 @@ import { api, fmt, type Json } from "../api";
 import { checksFor, Disclaimer, sub, type Ctx } from "./common";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, SplitLayout, kfmt, usePageTab, useSys, type Mark } from "../kit/kit";
 import { SchemaFields } from "../kit/schema";
+import { OpenInSchema } from "../components/OpenInSchema";
 import { digitsIn, kparse, toShown, toSI, unitIn } from "../kit/units";
 
 const TARGETS0 = { surge_margin_target_pct: 15, leakage_limit_pct: 5, attention_fraction: 0.9 };
@@ -231,7 +232,7 @@ export function GasCasesPage(c: Ctx) {
   </>;
   return (
     <KitPage id="gas">
-      <PageHeader crumb={["Requirements"]} title={`${cap("gas")} & duty`} help="gas" tabs={tabs} tab={tab} onTab={setTab} />
+      <PageHeader crumb={["Requirements"]} title={`${cap("gas")} & duty`} help="gas" tabs={tabs} tab={tab} onTab={setTab} tools={<OpenInSchema project={c.project} pick />} />
       <CheckBar items={checks} />
       <SplitLayout page="gas" left={inputs} right={right} />
     </KitPage>
