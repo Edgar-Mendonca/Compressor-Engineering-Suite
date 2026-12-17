@@ -67,24 +67,37 @@ def test_values_units_and_basis(result):
     assert {p.name for p in result.book.pseudo} == {"C7*", "C8*"}
 
 
+def test_vendor_power_rows_read_per_case(result):
+    # 0.7.6: train BHP, the power with the vendor's tolerance and the power at the driver are three different lines, one per case
+    for c in result.book.bundles[0].cases:
+        for s in c.sections:
+            assert (s.vendor["train_power_kw"], s.vendor["tolerance_power_kw"], s.vendor["driver_power_kw"]) == (3850, 4004, 4084)
+            assert s.vendor["power_kw"] in (2100, 1650)
+
+
 def test_every_value_has_its_source(result):
     assert result.findings and all(f["page"] is not None and len(f["box"]) == 4 for f in result.findings)
 
 
 def test_mw_cross_check_flags_the_wrong_case(result):
+    # Case B states a wrong MW (Main Bundle); the Small Bundle's MW-3 page repeats the stage-1 analysis in the stage-2 column (0.7.6)
     bad = [c for c in result.checks if c["status"] != "pass" and c.get("case") is not None and "MW from the composition" in c["text"]]
-    assert bad and {c["case"] for c in bad} == {1} and {c["bundle"] for c in bad} == {0}
+    assert {(c["bundle"], c["case"]) for c in bad if c["bundle"] == 0} == {(0, 1)}
+    small = result.book.bundles[1]
+    cp = [c for c in bad if c["bundle"] == 1]
+    assert len(cp) == 1 and cp[0]["section"] == 1 and cp[0]["kind"] == "copied_composition" and "MW-3" in small.cases[cp[0]["case"]].name
+    assert "Stage 1 is repeated in this column" in cp[0]["text"] and "Likely cause" in cp[0]["text"]
 
 
 def test_unknown_row_is_listed_then_learned(tmp_path, monkeypatch):
     monkeypatch.setenv("CENTRIFORGE_HOME", str(tmp_path))
     c = TestClient(__import__("compsuite.api.app", fromlist=["app"]).app)
     r = c.post("/api/casebook/import", json={"filename": "s.pdf", "data_b64": base64.b64encode(pdf()).decode(), "client": "Example client"}).json()
-    row = next(u for u in r["unused"] if "tolerance" in u["label"].lower())
-    assert c.post("/api/casebook/learn", json={"client": "Example client", "key": row["key"], "field": "vendor.train_power_kw"}).status_code == 200
+    row = next(u for u in r["unused"] if "margin" in u["label"].lower())
+    assert c.post("/api/casebook/learn", json={"client": "Example client", "key": row["key"], "field": "vendor.turndown_pct"}).status_code == 200
     r2 = c.post("/api/casebook/import", json={"filename": "s.pdf", "import_id": r["import_id"], "client": "Example client"}).json()
-    assert not [u for u in r2["unused"] if "tolerance" in u["label"].lower()]
-    assert r2["book"]["bundles"][0]["cases"][0]["sections"][0]["vendor"]["train_power_kw"] == 2180
+    assert not [u for u in r2["unused"] if "margin" in u["label"].lower()]
+    assert r2["book"]["bundles"][0]["cases"][0]["sections"][0]["vendor"]["turndown_pct"] == 12.0
     png = c.get(f"/api/casebook/page/{r['import_id']}/0.png")
     assert png.status_code == 200 and png.content[:4] == b"\x89PNG"
     assert c.get("/api/casebook/clients").json() == [{"name": "Example client", "labels": 1}]

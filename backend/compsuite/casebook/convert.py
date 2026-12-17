@@ -198,6 +198,9 @@ def apply(project: Project, bundle: int | None = None, section: int | None = Non
     lo, hi = min(mws, key=lambda t: t[1] or 0), max(mws, key=lambda t: t[1] or 0)
     if lo[1] and hi[1] and (hi[1] - lo[1]) / lo[1] > 0.01:
         notes.append(f"Each case runs with its own gas: molecular weight {lo[1]:.2f} ({lo[0]}) to {hi[1]:.2f} ({hi[0]}) kg/kmol in {b.section_names[si]}")
+    # data warnings of the bundle (casebook.datacheck): a gas analysis that does not belong to the MW stated beside it
+    from compsuite.casebook.datacheck import data_warnings
+    notes += [f"Data warning – {w['text']}" for w in data_warnings(book) if w["bundle"] == bi]
     p = project.model_copy(deep=True)
     p.gas = d.gas.model_copy(deep=True)
     p.cases = cases

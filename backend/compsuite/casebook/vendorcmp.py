@@ -33,8 +33,9 @@ TOLERANCES: list[tuple[str, str, str, str, float, str]] = [
     ("recycle", "Anti-surge recycle", "kg/h", "pct", 15.0, "difference of two flows: magnifies their errors"),
     ("head", "Polytropic head", "kJ/kg", "pct", 5.0, "API 617 head band at the normal point"),
     ("eta_p", "Polytropic efficiency", "%", "pts", 3.0, "scatter of generic stage-efficiency correlations"),
-    ("gas_power", "Gas power", "kW", "pct", 4.0, "API 617 power tolerance (104 %)"),
-    ("shaft_power", "Shaft power (bundle, vs vendor train power)", "kW", "pct", 4.0, "API 617 power tolerance (104 %)"),
+    ("gas_power", "Gas power (with internal leakage and seals)", "kW", "pct", 4.0, "API 617 power tolerance (104 %)"),
+    ("shaft_power", "Train power at the coupling (vs vendor train BHP)", "kW", "pct", 4.0, "API 617 power tolerance (104 %)"),
+    ("driver_power", "Power at the driver (train + gear)", "kW", "pct", 4.0, "API 617 power tolerance; the vendor's commercial tolerance taken out"),
     ("discharge_t", "Discharge temperature", "°C", "K", 5.0, "a ±3 point efficiency difference on a typical section"),
     ("speed", "Speed (bundle)", "rpm", "pct", 3.0, "head ~ speed²: ±5 % head ≈ ±2.5 % speed"),
     ("surge_flow", "Surge flow", "Am³/h", "pct", 10.0, "generic stage curves, anchored where the vendor gives surge points"),
@@ -80,7 +81,7 @@ def section_items(r: dict, s, tol: dict) -> list[dict]:
            item("recycle", r.get("recycle_kg_h"), rc_v, tol),
            item("head", r.get("head_kj_kg"), v.get("head_kj_kg"), tol),
            item("eta_p", r.get("eta_p_pct"), v.get("eta_p_pct"), tol),
-           item("gas_power", r.get("gas_power_kw"), v.get("power_kw"), tol),
+           item("gas_power", r["gas_power_total_kw"] if "gas_power_total_kw" in r else r.get("gas_power_kw"), v.get("power_kw"), tol),
            item("discharge_t", r.get("discharge_c"), to_c(s.discharge_temperature, s.temperature_unit), tol, "datasheet"),
            item("surge_flow", r.get("surge_flow_am3_h"), v.get("surge_flow_m3_h"), tol),
            item("turndown", r.get("turndown_pct"), v.get("turndown_pct"), tol)]
@@ -93,11 +94,30 @@ def section_items(r: dict, s, tol: dict) -> list[dict]:
     return out
 
 
+def vendor_driver_power(vendor: dict) -> tuple[float | None, str]:
+    """The vendor's power at the driver without its commercial power tolerance, and how it was found. A vendor that states the
+    train BHP (T), the power with its tolerance (T x 1.04) and the power at the driver (T x 1.04 + gear losses) gives the gear
+    losses as the last two's difference: like for like with ours is T + (driver - tolerance power)."""
+    d, t, tp = (_f(vendor.get(k)) for k in ("driver_power_kw", "train_power_kw", "tolerance_power_kw"))
+    if d is None:
+        return None, ""
+    if t is not None and tp is not None and tp >= t and d >= tp:
+        return t + (d - tp), (f"vendor train BHP {t:,.0f} + its external (gear) losses {d - tp:,.0f} kW (power at the driver {d:,.0f} less the "
+                              f"power with its tolerance {tp:,.0f}); the commercial tolerance x{tp / t:.3f} is a margin, not a loss")
+    return d, "the vendor's power at the driver as stated (any commercial tolerance in it is not taken out)"
+
+
 def bundle_case_items(bc: dict, vendor: dict, tol: dict) -> list[dict]:
-    """Per case of a bundle (one shaft): speed, and our shaft power summed over the sections vs the vendor's train power
-    (which can include gear and coupling losses we do not model: a positive vendor bias of 1-2 % is expected)."""
-    return [x for x in (item("speed", bc.get("speed_rpm"), vendor.get("speed_rpm"), tol),
-                        item("shaft_power", bc.get("power_kw"), vendor.get("train_power_kw"), tol)) if x]
+    """Per case of a bundle (one shaft): speed; our train power at the coupling (gas power of the sections + leakage compressed
+    again + seal and bearing losses, casebook.trainpower) against the vendor's train BHP, which holds the same losses; and our
+    power at the driver (+ gear losses) against the vendor's power at the driver without its commercial tolerance."""
+    out = [item("speed", bc.get("speed_rpm"), vendor.get("speed_rpm"), tol),
+           item("shaft_power", bc.get("power_kw"), vendor.get("train_power_kw"), tol)]
+    vd, how = vendor_driver_power(vendor)
+    x = item("driver_power", bc.get("driver_power_kw"), vd, tol)
+    if x:
+        x["basis"] = how
+    return [y for y in out + [x] if y]
 
 
 def rotor_items(con, rated_rpm: float | None, db, tol: dict, criticals_rpm: list[float] | None = None) -> list[dict]:

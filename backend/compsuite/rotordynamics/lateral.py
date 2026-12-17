@@ -26,6 +26,49 @@ def required_separation(af: float, below_min: bool) -> float | None:
     return min(16.0, base) if below_min else min(26.0, 10.0 + base)
 
 
+def fast_criticals(model: fe.RotorModel, n_mcs: float, n_upper_rpm: float, n_modes: int = 3, structural=None, basis=None) -> dict:
+    """Critical speeds without an unbalance sweep (the fast level), in two steps.
+
+    1. Undamped: the rotor's natural frequencies on isotropic supports of stiffness k (undamped critical speed map, API 684) and
+       where they cross the bearings' direct stiffness curves kxx(N) and kyy(N) (mean of the bearings, read at 30-135 % MCS):
+       one critical per mode and direction.
+    2. Damped: from each undamped critical, the damped eigenvalue whose frequency is nearest is followed to the synchronous
+       crossing f(N) = N (fixed point, bearing coefficients at N). The mode is tracked by frequency, not by whirl direction: on
+       anisotropic bearings a mode pair is nearly planar and its whirl label is not reliable, yet unbalance excites both.
+       Amplification factor at the crossing AF = 1 / (2 zeta) (single-degree-of-freedom equivalent of the half-power width); a
+       crossing with AF < 1 (zeta >= 0.5) gives no response peak and is not listed.
+    Returns {"undamped": [{"mode", "kxx_rpm", "kyy_rpm"}], "damped": [{"speed_rpm", "af", "damping_ratio", "logdec", "af_method"}]}."""
+    structural = structural or model.assemble_structural()
+    brg = [s for s in model.supports if s.kind == "bearing"]
+    sp_rpm = np.linspace(0.3, 1.35, 8) * n_mcs
+    co = [[b.coefficients(n * math.pi / 30) for b in brg] for n in sp_rpm]
+    kxx = [float(np.mean([c["kxx"] for c in row])) for row in co]
+    kyy = [float(np.mean([c["kyy"] for c in row])) for row in co]
+    ucs = fe.undamped_critical_speed_map(model, np.geomspace(1e7, 1e10, 31), n_modes=n_modes)
+    und = _ucs_intersections(ucs, sp_rpm.tolist(), kxx, kyy, n_upper_rpm)
+    out = []
+    for n0 in sorted(v for r in und for v in (r["kxx_rpm"], r["kyy_rpm"]) if v):
+        n, mode = n0, None
+        for _ in range(15):
+            md = fe.modal(model, n * math.pi / 30, 2 * n_modes + 4, structural=structural, basis=basis)["modes"]
+            if not md:
+                break
+            mode = min(md, key=lambda m: abs(m["freq_cpm"] - n))
+            done = abs(mode["freq_cpm"] - n) < 0.5
+            n = mode["freq_cpm"]
+            if done:
+                break
+        if mode is None or n > n_upper_rpm or any(abs(n - c["speed_rpm"]) < 2e-3 * n for c in out):
+            continue
+        z = mode["damping_ratio"]
+        if z >= 0.5:        # AF < 1: critically damped, no response peak (not a critical speed in the API sense)
+            continue
+        out.append({"speed_rpm": n, "af": 1 / (2 * z) if z > 0 else math.inf, "damping_ratio": z, "logdec": mode["logdec"],
+                    "undamped_rpm": n0, "af_method": "eigenvalue 1/(2 zeta) at the synchronous crossing"})
+    return {"undamped": und, "damped": sorted(out, key=lambda c: c["speed_rpm"]),
+            "stiffness_curve": {"speeds_rpm": sp_rpm.tolist(), "kxx": kxx, "kyy": kyy}}
+
+
 def amplitude_limit_um(mcs_rpm: float, cap: float) -> float:
     return min(25.4 * math.sqrt(12000.0 / mcs_rpm), cap)
 
@@ -175,7 +218,8 @@ def lateral_analysis(model: fe.RotorModel, rotor: dict, sizing: dict, project, w
             amps = resp["probes"][f"{c['z_m']:.4f}"]["major_um"]
             k_range = [i for i, s in enumerate(resp["speeds_rpm"]) if s <= n_trip]
             a_max = 2 * max(amps[i] for i in k_range)
-            radial_clr = (0.0025 * c["diameter_m"] + 1e-4) / 2 * 1e6
+            from compsuite.seals.seals import labyrinth_clearance
+            radial_clr = (project.seals.labyrinth_clearance_mm * 1e3 if project.seals.labyrinth_clearance_mm else labyrinth_clearance(c["diameter_m"]) * 1e6)
             dia_clr = 2 * radial_clr
             clr.append({"location": c["label"], "max_pk_pk_um": a_max, "diametral_clearance_um": dia_clr,
                         "ratio": a_max / dia_clr, "pass": a_max <= cr.clearance_ratio_limit * dia_clr})

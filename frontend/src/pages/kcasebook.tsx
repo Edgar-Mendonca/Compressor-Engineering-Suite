@@ -9,7 +9,7 @@ import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, mark
 import { KActs, KBox, KBusy, KNote } from "./kc1";
 import { machineState } from "./fingerprint";
 import { CON, EMPTY_BOOK, ListInput, TextIn, F_UNITS, MachineEditor, Num, P_UNITS, T_UNITS, caseName, colsOf, conText, conditionRows, emptySection, findingField, fkey, kept, liveChecks,
-  inheritFrom, missingIn, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
+  dataWarnings, inheritFrom, missingIn, mwOf, secOf, total, u3, useComponents, vendorLabel, vsort, withSection, type Col, type Sel } from "./casebook";
 
 type Nav = Ctx & { open: (id: string) => void };
 
@@ -434,8 +434,11 @@ export function CaseBookPage(c: Nav) {
     </InputsPanel>
   );
 
+  const warns = dataWarnings(book, cm.mw).filter((w) => w.bundle === bIdx);
   const status = <>
     {err && <KNote kind="err">{err}</KNote>}
+    {warns.length > 0 && <KNote kind="att" testid="cb-data-warnings"><b>Data warning{warns.length > 1 ? `s (${warns.length})` : ""}: the gas analysis does not match the stated molar mass</b>
+      <ul>{warns.map((w) => <li key={`${w.ci}-${w.si}`}>{w.text}</li>)}</ul></KNote>}
     {notes && <KNote kind="ok" testid="cb-applied">
       <b>{b.name} · {b.section_names[siA]} is now in the analysis</b> ({c.project.cases.length} case{c.project.cases.length === 1 ? "" : "s"} on the Gas page):
       the rotor and the mechanical pages use every impeller of {b.name}, the curves are those of {b.section_names[siA]}. Press Run all to update the results.

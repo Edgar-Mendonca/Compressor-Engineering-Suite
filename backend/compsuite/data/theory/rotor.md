@@ -12,7 +12,7 @@ Torsion is rarely the limit. A long, thin rotor bends easily and has a low first
 
 $$d = \max\left(d_t,\ \min\left(\frac{L_s}{8.5},\ 0.4\,D_2\right)\right)$$
 
-The span itself depends on the shaft size (journal length, seal zones, impeller pitch), so the layout is repeated until the diameter stops changing. Diameters are rounded up to 5 mm. The journals are 0.75 of the impeller-shaft diameter and the seal sleeves 0.95. The span-to-diameter ratio $L_s/d$ is shown as a quick stiffness indicator; above about 9 the rotor is flexible and stability needs a closer look.
+The span itself depends on the shaft size (journal length, seal zones, impeller pitch), so the layout is repeated until the diameter stops changing. Diameters are rounded up to 5 mm. The journals are 0.75 of the impeller-shaft diameter and the seal sleeves 0.95. When the journal diameter is given (for example from a vendor datasheet), the seal-sleeve zone keeps the same proportion between the two diameters actually there: $d_s = d_j + 0.8\,(d - d_j)$, which is the 0.95 rule when $d_j = 0.75\,d$. A stepped shaft (diameters stated per location: one per section, sections and the zones between them, or one per impeller, coupling end first) gives each impeller seat, its impeller bore and the zone between sections their own diameter; the design rule itself keeps one diameter, because the span (bending stiffness of the whole rotor) sets it, well above the torsion minimum. The span-to-diameter ratio $L_s/d$ is shown as a quick stiffness indicator; above about 9 the rotor is flexible and stability needs a closer look.
 
 The coupling half, balance piston, thrust collar and seal sleeves are added as point masses with mass and inertia from their size and material. Users can replace the whole geometry with their own sections and masses.
 
@@ -24,6 +24,8 @@ $$F_i = \Delta p\,\frac{\pi}{4}\left(D_s^2 - d^2\right) + \dot m\,c_1$$
 The sum $F_g$ of all impellers is far too large for a thrust bearing alone. A balance piston behind the last impeller sees discharge pressure on one side and suction pressure on the other (through the balance line):
 
 $$F_{bp} = \Delta p\,\frac{\pi}{4}\left(d_{bp}^2 - d_s^2\right)$$
+
+When a datasheet gives only the piston **area**, it is read as the pressurised annulus the piston force acts on, from the piston land to the shaft-end seal sleeve, $A = \tfrac{\pi}{4}(d_{bp}^2 - d_s^2)$, so $d_{bp} = \sqrt{4A/\pi + d_s^2}$ (the full disc reading would give a piston smaller than the shaft). The stated radial clearance would move the effective diameter to the middle of the gap, a change of a few tenths of a percent in area, so the land diameter is used.
 
 The piston diameter is chosen so that a small residual thrust $F_r = F_g - F_{bp}$ remains, always in the same direction, which keeps the thrust bearing loaded on its active side. Because the real pressures behind the impellers change with flow and seal wear, a swing of 30 % of the gross thrust is added to size the thrust bearing:
 

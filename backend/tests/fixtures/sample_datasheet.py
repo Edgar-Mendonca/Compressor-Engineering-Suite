@@ -2,7 +2,8 @@
 two bundles, cases with Stage 1 / Stage 2 columns, gauge pressures, dry standard flow, a gas analysis
 with pseudo-components and their property table, vendor rows, and the site barometer. Every case has its own
 gas (a different MW per case, and a stage-2 gas that differs from the stage-1 gas); a max-flow case has no gas
-analysis column; the Small Bundle is repeated for MW+3 / MW-3 with the variant named only in the page title.
+analysis column; the Small Bundle is repeated for MW+3 / MW-3 with the variant named only in the page title, and its MW-3 page
+repeats the stage-1 analysis in the stage-2 column (a copy the import must warn about).
 Written as PDF (reportlab) and as Excel (openpyxl) so both readers are tested on the same content."""
 
 from __future__ import annotations
@@ -76,7 +77,11 @@ def tables():
         res.append((suffix, bname, full, shifts))
     return res
 VENDOR = [("GAS POWER REQUIRED (kW)", (2100, 1650)), ("POLYTROPIC HEAD (N.m/kg)", (98000, 76000)), ("POLYTROPIC EFFICIENCY (%)", (80.5, 78.2)),
-          ("SURGE FLOW RATE (m3/hr)", (6100, 1500)), ("TURNDOWN (%)", (25.0, 30.0)), ("TOLERANCE POWER (kW)", (2180, 1710))]
+          ("SURGE FLOW RATE (m3/hr)", (6100, 1500)), ("TURNDOWN (%)", (25.0, 30.0)), ("SURGE MARGIN AT RATED (%)", (12.0, 18.0)),
+          # per case (one value under the case, in the Stage 1 column): train BHP = gas power + 100 kW bearing losses; the power with
+          # the vendor's +4 % tolerance; the power at the driver = that + 80 kW gear losses
+          ("TRAIN BHP REQUIRED (kW)", (3850, None)), ("APPLICABLE TOLERANCE POWER +4% (kW)", (4004, None)),
+          ("BHP AT DRIVER INCL. EXT. LOSSES (kW)", (4084, None))]
 BAROMETER = 1.008
 CONSTRUCTION = {  # two-column API-617-style form pages (left half, right half), one list per page; headings carry the component
     "Main Bundle": [[("■ SPEEDS:", "■ IMPELLERS:"),
@@ -123,7 +128,11 @@ CONSTRUCTION = {  # two-column API-617-style form pages (left half, right half),
                       ("CASING SPLIT RADIAL", "DIA @ IMPELLERS (MM) 220/215"),
                       ("■ CASING:", ""),
                       ("MATERIAL ASTM A350 LF2 CLASS 1", ""),
-                      ("MAX. ALLOWABLE PRESS. 4.6 MPAG", "")]],
+                      ("MAX. ALLOWABLE PRESS. 4.6 MPAG", "■ BALANCE PISTON:"),
+                      ("", "MATERIAL UNS N07718 AREA 0.012 (M2)"),   # area only (no diameter): the rotor derives the diameter
+                      ("", "NORMAL CLEARANCE (MM) 0.50 (DIAMETER)"),
+                      ("", "FLOW WITH NORMAL CLEARANCE (KG/H) 700"),
+                      ("", "FLOW WITH 2X NORMAL CLEARANCE (KG/H) 1400")]],
 }
 NOTE = "SETTLE OUT PRESSURE FOR 1ST & 2ND STAGE (COMMON CASING) IS 18 BARG."
 
@@ -144,9 +153,14 @@ def rows(cases):
     return out
 
 
-def comp_rows(cases, shifts):
+# 0.7.6 data warning: on the Small Bundle's MW-3 page the stage-2 column repeats the stage-1 analysis (a copy) while the stated
+# stage-2 MW is that of the real stage-2 gas: the import, Case book and All cases must warn about it
+COPY_STAGE2 = {("Small Bundle", " (MW-3)")}
+
+
+def comp_rows(cases, shifts, copy_stage2: bool = False):
     out = [("COMPOSITION", ["Stage 1", "Stage 2"] * len(cases))]
-    gs = [(gas_of("Stage 1", sh), gas_of("Stage 2", sh)) for sh in shifts]
+    gs = [(gas_of("Stage 1", sh), gas_of("Stage 1" if copy_stage2 else "Stage 2", sh)) for sh in shifts]
     for k in GAS["Stage 1"]:
         out.append((f"{k} Mol %", [g[k] if g else None for pair in gs for g in pair]))
     return out
@@ -191,7 +205,7 @@ def pdf() -> bytes:
                 if sub:
                     c.drawCentredString(x0 + dx * (2 * i + 0.5) + dx / 2, y - 9, sub)
             y -= 22
-            for lab, vals in (rows(cases) if table == "cond" else comp_rows(cases, shifts)):
+            for lab, vals in (rows(cases) if table == "cond" else comp_rows(cases, shifts, (bname, suffix) in COPY_STAGE2)):
                 c.drawString(40, y, lab)
                 for j, v in enumerate(vals or []):
                     if v is None:
@@ -236,7 +250,7 @@ def xlsx() -> bytes:
             ws.append([])
         ws.append([f"Operating Conditions - {bname}{suffix}"])
         ws.append([""] + [x for name, _, _ in cases for x in (name, "")])
-        for lab, vals in rows(cases) + [(None, None)] + comp_rows(cases, shifts):
+        for lab, vals in rows(cases) + [(None, None)] + comp_rows(cases, shifts, (bname, suffix) in COPY_STAGE2):
             ws.append([lab or ""] + list(vals or []))
         if bname in sheets:
             continue

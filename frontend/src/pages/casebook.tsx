@@ -133,9 +133,85 @@ export function Num({ value, onChange, nullable = true, label, width, placeholde
     onChange={(e) => { setT(e.target.value); const v = parse(e.target.value); if (v !== undefined) onChange(v); }} />;
 }
 
+/** Data warnings (0.7.6, the Case book side of casebook/datacheck.py): a section whose gas analysis does not belong to the molar
+ * mass stated beside it (beyond MW_TOL_PCT), or whose composition repeats another section's of the same case while the stated
+ * molar masses differ. Names the case, the computed and stated MW and the likely cause. */
+export const MW_TOL_PCT = 1.0;
+export type DataWarning = { bundle: number; ci: number; si: number; kind: "mw_mismatch" | "copied_composition"; computed: number | null; stated: number | null; text: string };
+const VAR_RE = /\bMW\s*([+-])\s*(\d+(?:\.\d+)?)/gi;
+const varLabels = (c: Json) => [...new Set([...`${c.group ?? ""} ${c.name ?? ""}`.matchAll(VAR_RE)].map((m) => Number(m[2]) * (m[1] === "+" ? 1 : -1)))];
+const sameComp = (a: Record<string, number>, b: Record<string, number>) => {
+  const ka = Object.entries(a ?? {}).filter(([, v]) => v), kb = Object.entries(b ?? {}).filter(([, v]) => v);
+  return ka.length > 0 && ka.length === kb.length && ka.every(([k, v]) => Math.abs(v - Number(b[k] ?? 0)) < 1e-6);
+};
+function baseOf(b: Json, c: Json): Json | null {
+  const stem = String(c.name).replace(VAR_RE, "").replace(/\s+/g, " ").replace(/^[\s\-()]+|[\s\-()]+$/g, "").toLowerCase();
+  const plain = (b.cases as Json[]).filter((x) => x !== c && !varLabels(x).length);
+  const hit = plain.find((x) => String(x.name).trim().toLowerCase() === stem || stem.startsWith(String(x.name).trim().toLowerCase()));
+  if (hit) return hit;
+  const key = /\bcase\s*[-#:]?\s*(\w+)/i.exec(stem)?.[1];
+  const hits = key ? plain.filter((x) => /\bcase\s*[-#:]?\s*(\w+)/i.exec(x.name)?.[1]?.toLowerCase() === key.toLowerCase()) : [];
+  return hits.length === 1 ? hits[0] : null;
+}
+export function dataWarnings(book: Json, mws: Record<string, number>, tol = MW_TOL_PCT): DataWarning[] {
+  const out: DataWarning[] = [];
+  const ps = book?.pseudo ?? [];
+  const f2 = (x: number) => fmt(x, 2);
+  (book?.bundles ?? []).forEach((b: Json, bi: number) => (b.cases ?? []).forEach((c: Json, ci: number) => (c.sections ?? []).forEach((s: Json, si: number) => {
+    if (total(s.components) <= 0) return;
+    const sec = b.section_names[si] ?? `Section ${si + 1}`;
+    const mw = mwOf(s.components, mws, ps);
+    const sj = (c.sections as Json[]).findIndex((o, j) => j !== si && total(o.components) > 0 && sameComp(o.components, s.components));
+    const o = sj >= 0 ? c.sections[sj] : null;
+    const bad = (x: Json) => { const m = mwOf(x.components, mws, ps); return !!(m && x.mw && Math.abs(m - x.mw) / x.mw * 100 > tol); };
+    const differ = !!(o && o.mw && s.mw && Math.abs(o.mw - s.mw) / s.mw * 100 > tol);
+    const d = mw && s.mw ? (100 * (mw - s.mw)) / s.mw : null;
+    const isBad = d != null && Math.abs(d) > tol;
+    const copy = differ && (isBad || (sj < si && !bad(o)));
+    if (!isBad && !copy) return;
+    const osec = sj >= 0 ? b.section_names[sj] ?? "" : "";
+    let cause: string;
+    if (copy) cause = `the composition of ${osec} is repeated in this column, while the stated molar masses differ (${f2(o.mw)} in ${osec}, ${f2(s.mw)} here): one gas analysis was probably given for both sections; the ${sec} gas usually loses heavy ends and water in the interstage knockout`;
+    else cause = mwCause(b, c, si, s, mw as number, mws, ps, tol);
+    const name = caseLabelOf(c);
+    const text = d != null ? `${name} · ${sec}: molar mass from the composition ${f2(mw as number)} vs ${f2(s.mw)} kg/kmol stated (${d >= 0 ? "+" : ""}${fmt(d, 1)} %, tolerance ±${tol} %). Likely cause: ${cause}. The run uses the composition: check it against the datasheet.`
+      : `${name} · ${sec}: same composition as ${osec} although the stated molar masses differ. Likely cause: ${cause}.`;
+    out.push({ bundle: bi, ci, si, kind: copy ? "copied_composition" : "mw_mismatch", computed: mw, stated: s.mw ?? null, text });
+  })));
+  return out;
+}
+function mwCause(b: Json, c: Json, si: number, s: Json, mw: number, mws: Record<string, number>, ps: Json[], tol: number): string {
+  const w = Number(s.components?.H2O ?? 0);
+  if (w > 0) {
+    const { H2O: _w, ...dryC } = s.components;
+    const dry = mwOf(dryC, mws, ps);
+    if (dry && Math.abs(dry - s.mw) / s.mw * 100 <= tol / 2) return `the stated MW is on a dry basis: without its ${w} mol % water the composition gives ${fmt(dry, 2)}`;
+  }
+  const labs = varLabels(c);
+  const base = labs.length ? baseOf(b, c) : null;
+  const bs = base?.sections?.[si];
+  const bmw = bs && total(bs.components) > 0 ? mwOf(bs.components, mws, ps) : null;
+  if (base && bmw) {
+    const shift = mw - bmw, st = bs.mw ? s.mw - bs.mw : null, lim = (tol / 100) * s.mw;
+    const near = (x: number) => labs.find((v) => Math.abs(x - v) <= lim);
+    const sg = (x: number) => `${x >= 0 ? "+" : ""}${fmt(x, 2)}`;
+    const ml = (v: number) => `MW${v >= 0 ? "+" : ""}${v}`;
+    if (st == null || Math.abs(shift - st) > lim) {
+      const n1 = near(shift), n2 = st == null ? undefined : near(st);
+      return `the composition is ${sg(shift)} kg/kmol from its base case ${caseLabelOf(base)} (${fmt(bmw, 2)})${n1 != null ? `, as ${ml(n1)}` : ""}`
+        + (st != null ? `, while the stated MW is ${sg(st)} from the base${n2 != null ? `, as ${ml(n2)}` : ""}` : "")
+        + ` (case labelled ${labs.map(ml).join(" / ")}): probably the analysis of another variant`;
+    }
+  }
+  const same = (b.cases as Json[]).filter((x) => x !== c && x.sections?.[si]?.mw && Math.abs(x.sections[si].mw - mw) / mw * 100 <= 0.2).map(caseLabelOf);
+  if (same.length) return `the composition matches the stated MW of ${same.slice(0, 3).join(", ")}: probably that case's analysis`;
+  return "a typing error in the stated MW or in the composition, or the composition of another case";
+}
+
 /** Checks of the book as it is now: missing values, composition totals, MW from the composition vs the datasheet. */
 export function liveChecks(book: Json, mws: Record<string, number>, bundleOnly?: number) {
   const out: { status: string; text: string; bundle: number }[] = [];
+  const warns = dataWarnings(book, mws);
   book.bundles.forEach((b: Json, bi: number) => {
     if (bundleOnly !== undefined && bi !== bundleOnly) return;
     colsOf(b).forEach((x) => {
@@ -147,6 +223,8 @@ export function liveChecks(book: Json, mws: Record<string, number>, bundleOnly?:
       if (inh) out.push({ bundle: bi, status: "attention", text: `${where}: no composition on the datasheet: the composition of ${inh.from} is used (${inh.why})` });
       const t = total(s.components);
       if (t > 0 && Math.abs(t - 100) > 0.6) out.push({ bundle: bi, status: "attention", text: `${where}: composition adds up to ${fmt(t, 2)} mol % (normalised to 100 in the analysis)` });
+      const w = warns.find((q) => q.bundle === bi && q.ci === x.ci && q.si === x.si);
+      if (w) { out.push({ bundle: bi, status: "attention", text: w.text }); return; }
       const mw = t > 0 && s.mw ? mwOf(s.components, mws, book.pseudo ?? []) : null;
       if (mw && s.mw) {
         const d = (100 * (mw - s.mw)) / s.mw;

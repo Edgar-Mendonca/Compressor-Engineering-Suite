@@ -222,7 +222,7 @@ def run_project(project, level: str = "full") -> dict:
         imps = impeller_set(sub, gas, max(d0, 0.06), imp_mat, project.criteria,
                              [v.model_dump() for v in getattr(project, "impeller_vendor", [])])
         rotor = build_rotor(project, sizing, stages, imps["impellers"], power_w, shaft_mat, imp_mat)
-        imps = impeller_set(sub, gas, rotor["shaft_diameter_impellers_m"], imp_mat, project.criteria,
+        imps = impeller_set(sub, gas, rotor.get("shaft_diameters_impellers_m") or rotor["shaft_diameter_impellers_m"], imp_mat, project.criteria,
                              [v.model_dump() for v in getattr(project, "impeller_vendor", [])])
         rotor = build_rotor(project, sizing, stages, imps["impellers"], power_w, shaft_mat, imp_mat)
         if not simple:      # overhung / integrally geared: only the layout here; their own rotors are analysed after the geometry
@@ -285,7 +285,7 @@ def run_project(project, level: str = "full") -> dict:
         from compsuite.casebook.machine import construction_checks
         res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], res.pop("_crit"), None,
                                                       res["geometry"]["casing"]["design_pressure_bara"],
-                                                      cas0["rotor"].get("mass_without_coupling_kg"))
+                                                      cas0["rotor"].get("mass_without_coupling_kg"), _piston_kg_h(cas0))
 
     # Step 13b: CFD-lite of every impeller (full level only) for the checklist and the dashboard.
     if level == "full":
@@ -398,15 +398,25 @@ def _pressure_rows(project, gases, cases, sizing, env, b_secs, gas) -> list[dict
     return rows
 
 
+def _piston_kg_h(cas: dict) -> tuple[float, float] | None:
+    """Balance-piston leakage of a casing at normal and at twice the clearance (kg/h), None without a piston."""
+    bp = (cas.get("seals") or {}).get("balance_piston") or {}
+    if not bp.get("present"):
+        return None
+    return bp["mass_flow_kg_s"] * 3600, bp.get("mass_flow_2x_clearance_kg_s", math.nan) * 3600
+
+
 def _bundle_checks(res, project, full, casings) -> None:
     if full is None:
         return
     from compsuite.casebook.machine import construction_checks
     lat = casings[0]["lateral"]
     crit = [c["speed_rpm"] for bc in (lat.get("bearing_cases") or [])[:1] for u in bc.get("unbalance") or [] for c in u.get("criticals", []) if c.get("speed_rpm")]
+    if not crit:      # fast level: the damped criticals from the synchronous crossings (no unbalance sweep)
+        crit = [c["speed_rpm"] for c in lat.get("damped_criticals") or [] if c.get("speed_rpm")]
     res["_crit"] = crit
     res["bundle"]["checks"] = construction_checks(project.case_book.bundles[full["bundle"]["index"]], crit, None,
-                                                  rotor_mass_kg=casings[0]["rotor"].get("mass_without_coupling_kg"))
+                                                  rotor_mass_kg=casings[0]["rotor"].get("mass_without_coupling_kg"), piston_leakage_kg_h=_piston_kg_h(casings[0]))
     from compsuite.casebook.vendorcmp import rotor_items, summarise, tolerances
     b = project.case_book.bundles[full["bundle"]["index"]]
     rows = rotor_items(b.construction, full["speed_rpm"], project.design_basis, tolerances(project), crit)
@@ -502,9 +512,20 @@ def _lateral_fast(model, rotor, sizing, project, q):
     stab = level1_stability(model, rotor, w, q, structural, project.criteria, basis)
     fwd = [m for m in md["modes"] if m["whirl"] != "backward"]
     margins = [abs(m["freq_cpm"] - sp["mcs_rpm"]) / sp["mcs_rpm"] for m in fwd]
+    # Damped criticals without an unbalance sweep (0.7.6): synchronous crossings of the forward modes, so that the fast level
+    # still compares the critical speeds with a vendor's (construction check) and reports them.
+    from compsuite.rotordynamics.lateral import fast_criticals, required_separation
+    fc = fast_criticals(model, sp["mcs_rpm"], max(1.25 * sp["trip_rpm"], 1.8 * sp["mcs_rpm"]), 3, structural, basis)
+    crit = fc["damped"]
+    for c in crit:
+        nc = c["speed_rpm"]
+        below = nc < sp["min_rpm"] or (nc <= sp["mcs_rpm"] and nc < N)
+        c["separation_pct"] = 100 * (sp["min_rpm"] - nc) / sp["min_rpm"] if nc < sp["min_rpm"] else \
+            100 * (nc - sp["mcs_rpm"]) / sp["mcs_rpm"] if nc > sp["mcs_rpm"] else 0.0
+        c["required_separation_pct"] = required_separation(c["af"], below)
     return {"speeds": sp, "modes_at_mcs": [{k: m[k] for k in ("freq_cpm", "logdec", "whirl")} for m in md["modes"]],
             "stability": stab, "unbalance_cases": [], "min_mode_separation": min(margins) if margins else None,
-            "mass_properties": model.mass_properties()}
+            "damped_criticals": crit, "undamped_criticals": fc["undamped"], "mass_properties": model.mass_properties()}
 
 
 def summary(res: dict) -> dict:
@@ -512,7 +533,8 @@ def summary(res: dict) -> dict:
     cas = res["casings"][0]
     lat = cas["lateral"]
     tor = res.get("torsional", {})
-    crit = sorted({round(p["speed_rpm"]) for c in lat.get("unbalance_cases", []) for p in c["peaks"] if p["af"] >= 2.5})
+    crit = sorted({round(p["speed_rpm"]) for c in lat.get("unbalance_cases", []) for p in c["peaks"] if p["af"] >= 2.5}
+                  or {round(p["speed_rpm"]) for p in lat.get("damped_criticals") or [] if p["af"] >= 2.5})
     return {
         "configuration": sz["configuration"], "type": sz["type_selection"]["recommended"],
         "speed_rpm": sz["speed_rpm"], "impeller_diameter_mm": sz["impeller_diameter_m"] * 1e3,

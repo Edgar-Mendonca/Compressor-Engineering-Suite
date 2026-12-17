@@ -25,6 +25,7 @@ from fastapi.responses import PlainTextResponse
 
 from compsuite import APP_NAME, GITHUB_REPO, RELEASE_DATE, __version__
 from compsuite.core.paths import FROZEN, data_dir, database_path
+from compsuite.core.versions import newer, newest_first, vkey
 
 router = APIRouter(prefix="/api/app")
 REPO = os.environ.get("CENTRIFORGE_REPO", GITHUB_REPO)
@@ -33,7 +34,8 @@ _last_check: dict = {}
 
 
 def _vtuple(v: str) -> tuple:
-    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+    """Numeric sort key of a version (core.versions.vkey): 0.7.10 > 0.7.9."""
+    return vkey(v)
 
 
 def changelog() -> list[dict]:
@@ -48,7 +50,7 @@ def changelog() -> list[dict]:
             out.append({"version": m.group(1), "date": (m.group(2) or "").strip(), "items": []})
         elif out and line.strip().startswith(("-", "*")):
             out[-1]["items"].append(line.strip()[1:].strip())
-    return out
+    return newest_first(out, key=lambda x: x["version"])     # newest first by number, whatever the order in the file
 
 
 @router.get("/info")
@@ -81,7 +83,7 @@ def check_update(force: bool = False):
     latest = rel.get("tag_name", "").lstrip("v")
     asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
     _last_check.update(rel=rel, asset=asset)
-    _last_check["resp"] = {"available": bool(latest) and _vtuple(latest) > _vtuple(__version__), "current": __version__,
+    _last_check["resp"] = {"available": bool(latest) and newer(latest, __version__), "current": __version__,
             "latest": latest, "published": rel.get("published_at"), "notes": rel.get("body", ""),
             "url": rel.get("html_url"), "installer": asset["browser_download_url"] if asset else None,
             "size_mb": round(asset["size"] / 1e6, 1) if asset else None,

@@ -30,7 +30,16 @@ def hodkinson_carry_over(n_teeth: int, clearance: float, pitch: float) -> float:
 
 
 def labyrinth_clearance(diameter: float) -> float:
-    """Typical radial clearance: (0.0025 x D + 0.1 mm) / 2 (diametral rule of thumb halved)."""
+    """Radial clearance of a see-through labyrinth with metal (aluminium alloy) teeth on the stationary part running on a steel
+    rotor land, when none is entered: diametral 0.0025 D + 0.1 mm, halved.
+
+    Basis (reviewed 0.7.6): API 617 sets no labyrinth clearance; it leaves the value to the vendor (stated on the datasheet) and
+    asks that the rotor response stays inside the running clearance. Vendor practice for such labyrinths at eye, interstage,
+    division wall and balance piston is a clearance that grows about linearly with the diameter, roughly 2 to 2.5 um per mm on
+    the diameter, plus about 0.1 mm for assembly eccentricity and the bearing clearance. This rule is the upper end of that range
+    (a conservative, i.e. high, leakage estimate). Abradable stators (teeth on the rotor cutting their own path) and honeycomb / hole-pattern
+    seals run at roughly half these clearances: enter those clearances (seals.labyrinth_clearance_mm,
+    balance_piston_clearance_mm)."""
     return (0.0025 * diameter + 1e-4) / 2
 
 
@@ -258,6 +267,8 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
     rec = record("seals", "Martin/Hodkinson labyrinth leakage, modified Wachel cross-coupling, DGS conditioning",
                  [sd, sizing["stages"]],
                  assumptions=["Labyrinth discharge coefficient 0.71",
+                              "Labyrinth clearance when not entered: diametral 0.0025 D + 0.1 mm (metal teeth on the stator, upper end of "
+                              "vendor practice; API 617 leaves the value to the vendor); abradable or honeycomb seals run at about half",
                               "Seal list from the machine arrangement: interstage (diaphragm shaft) seal behind every impeller except the "
                               "last of a section; division wall (back-to-back) or intermediate diaphragm (in-line) between sections; "
                               "balance piston behind the last impeller; overhung and integrally geared wheels have no interstage seals",
@@ -408,6 +419,9 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
             {"mass_flow_kg_s": 0.0, "area_m2": math.pi * d_bp * c_bp, "carry_over": hodkinson_carry_over(sd.balance_piston_teeth, c_bp, pitch),
              "martin_factor": 0.0, "last_tooth_choked": False}
         bp_pct = 100 * bp["mass_flow_kg_s"] / m
+        # Twice the clearance (worn seal), as API 617 datasheets state the piston flow at normal and at 2x normal clearance.
+        bp["mass_flow_2x_clearance_kg_s"] = labyrinth_leakage(p_bp, P1, T_bp, mw, gas.z(T_bp, p_bp), d_bp, 2 * c_bp, sd.balance_piston_teeth,
+                                                              pitch)["mass_flow_kg_s"] if p_bp > P1 else 0.0
         if bp_pct > 3.0:
             rec.warn(f"Balance piston leakage {bp_pct:.1f} % of flow: consider damper/hole-pattern seal or more teeth")
     else:
@@ -440,7 +454,8 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
         rec.step("Balance piston leakage", r"\dot m = C_d\,\gamma\,A\,\frac{p_u}{\sqrt{Z\,R_s\,T_u}}\,\sqrt{\frac{1 - (p_d/p_u)^2}{N - \ln(p_d/p_u)}}",
                  {"C_d": 0.71, r"\gamma": bp["carry_over"], "A": (bp["area_m2"], "m²"), "p_u": (p_bp, "Pa"), "p_d": (P1, "Pa"), "T_u": (T_bp, "K"),
                   "N": sd.balance_piston_teeth, "Z": gas.z(T_bp, p_bp), "R_s": (R / (mw / 1000.0), "J/(kg K)")}, bp_pct, "%", r"\dot m",
-                 note=f"{bp['mass_flow_kg_s']:.3f} kg/s as a share of the compressor flow; "
+                 note=f"{bp['mass_flow_kg_s']:.3f} kg/s as a share of the compressor flow ({bp['mass_flow_2x_clearance_kg_s']:.3f} kg/s at twice the "
+                      "clearance); "
                       + ("discharge to suction across the piston" if lay["piston_face"] == "back" else
                          f"inlet of section {stages[lay['piston_stage']]['section'] + 1} (its first impeller faces the piston) to suction"))
     rec.step("Total cross-coupled stiffness", r"Q_a = \sum q_i + q_{seal}", {"q_{seal}": (sd.seal_cross_coupling_n_m, "N/m")}, total_q / 1e6, "MN/m", "Q_a", ui="Total Qa")

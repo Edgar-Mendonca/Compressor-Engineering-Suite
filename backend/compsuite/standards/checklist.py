@@ -31,6 +31,54 @@ def _status_item(cat, desc, criterion, value, status, ref, module, note=""):
             "reference": ref, "module": module, "note": note}
 
 
+PHI_MIN, PHI_MAX = 0.01, 0.16     # usual range of process stages (Lüdtke), phi = Q / ((pi/4) D2^2 u2)
+
+
+def phi_item(sz: dict) -> dict:
+    """Stage flow coefficients at the design case against the usual range.
+
+    Designing (CentriForge sizes the machine) a stage outside 0.01-0.16 is a fail: choose another speed, diameter or split.
+    Rating a vendor's machine (bundle in vendor mode) the impellers are the vendor's selection: a very low phi is a fact of that
+    machine, not a design error of ours, so it is "attention" with what it means. Below about 0.01 the impellers are very narrow
+    (outlet width a percent or so of the diameter): the stage efficiency is low (often 65-75 %), the labyrinth leakage is a large
+    share of the flow (the power and the leakage clearance matter more), manufacturing tolerances of the narrow passages show in
+    the performance, and the generic stage curves CentriForge uses are extrapolated there - our efficiency, power and surge
+    prediction of those stages is less certain; ask the vendor for test data of the stage family. Note the definition: phi =
+    Q/((pi/4) D2^2 u2) here; vendors often quote Q/(D2^2 u2), which is pi/4 = 0.785 times ours."""
+    st = sz["stages"]
+    phis = [s["phi"] for s in st]
+    lo, hi = min(phis), max(phis)
+    ok = lo >= PHI_MIN and hi <= PHI_MAX
+    vendor = (sz.get("bundle") or {}).get("mode") == "vendor"
+    names = [s.get("name") or f"section {i + 1}" for i, s in enumerate(sz.get("sections") or [])] or None
+
+    def where(cond):
+        out = []
+        for k, s in enumerate(st):
+            if cond(s["phi"]):
+                sec = s.get("section", 0)
+                out.append(f"impeller {k + 1}" + (f" ({names[sec]})" if names and sec < len(names) else "") + f" {s['phi']:.4f}")
+        return ", ".join(out)
+    value = f"{lo:.4f} - {hi:.4f}"
+    if ok:
+        return _item("Aerodynamics", "Stage flow coefficients", f"{PHI_MIN} <= phi <= {PHI_MAX}", value, True, "Industrial practice (Lüdtke)",
+                     "aero.sizing", "Close to the low end: narrow impellers, efficiency and leakage sensitive" if lo < 0.015 else "", attention=lo < 0.015)
+    out_lo, out_hi = where(lambda x: x < PHI_MIN), where(lambda x: x > PHI_MAX)
+    if vendor:
+        note = ("Vendor machine (rating): the impellers are the vendor's selection, not a sizing choice to correct. "
+                + (f"Below {PHI_MIN}: {out_lo}. Very narrow impellers - low stage efficiency, labyrinth leakage a large share of the flow, "
+                   "performance sensitive to clearances and manufacturing tolerances; the generic stage curves are extrapolated there, so "
+                   "our efficiency, power and surge line of these stages are less certain: ask the vendor for test data of the stage family. "
+                   if out_lo else "")
+                + (f"Above {PHI_MAX}: {out_hi}. High-flow stages - check the inlet Mach number and the vendor's test basis. " if out_hi else "")
+                + "phi = Q/((pi/4) D2^2 u2) here; vendors often quote Q/(D2^2 u2) = 0.785 x ours.")
+        return _status_item("Aerodynamics", "Stage flow coefficients", f"{PHI_MIN} <= phi <= {PHI_MAX} (rating: attention)", value, "attention",
+                            "Industrial practice (Lüdtke)", "aero.sizing", note)
+    note = "; ".join(x for x in (f"below {PHI_MIN}: {out_lo} - very narrow impellers: another speed, diameter or impeller split" if out_lo else "",
+                                 f"above {PHI_MAX}: {out_hi} - consider a larger diameter or a double-flow first section" if out_hi else "") if x)
+    return _item("Aerodynamics", "Stage flow coefficients", f"{PHI_MIN} <= phi <= {PHI_MAX}", value, False, "Industrial practice (Lüdtke)", "aero.sizing", note)
+
+
 def cfdlite_items(cfd: dict, tag: str = "") -> list[dict]:
     """CFD-lite checks of one impeller (aero/cfdlite.analyse) as checklist items, module prefix "cfd" (the CFD-lite page).
 
@@ -175,10 +223,7 @@ def build_checklist(project, res: dict) -> dict:
                            f"{op['speed_frac']:.1%}", lo - 1e-6 <= op["speed_frac"] <= hi + 1e-6, "Design basis", "aero.performance"))
     items.append(_item("Aerodynamics", "Machine Mach number", f"<= {db.max_machine_mach}", f"{sz['machine_mach']:.3f}",
                        sz["machine_mach"] <= db.max_machine_mach + 1e-6, "Design basis", "aero.sizing"))
-    phis = [s["phi"] for s in sz["stages"]]
-    items.append(_item("Aerodynamics", "Stage flow coefficients", "0.01 <= phi <= 0.16", f"{min(phis):.4f} - {max(phis):.4f}",
-                       min(phis) >= 0.01 and max(phis) <= 0.16, "Industrial practice (Lüdtke)", "aero.sizing",
-                       attention=min(phis) < 0.015))
+    items.append(phi_item(sz))
     for ci, cas in enumerate(res["casings"]):
         tag = cas.get("label") or f"casing {ci + 1}"
         for imp in cas["impellers"]["impellers"]:

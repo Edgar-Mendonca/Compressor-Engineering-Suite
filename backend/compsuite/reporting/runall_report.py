@@ -105,9 +105,16 @@ def blocks(project: Project, run: dict) -> list[tuple]:
             out.append(("p", f"{mc['configuration']}; {mc['speed_rpm']:,.0f} rpm ({bd.get('speed_from', '-')}); sized on {bd.get('design_case', '-')}; "
                              f"{'vendor machine rated' if bd.get('mode') == 'vendor' else 'CentriForge design'}. {bd.get('how', '')}."))
         if bu["cases"]:
-            out.append(("table", ["Case", "Bundle speed rpm", "Speed %", "Set by", f"Total power {DS.unit_label('kW', u)}", "Status"],
-                        [[c["case"], _n(c["speed_rpm"], 0), _n(c["speed_pct"]), c["governing_section"] or "-", DS.show(c["power_kw"], "kW", u),
-                          "pass" if c["feasible"] else "fail"] for c in bu["cases"]]))
+            kw = DS.unit_label('kW', u)
+            ls = lambda c, k: DS.show((c.get("losses") or {}).get(k), "kW", u)  # noqa: E731
+            gear = (bu.get("train_power") or {}).get("gear")
+            out.append(("table", ["Case", "Bundle speed rpm", "Speed %", "Set by", f"Gas power {kw}", f"Leakage {kw}", f"Seals {kw}", f"Bearings {kw}",
+                                  f"Train power {kw}"] + ([f"At the driver {kw}"] if gear else []) + ["Status"],
+                        [[c["case"], _n(c["speed_rpm"], 0), _n(c["speed_pct"]), c["governing_section"] or "-", ls(c, "gas_kw"), ls(c, "leak_kw"), ls(c, "seal_kw"),
+                          ls(c, "bearing_kw"), DS.show(c["power_kw"], "kW", u)] + ([DS.show(c.get("driver_power_kw"), "kW", u)] if gear else [])
+                         + ["pass" if c["feasible"] else "fail"] for c in bu["cases"]]))
+            out.append(("p", "Train power at the compressor coupling = gas power + balance piston / division wall leakage compressed again (labyrinths at "
+                             "twice the design clearance) + dry gas seal losses + bearing losses" + ("; at the driver adds the gear losses" if gear else "") + "."))
         for x in bu.get("checks", []):
             out.append(("p", f"{x['item']}: {x['text']}"))
     if run["checks"]:
@@ -275,7 +282,7 @@ def report_xlsx(project: Project, run: dict) -> bytes:
     keys = [("bundle", "Bundle", ""), ("section", "Section", ""), ("case", "Case", ""), ("mw", "MW", "kg/kmol"), ("suction_bara", "Suction pressure", "bara"),
             ("suction_c", "Suction temperature", "°C"), ("discharge_req_bara", "Discharge pressure required", "bara"), ("discharge_bara", "Discharge pressure reached", "bara"),
             ("mass_flow_kg_h", "Mass flow", "kg/h"), ("q_am3_h", "Inlet flow", "Am³/h"), ("speed_rpm", "Speed", "rpm"), ("speed_pct", "Speed", "%"),
-            ("head_kj_kg", "Polytropic head", "kJ/kg"), ("eta_p_pct", "Polytropic efficiency", "%"), ("power_kw", "Shaft power", "kW"),
+            ("head_kj_kg", "Polytropic head", "kJ/kg"), ("eta_p_pct", "Polytropic efficiency", "%"), ("gas_power_total_kw", "Gas power (with leakage and seals)", "kW"), ("power_kw", "Section power (with bearing share)", "kW"),
             ("discharge_c", "Discharge temperature", "°C"), ("surge_flow_am3_h", "Surge flow", "Am³/h"), ("turndown_pct", "Turndown", "%"), ("feasible", "Feasible", "")]
     sheet(ws, [f"{h} {u}".strip() for _k, h, u in keys],
           [[s["bundle"] if k == "bundle" else s["section"] if k == "section" else (float(c[k]) if isinstance(c.get(k), (int, float)) and not isinstance(c.get(k), bool) else

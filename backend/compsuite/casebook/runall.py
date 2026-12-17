@@ -14,6 +14,7 @@ from scipy.optimize import brentq
 from compsuite.aero.performance import _limit_flow, operating_point, performance_map, stack
 from compsuite.casebook.convert import case_label, effective, missing, mw_of, to_c
 from compsuite.casebook.vendorcmp import BY_KEY, bundle_case_items, item, rotor_items, section_items, summarise, tolerances
+from compsuite.casebook.trainpower import GEAR_LOSS_FRACTION, WORN_CLEARANCE_FACTOR, case_losses, gear_step, has_gear, leak_flow
 from compsuite.casebook.machine import (build_machine, case_section_sizing, complete_cases, construction_checks, control_margin, gas_of,
                                         recycle_arrangement, section_sizing)
 from compsuite.compression.process import mass_flow
@@ -23,7 +24,7 @@ from compsuite.thermo.pseudo import register
 
 # (vendor key, our key, label, unit, kind, limit) for the Performance datasheet's vendor-column checks; limits from vendorcmp
 COMPARE = [(vk, ok, BY_KEY[t][1], BY_KEY[t][2], "pts" if BY_KEY[t][3] == "pts" else "pct", BY_KEY[t][4]) for vk, ok, t in (
-    ("power_kw", "power_kw", "shaft_power"), ("head_kj_kg", "head_kj_kg", "head"), ("eta_p_pct", "eta_p_pct", "eta_p"),
+    ("power_kw", "power_kw", "gas_power"), ("head_kj_kg", "head_kj_kg", "head"), ("eta_p_pct", "eta_p_pct", "eta_p"),
     ("speed_rpm", "speed_rpm", "speed"), ("surge_flow_m3_h", "surge_flow_am3_h", "surge_flow"), ("turndown_pct", "turndown_pct", "turndown"),
     ("recycle_flow_kg_h", "recycle_kg_h", "recycle"), ("mass_flow_kg_h", "mass_flow_kg_h", "machine_mass_flow"))]
 SURGE_CONTROL = 0.10      # default anti-surge control line (design basis surge_control_margin)
@@ -250,11 +251,13 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
                "stages_per_section", "impeller_diameter_m", "tip_speed_m_s", "shaft_power_kw")} | {"bundle": bd, "warnings": list(sizing["trace"].warnings)}, "cases": []}
     arr, arr_why = recycle_arrangement(b)
     summary["recycle"] = {"arrangement": arr, "why": arr_why}
+    pending = []     # (case rows by section, bundle case row, vendor values): the train power needs every case (leak scale, gear)
     for name, per in rows.items():
         arr_c = recycle_arrangement(b, next(iter(per.values()))[0])[0]
         coupled = _couple(per, blank, db, b, arr_c)
         s_b, gov = coupled["speed"], coupled["governs"]
-        tot, ok = 0.0, True
+        ok = True
+        rs = {}
         for si, (c, s, oc, gas, pc, op, rc, ctl, sub_c, how) in per.items():
             own = coupled["own"].get(si)
             r = _row(c, s, oc, gas, op, rc, db)
@@ -264,7 +267,7 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
             r["is_design"] = case_label(c) == bd["design_case"]
             r["governs"] = si == gov
             r["own_speed_pct"] = own * 100 if own else None
-            r["compare"] = section_items(r, s, tol)
+            rs[si] = (r, s, gas)
             if with_maps and r["speed_rpm"]:
                 try:
                     mp = performance_map(gas, sub_c, pc, n_points=n_points)
@@ -274,17 +277,74 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
             if keep_stages:
                 r["_stages"], r["_gas"] = op.get("stages", []), gas
             blank[si]["cases"].append(r)
-            tot += r["power_kw"] or 0
             ok = ok and r["feasible"]
         summary["cases"].append({"case": next(iter(per.values()))[2].name, "speed_rpm": s_b * sizing["speed_rpm"] if s_b else None,
                                  "speed_pct": s_b * 100 if s_b else None, "governing_section": b.section_names[gov] if gov is not None else None,
-                                 "power_kw": tot, "feasible": ok, "sections": len(per),
+                                 "feasible": ok, "sections": len(per),
                                  "recycle_kg_h": max((v[6] or 0 for v in per.values()), default=0) if arr_c == "overall" else sum(v[6] or 0 for v in per.values())})
-        bc = summary["cases"][-1]
-        bc["compare"] = bundle_case_items(bc, next(iter(per.values()))[1].vendor, tol)
+        pending.append((rs, summary["cases"][-1], next(iter(per.values()))[1].vendor))
+    _train_power(project, b, sizing, pending, len(blank), bd["design_case"], tol)
+    summary["train_power"] = {"gear": has_gear(project, b), "gear_kw": next((bc.get("gear_kw") for _, bc, _ in pending if bc.get("gear_kw") is not None), None),
+                              "leak_scale": sizing.get("_leak_scale"), "basis": TRAIN_BASIS}
     for sec in blank:
         sec.pop("_sub", None)
     return blank, summary
+
+
+TRAIN_BASIS = ["Train power at the compressor coupling = gas power of the sections + balance piston / division wall leakage compressed "
+               "again (labyrinths at twice the design clearance) + dry gas seal losses + bearing losses (two journals, one thrust bearing)",
+               "Power at the driver = train power + gear losses (1.5 % of the rated train power, API 613 gear units) when the train has a gear",
+               "Compared with the vendor's train BHP and, without the vendor's commercial power tolerance, with its power at the driver"]
+
+
+def _train_power(project, b, sizing, pending, n_sec, design_case, tol) -> None:
+    """Losses of every case of a bundle (casebook.trainpower): per section r["power_kw"] = gas power + its share of the losses, per
+    bundle case the train power (shaft) and the power at the driver. The vendor's stated piston leakage (twice the design
+    clearance) calibrates the leakage model at the design case; the gear loss follows the rated (highest) train power."""
+    def secs_of(rs):
+        if len(rs) != n_sec or any(rs[i][0].get(k) is None for i in rs for k in ("gas_power_kw", "mass_flow_kg_h", "discharge_bara", "discharge_c")):
+            return None
+        return [{"gp": rs[i][0]["gas_power_kw"], "m": rs[i][0]["mass_flow_kg_h"] / 3600, "gas": rs[i][2], "P1": rs[i][0]["suction_bara"] * 1e5,
+                 "T1": rs[i][0]["suction_c"] + 273.15, "P2": rs[i][0]["discharge_bara"] * 1e5, "T2": rs[i][0]["discharge_c"] + 273.15} for i in range(n_sec)]
+    det = b.construction_detail
+    k = 1.0
+    stated = [x for x in det.balance_piston_leakage_kg_h if x and x > 0]
+    des = next(((rs, bc) for rs, bc, _ in pending if any(r.get("is_design") for r, _, _ in rs.values())), None)
+    if stated and des and secs_of(des[0]):
+        # stated: [normal clearance, twice the clearance] or the normal-clearance flow only: our model at the same clearance
+        raw = leak_flow(project, b, sizing, secs_of(des[0]), WORN_CLEARANCE_FACTOR if len(stated) >= 2 else 1.0)["kg_s"] * 3600
+        k = stated[-1] / raw if raw > 0 else 1.0
+    sizing["_leak_scale"] = k
+    rec = sizing.get("trace")
+    write = rec is not None and not sizing.get("_train_steps")
+    f = project.design_basis.mechanical_loss_fraction
+    for rs, bc, vendor in pending:
+        sx = secs_of(rs) if bc.get("speed_rpm") else None
+        lo = case_losses(project, b, sizing, sx, bc["speed_rpm"], k, rec if (write and des is not None and rs is des[0]) else None) if sx else None
+        for si, (r, s, _) in rs.items():
+            gp = r.get("gas_power_kw")
+            x = lo["sections"][si] if lo else None
+            if gp is None:
+                r.update(leak_power_kw=None, seal_power_kw=None, bearing_power_kw=None, gas_power_total_kw=None)
+            elif x:
+                r.update(leak_power_kw=x["leak_kw"], seal_power_kw=x["seal_kw"], bearing_power_kw=x["bearing_kw"], gas_power_total_kw=gp + x["leak_kw"] + x["seal_kw"],
+                         power_kw=gp + x["leak_kw"] + x["seal_kw"] + x["bearing_kw"])
+            else:      # a case without every section: the design-basis loss fraction, as before
+                r.update(leak_power_kw=0.0, seal_power_kw=0.0, bearing_power_kw=gp * f, gas_power_total_kw=gp, power_kw=gp * (1 + f))
+            r["compare"] = section_items(r, s, tol)
+        bc["power_kw"] = sum(r["power_kw"] or 0 for r, _, _ in rs.values())
+        bc["losses"] = {kk: lo.get(kk) for kk in ("gas_kw", "leak_kw", "leak_kg_h", "seal_kw", "bearing_kw", "journal_kw", "thrust_kw", "bearing_basis")} if lo else None
+    if write and des is not None:
+        sizing["_train_steps"] = True
+    gear = has_gear(project, b)
+    p_r = max((bc["power_kw"] for _, bc, _ in pending), default=0.0)
+    g = GEAR_LOSS_FRACTION * p_r if gear else 0.0
+    if gear and write:
+        gear_step(rec, p_r, g)
+    for rs, bc, vendor in pending:
+        bc["gear_kw"] = g
+        bc["driver_power_kw"] = bc["power_kw"] + g if bc["power_kw"] else None
+        bc["compare"] = bundle_case_items(bc, vendor, tol)
 
 
 def run_all(project: Project, with_maps: bool = True, n_points: int = 9) -> dict:
@@ -298,7 +358,19 @@ def run_all(project: Project, with_maps: bool = True, n_points: int = 9) -> dict
         secs, summ = run_bundle(project, bi, with_maps, n_points)
         sections += secs
         bundles.append(summ)
-    checks = []
+    # data warnings (casebook.datacheck): a composition that does not belong to the MW stated beside it - on the case's row (in
+    # place of the plain MW note) and in the checks, with the likely cause
+    from compsuite.casebook.datacheck import data_warnings
+    dw = data_warnings(book)
+    by = {(w["bundle"], w["section"], w["case_name"]): w for w in dw}
+    for sec in sections:
+        for r in sec["cases"]:
+            w = by.get((sec["bundle_index"], sec["section_index"], r["case"]))
+            if w:
+                r["data_warning"] = w["text"]
+                r["notes"] = [n for n in r["notes"] if not n.startswith("MW from the composition")]
+    checks = [{"status": "attention", "where": f"{w['bundle_name']} / {w['section_name']}", "case": w["case_name"], "bundle_index": w["bundle"],
+               "text": f"Data warning: {w['text']}", "kind": w["kind"]} for w in dw]
     for sec in sections:
         where = f"{sec['bundle']} / {sec['section']}"
         for sk in sec["skipped"]:
@@ -320,6 +392,8 @@ def run_all(project: Project, with_maps: bool = True, n_points: int = 9) -> dict
                "max_power_kw": max((r["power_kw"] or 0 for r in cases), default=0),
                "max_speed_rpm": max((r["speed_rpm"] or 0 for r in cases), default=0)}
     for ch in checks:
+        if "bundle_index" in ch:
+            continue
         ch["bundle_index"] = next((s["bundle_index"] for s in sections if ch["where"] == f"{s['bundle']} / {s['section']}"), None)
     for bu in bundles:
         b = book.bundles[bu["bundle_index"]]
@@ -351,11 +425,13 @@ def run_all(project: Project, with_maps: bool = True, n_points: int = 9) -> dict
         bv = next((x for x in vc["bundles"] if x["bundle_index"] == bu["bundle_index"]), None)
         if bv:
             bu["summary"]["compared"], bu["summary"]["within"] = bv["summary"]["compared"], bv["summary"]["within"]
-    return {"sections": sections, "bundles": bundles, "summary": summary, "checks": checks, "vendor_comparison": vc,
+    summary["data_warnings"] = len(dw)
+    return {"sections": sections, "bundles": bundles, "summary": summary, "checks": checks, "vendor_comparison": vc, "data_warnings": dw,
             "notes": ["Each bundle is one machine: all its sections on one shaft, sized or rated on the design case (highest vendor speed, else the rated, "
                       "design or guarantee case, else the first); every case runs on that machine with its own gas",
                       "One speed per case: the section that needs the highest speed sets it; the other sections throttle their excess pressure "
-                      "or recycle", "Shaft power = gas power x (1 + mechanical loss fraction); vendor power is compared with shaft power",
+                      "or recycle", "Train power at the coupling = gas power + balance piston / division wall leakage compressed again + seal and bearing "
+                      "losses (casebook.trainpower); power at the driver adds the gear losses; each is compared with the vendor's like value",
                       "Generic stage curves: differences from the vendor of a few per cent are expected; use the comparison to question, not to reject"]}
 
 
@@ -386,8 +462,9 @@ def vendor_comparison(project: Project, sections: list[dict], bundles: list[dict
     return {"rows": rows, "summary": summarise(rows), "bundles": out_b,
             "tolerances": [{"key": k, "item": t[1], "unit": t[2], "kind": t[3], "default": t[4], "limit": tol[k], "basis": t[5]} for k, t in BY_KEY.items()],
             "notes": ["Deviation = CentriForge minus vendor, in per cent of the vendor value (K for temperature, points for efficiency and turndown)",
-                      "Vendor gas power is compared with our gas power; the vendor's train power with the sum of our sections' shaft power "
-                      "(gas power x (1 + mechanical loss)); train power may include gear and coupling losses we do not model",
+                      "Vendor gas power (which holds the internal leakage and seal losses) is compared with our gas power plus the same losses; "
+                      "the vendor's train BHP with our train power at the coupling (+ bearing losses); the vendor's power at the driver, "
+                      "less its commercial power tolerance, with our train power + gear losses",
                       "Machine flows include the anti-surge recycle; the net mass flow is the vendor's machine flow less its recycle",
                       "Inlet volume flow and discharge temperature are compared with the datasheet lines of the case",
                       "Tolerances are comparison limits (differences worth asking the vendor about), not acceptance criteria; "

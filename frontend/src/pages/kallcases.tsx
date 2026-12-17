@@ -151,21 +151,36 @@ export function AllCasesPage(c: Nav) {
       { key: "g", label: "Inherited gas", get: (x) => (x.summary?.inherited_gas?.length ? x.summary.inherited_gas.join(", ") : "–"), text: true, cls: () => "wrapc" }]}
     foot={<span>Each bundle is sized or rated on its own design case and runs only its own cases. Molar mass is the range over every case and section of the bundle.
       “Inherited gas”: cases without a gas analysis on the datasheet, run with the composition of a base case of the same bundle (see the case's note).</span>} /> : null;
+  const dw: Json[] = res.data_warnings ?? [];
   const results = () => <div className="ac-stack" style={{ display: "flex", flexDirection: "column", gap: 12, flex: "none" }}>
+    {dw.length > 0 && <KNote kind="att" testid="ac-data-warnings"><b>Data warning{dw.length > 1 ? `s (${dw.length})` : ""}: a gas analysis does not match the stated molar mass</b>
+      {" "}– the run uses the composition; check it on the Case book.
+      <ul>{dw.map((w: Json) => <li key={`${w.bundle}-${w.case}-${w.section}`}>{allBundles.length > 1 ? <b>{w.bundle_name}: </b> : null}{w.text}</li>)}</ul>
+      <KActs><button className="kbtn" onClick={() => c.open("cases")}>OPEN CASE BOOK ›</button></KActs></KNote>}
     {bundleTable}
     <KpiStrip items={[
       { label: "Cases feasible", value: `${sm.feasible} / ${sm.cases}`, sub: sm.skipped ? `${sm.skipped} not run (missing values)` : `${sm.sections} sections`,
         state: sm.feasible === sm.cases && !sm.skipped ? "ok" : "fail", calc: "" },
       { label: "Vendor values within limits", value: `${sm.within} / ${sm.compared}`, sub: sm.compared ? "CentriForge vs vendor, per value" : "no vendor values given",
         state: sm.compared ? (sm.within === sm.compared ? "ok" : "att") : undefined, calc: "" },
-      { label: "Highest shaft power", value: sm.max_power_kw, unit: "kW", nd: 0, calc: "" },
+      { label: "Highest section power", value: sm.max_power_kw, unit: "kW", nd: 0, sub: "gas power + its share of the losses", calc: "" },
       { label: "Highest speed", value: sm.max_speed_rpm, unit: "rpm", nd: 0, calc: "" }]} />
     {bu?.cases?.length ? <ResultTable testid="ac-bundle" title={`Bundle · ${bu.bundle}`} sub="one speed per case for the whole bundle" rows={bu.cases} mark={caseMark} csvName="bundle_cases"
       cols={[{ key: "c", label: "Case", get: (r) => r.case, text: true }, { key: "n", label: "Bundle speed", sym: "N", get: (r) => r.speed_rpm, unit: "rpm", nd: 0 },
         { key: "p", label: "Speed", get: (r) => r.speed_pct, unit: "%", nd: 1 }, { key: "g", label: "Set by", get: (r) => r.governing_section ?? "–", text: true },
-        { key: "w", label: "Total power", sym: "P", get: (r) => r.power_kw, unit: "kW", nd: 0 },
+        { key: "gp", label: "Gas power", sym: "ΣP_g", get: (r) => r.losses?.gas_kw ?? null, unit: "kW", nd: 0 },
+        { key: "lk", label: "Leakage", sym: "P_leak", get: (r) => r.losses?.leak_kw ?? null, unit: "kW", nd: 0 },
+        { key: "sl", label: "Seals", sym: "P_seal", get: (r) => r.losses?.seal_kw ?? null, unit: "kW", nd: 1 },
+        { key: "br", label: "Bearings", sym: "P_brg", get: (r) => r.losses?.bearing_kw ?? null, unit: "kW", nd: 0 },
+        { key: "w", label: "Train power", sym: "P_sh", get: (r) => r.power_kw, unit: "kW", nd: 0 },
+        ...(bu.train_power?.gear ? [{ key: "gr", label: "Gear", sym: "P_gear", get: (r: Json) => r.gear_kw, unit: "kW", nd: 0 },
+          { key: "dr", label: "At the driver", sym: "P_drv", get: (r: Json) => r.driver_power_kw, unit: "kW", nd: 0 }] : []),
         { key: "s", label: "Status", get: (r) => (r.feasible ? "Feasible" : "Not feasible"), text: true }]}
-      foot={<span>“Set by” is the section that needs the highest speed. Total power is the sum of the sections' shaft power.</span>} /> : null}
+      foot={<span>“Set by” is the section that needs the highest speed. Train power at the compressor coupling = gas power of the sections + the balance piston /
+        division wall leakage compressed again (labyrinths at twice the design clearance{bu.train_power?.leak_scale && Math.abs(bu.train_power.leak_scale - 1) > 1e-6
+          ? `, scaled ×${fmt(bu.train_power.leak_scale, 2)} to the vendor's stated leakage` : ""}) + dry gas seal losses + bearing losses (two journals and the thrust bearing; the
+        design-basis loss fraction when the datasheet gives no journal size){bu.train_power?.gear ? "; at the driver adds the gear losses (1.5 % of the rated train power)" : ""}.
+        It is compared with the vendor's train BHP, and the power at the driver with the vendor's less its commercial tolerance.</span>} /> : null}
     {s?.skipped?.length ? <KNote kind="att">Not run in {secLabel(s)}: {s.skipped.map((k: Json) => `${k.case} (missing ${k.missing.join(", ")})`).join(" · ")}. Fill the missing values on the Case book.</KNote> : null}
     {s.cases.length ? <ResultTable testid="ac-cases" title={`Cases · ${secLabel(s)}`} sub={m ? `${m.stages} of ${m.impellers_total ?? m.stages} impellers · ψ ${fmt(m.psi, 2)}` : undefined}
       rows={s.cases} mark={caseMark} sel={(r) => !!r.is_design && r.feasible} csvName={`cases_${secLabel(s)}`}
@@ -178,7 +193,8 @@ export function AllCasesPage(c: Nav) {
         { key: "g", label: "Set by this section", get: (r) => (r.governs ? "yes" : r.own_speed_pct != null ? `no (alone ${fmt(r.own_speed_pct, 1)} %)` : "–"), text: true },
         { key: "x", label: "Excess pressure", sym: "Δp", get: (r) => r.excess_bar ?? "–", unit: "bar", nd: 2 },
         { key: "h", label: "Head", sym: "Hp", get: (r) => r.head_kj_kg, unit: "kJ/kg", nd: 1 }, { key: "e", label: "", sym: "ηp", get: (r) => r.eta_p_pct, unit: "%", nd: 1 },
-        { key: "p", label: "Shaft power", sym: "P", get: (r) => r.power_kw, unit: "kW", nd: 0 }, { key: "td", label: "Discharge", sym: "T₂", get: (r) => r.discharge_c, unit: "°C", nd: 1 },
+        { key: "pg", label: "Gas power", sym: "P_g", get: (r) => r.gas_power_total_kw ?? r.gas_power_kw, unit: "kW", nd: 0 },
+        { key: "p", label: "Section power", sym: "P", get: (r) => r.power_kw, unit: "kW", nd: 0 }, { key: "td", label: "Discharge", sym: "T₂", get: (r) => r.discharge_c, unit: "°C", nd: 1 },
         { key: "tu", label: "Turndown", get: (r) => r.turndown_pct, unit: "%", nd: 1 },
         { key: "cl", label: "Control line", get: (r) => (r.recycle_kg_h > 1 ? r.control_margin_pct : null), unit: "%", nd: 1 },
         { key: "rc", label: "Recycle", get: (r) => r.recycle_kg_h, unit: "kg/h", nd: 0 },
@@ -191,7 +207,9 @@ export function AllCasesPage(c: Nav) {
         speed; left of the anti-surge control line the machine runs on the line (control line: the vendor's turndown in its recycle cases, else the
         design basis) and the recycle is the flow the valve adds: the mass flow and the power are those through the machine (net flow + recycle). Each
         section has its own loop unless the datasheet shows one loop around the bundle. The design case is highlighted.</span>
-        {s.cases.filter((r: Json) => r.notes?.length).map((r: Json) => <span key={r.case}><b>{r.case}:</b> {r.notes.join("; ")}</span>)}</>} />
+        <span>Gas power P_g includes the internal leakage compressed again and the seal losses (as the vendor's gas power); section power P adds the section's
+        share of the bearing losses.</span>
+        {s.cases.filter((r: Json) => r.notes?.length || r.data_warning).map((r: Json) => <span key={r.case}><b>{r.case}:</b> {[r.data_warning, ...(r.notes ?? [])].filter(Boolean).join("; ")}</span>)}</>} />
       : <KNote kind="att">No case of this section could be run.</KNote>}
     {(res.notes ?? []).length > 0 && <KNote><ul style={{ margin: 0 }}>{res.notes.map((n: string) => <li key={n}>{n}</li>)}</ul></KNote>}
   </div>;

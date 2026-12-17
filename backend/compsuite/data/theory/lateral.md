@@ -20,6 +20,8 @@ The **critical speed ratio** compares the maximum continuous speed with the firs
 ## Unbalance response
 Unbalance is placed where each mode shape is largest, sized from the allowable residual unbalance $U_r = K_u W / N_{mc}$ and doubled ($U_a = 2U_r$). A third case puts the coupling unbalance at the overhang. The response is swept over speed; the peaks are the damped critical speeds.
 
+The fast level runs no unbalance sweep. It finds the undamped critical speeds where the rotor's natural frequencies on isotropic supports cross the bearings' stiffness curves (the undamped critical speed map), then follows the nearest damped eigenvalue to the speed at which its frequency equals the running speed (the synchronous crossing of the Campbell diagram). Its damping ratio there gives $AF = 1/(2\zeta)$; crossings with $AF < 1$ give no response peak and are left out. These damped criticals are used for the comparison with a vendor's critical speeds; the full level replaces them with the response peaks.
+
 The **amplification factor** tells how sharp a peak is. It uses the two speeds where the response falls to the peak divided by $\sqrt 2$:
 
 $$AF = \frac{N_c}{N_2 - N_1}$$

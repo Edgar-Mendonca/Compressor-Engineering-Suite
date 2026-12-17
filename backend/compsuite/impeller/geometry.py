@@ -205,7 +205,7 @@ def static_pressures(stage: dict, geom: dict, gas) -> dict:
             "p1_bara": p1 / 1e5, "p2_bara": p2 / 1e5, "T2_c": T2 - 273.15, "rho2_kg_m3": gas.density(T2, p2)}
 
 
-def impeller_set(sizing: dict, gas, shaft_d: float, material: dict, criteria, vendor: list | None = None) -> dict:
+def impeller_set(sizing: dict, gas, shaft_d: float | list[float], material: dict, criteria, vendor: list | None = None) -> dict:
     rec = record("impeller", "Preliminary geometry, equivalent-disk mass properties, rotating-disk stress", sizing["stages"],
                  assumptions=[f"Outlet cm2/U2 = {OUTLET_CM_RATIO}, blockage {BLOCKAGE}",
                               f"{BLADES} blades, {BACKSWEEP_DEG} deg backsweep (from radial), Wiesner slip",
@@ -221,7 +221,8 @@ def impeller_set(sizing: dict, gas, shaft_d: float, material: dict, criteria, ve
         m_st = st.get("mass_flow_kg_s", m)         # the section's own mass flow
         st["sound_in"] = g_st.state(st["T_in_c"] + 273.15, st["P_in_bara"] * 1e5).sound
         vd = next((x for x in (vendor or []) if int(x.get("impeller", 0)) == st["index"] + 1), None)
-        g = impeller_geometry(st, D2, U2, m_st, shaft_d, material, criteria.impeller_yield_fraction, vd)
+        d_sh = shaft_d[len(out)] if isinstance(shaft_d, (list, tuple)) else shaft_d     # stepped shaft: this impeller's seat
+        g = impeller_geometry(st, D2, U2, m_st, d_sh, material, criteria.impeller_yield_fraction, vd)
         g["thrust_n"] = axial_thrust(st, g, omega, m_st)
         g["static"] = static_pressures(st, g, g_st)
         allow = criteria.impeller_yield_fraction * g.get("material_override", {}).get("yield_mpa", material["yield_mpa"])
@@ -238,7 +239,7 @@ def impeller_set(sizing: dict, gas, shaft_d: float, material: dict, criteria, ve
                 rec.warn(f"Impeller {st['index'] + 1}: estimate of {r_['key']} differs from vendor by {r_['diff_pct']:.0f} % (limit {r_['limit_pct']:.0f} %)")
         if g["inlet_relative_mach"] > 0.9:
             rec.warn(f"Impeller {st['index'] + 1}: inlet relative Mach {g['inlet_relative_mach']:.2f} > 0.9")
-        _steps(rec, len(out), g, st, m, omega, shaft_d, material, criteria.impeller_yield_fraction)
+        _steps(rec, len(out), g, st, m, omega, d_sh, material, criteria.impeller_yield_fraction)
         _static_steps(rec, len(out), g, st)
         out.append(g)
     if out:

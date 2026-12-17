@@ -69,11 +69,14 @@ def test_low_flow_case_recycles(project):
 
 def test_compare_statuses():
     # 0.7.5: the vendor's power line is gas power (the datasheet's "gas power" row): compared with our gas power, not shaft power
-    out = {x["item"]: x for x in compare({"gas_power_kw": 1030.0, "power_kw": 1045.0, "eta_p_pct": 78.0, "speed_rpm": None},
-                                         {"power_kw": 1000, "eta_p_pct": 82, "speed_rpm": 9000})}
-    assert out["Gas power"]["status"] == "pass" and out["Gas power"]["diff"] == pytest.approx(3.0)
-    assert out["Speed (bundle)"]["status"] == "review"
-    assert out["Polytropic efficiency"]["status"] == "attention" and out["Polytropic efficiency"]["diff_unit"] == "points"
+    out = {x["key"]: x for x in compare({"gas_power_kw": 1030.0, "power_kw": 1045.0, "eta_p_pct": 78.0, "speed_rpm": None},
+                                        {"power_kw": 1000, "eta_p_pct": 82, "speed_rpm": 9000})}
+    assert out["gas_power"]["status"] == "pass" and out["gas_power"]["diff"] == pytest.approx(3.0)
+    assert out["speed"]["status"] == "review"
+    assert out["eta_p"]["status"] == "attention" and out["eta_p"]["diff_unit"] == "points"
+    # 0.7.6: the vendor's gas power holds the internal leakage and seal losses: ours is compared with the same losses added
+    out = {x["key"]: x for x in compare({"gas_power_kw": 1030.0, "gas_power_total_kw": 1060.0, "power_kw": 1075.0}, {"power_kw": 1000})}
+    assert out["gas_power"]["ours"] == 1060.0 and out["gas_power"]["diff"] == pytest.approx(6.0)
 
 
 def test_datasheet_vendors_custom_lines_and_checks(project, run):
@@ -83,16 +86,16 @@ def test_datasheet_vendors_custom_lines_and_checks(project, run):
     p.datasheet.vendors = ["Vendor A", "Vendor B"]
     p.datasheet.custom = [DatasheetLine(key="noise", label="Noise at 1 m", unit="dB(A)")]
     k = lambda line: DS.key(s["bundle"], s["section"], c["case"], line)  # noqa: E731
-    p.datasheet.values = {k("power_kw"): [f"{c['power_kw']:.0f}", f"{c['power_kw'] * 1.2:.0f}"],
+    p.datasheet.values = {k("power_kw"): [f"{c['gas_power_total_kw']:.0f}", f"{c['gas_power_total_kw'] * 1.2:.0f}"],
                           k("discharge_out_bara"): ["", f"{c['discharge_req_bara'] * 0.9:.2f}"], k("noise"): ["85", None]}
     d = DS.build(p, run, 0, 0, c["case"])
     assert d["vendors"] == ["Vendor A", "Vendor B"]
     lines = {ln["key"]: ln for ln in d["lines"]}
     assert lines["noise"]["custom"] and lines["noise"]["vendors"] == ["85", None]
-    assert lines["suction_bara"]["specified"] is not None and lines["power_kw"]["ours"] == pytest.approx(c["power_kw"])
+    assert lines["suction_bara"]["specified"] is not None and lines["power_kw"]["ours"] == pytest.approx(c["gas_power_total_kw"])
     txt = " ".join(x["text"] for x in d["checks"])
     assert "Vendor B" in txt and "below the required" in txt
-    assert not any(x["vendor"] == "Vendor A" and x["line"] == "Shaft power" for x in d["checks"])
+    assert not any(x["vendor"] == "Vendor A" and x["line"].startswith("Gas power") for x in d["checks"])
     p.datasheet.hidden = ["stages"]
     assert "stages" not in {ln["key"] for ln in DS.build(p, run, 0, 0)["lines"]}
 
@@ -446,3 +449,14 @@ def test_detailed_analysis_one_shaft_speed_and_worst_seal_case(project):
     if sc["case"]:
         assert sc["worst"]["total_n_m"] > sc["design"]["total_n_m"]
     assert r["bundle"]["vendor_rotor"]["rows"] is not None
+
+
+def test_data_warnings_in_the_run(run):
+    # 0.7.6: Case B's wrong MW and the Small Bundle MW-3 copied stage-2 analysis show on the run (All cases page) and in its checks
+    dw = run["data_warnings"]
+    assert {(w["bundle_name"], w["kind"]) for w in dw} == {("Main Bundle", "mw_mismatch"), ("Small Bundle", "copied_composition")}
+    assert run["summary"]["data_warnings"] == len(dw)
+    chk = [c for c in run["checks"] if c["text"].startswith("Data warning")]
+    assert len(chk) == len(dw) and all(c["status"] == "attention" and c["case"] for c in chk)
+    row = next(r for s in run["sections"] if s["bundle"] == "Small Bundle" and s["section"] == "Stage 2" for r in s["cases"] if r.get("data_warning"))
+    assert "MW-3" in row["case"] and not any(n.startswith("MW from the composition") for n in row["notes"])

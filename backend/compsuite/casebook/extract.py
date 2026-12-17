@@ -59,6 +59,11 @@ RULES: list[tuple[str, str]] = [
     ("vendor.head_kj_kg", r"polytropic\s*head|\bhead\b.*(kj|n\.?m|j/kg|ft)"),
     ("vendor.eta_p_pct", r"polytropic\s*eff"),
     ("vendor.power_kw", r"gas\s*(power|hp|kw)"),
+    # three power rows of a vendor's performance table, per case (0.7.6): the power with the vendor's commercial tolerance
+    # ("applicable tolerance power +4 %"), the power at the driver including the external (gear) losses, and the train BHP at the
+    # compressor shaft (gas power with the internal leakage and seal losses, plus the bearing losses). Specific before general.
+    ("vendor.tolerance_power_kw", r"tolerance\s*power|applicable\s*tolerance|power\s*(\+|incl\.?\s*)\s*(api\s*)?tol"),
+    ("vendor.driver_power_kw", r"(bhp|power|kw)\b.*\b(at|of)\s+(the\s+)?driver|driver\s*(shaft\s*)?(bhp|power)\s*(req|incl|\()|incl\.?\s*ext\w*\.?\s*loss"),
     ("vendor.train_power_kw", r"(train|brake|shaft)\s*(bhp|hp|power)|\bbhp\b"),
     ("vendor.speed_rpm", r"^speed\b|\bspeed\s*\(?rpm"),
     ("flow_std", r"mmscfd|mmscmd|scfm|\bsm3|\bnm3|standard\s*(vol\w*)?\s*flow|std\.?\s*flow"),
@@ -88,10 +93,11 @@ FIELDS = {  # what the review screen offers when mapping an unknown row
     "z1": "Compressibility Z1", "k1": "Cp/Cv k1", "inlet_flow_am3_h": "Inlet volume flow Am³/h",
     "vendor.power_kw": "Vendor gas power kW", "vendor.head_kj_kg": "Vendor polytropic head kJ/kg", "vendor.eta_p_pct": "Vendor polytropic efficiency %",
     "vendor.speed_rpm": "Vendor speed rpm", "vendor.surge_flow_m3_h": "Vendor surge flow m³/h", "vendor.turndown_pct": "Vendor turndown %",
-    "vendor.train_power_kw": "Vendor train power kW", "vendor.recycle_flow_kg_h": "Vendor recycle flow kg/h",
+    "vendor.train_power_kw": "Vendor train power kW (compressor shaft)", "vendor.tolerance_power_kw": "Vendor power with its tolerance kW",
+    "vendor.driver_power_kw": "Vendor power at the driver kW (incl. gear)", "vendor.recycle_flow_kg_h": "Vendor recycle flow kg/h",
     "vendor.phi": "Vendor flow coefficient φ", "vendor.psi": "Vendor head coefficient ψ", "ignore": "Ignore this row",
 }
-PER_CASE = {"vendor.train_power_kw", "vendor.speed_rpm"}
+PER_CASE = {"vendor.train_power_kw", "vendor.tolerance_power_kw", "vendor.driver_power_kw", "vendor.speed_rpm"}
 
 
 def pressure_unit(lab: str) -> tuple[str, bool]:
@@ -210,6 +216,9 @@ def find_table(page: Page, li: int, cols: list[Col], prev: Table | None = None) 
         if _TITLE_STOP.search(txt) and not inside:
             break
         if _TITLE_STOP.search(" ".join(t.text for t in inside)) or section_columns(ln) or (sum(num(t.text) is not None for t in inside) >= 2 and sum(num(t.text) is not None for t in inside) > 0.6 * len(inside)):
+            break
+        # a labelled data row with only numbers under the cases (e.g. one per-case value of a single-case table): not a case name
+        if inside and all(num(t.text) is not None for t in inside) and re.search(r"[a-z]{3}", norm_label(" ".join(t.text for t in ln if t.xc < tb.label_limit))):
             break
         above.insert(0, inside)
     if not any(t for ln in above for t in ln) and prev is not None and len(prev.cases) == len(tb.cases):
@@ -417,7 +426,7 @@ def _value(fld: str, v: float, lab: str) -> tuple[float, str, bool]:
         return v, "kJ/kg", "kj" in s
     if fld == "vendor.eta_p_pct":
         return (v * 100 if v <= 1 else v), "%", True
-    if fld in ("vendor.power_kw", "vendor.train_power_kw"):
+    if fld in ("vendor.power_kw", "vendor.train_power_kw", "vendor.tolerance_power_kw", "vendor.driver_power_kw"):
         if re.search(r"\bhp\b|bhp", lab) and "kw" not in lab:
             return v * 0.7457, "kW", False
         return v, "kW", True
@@ -544,6 +553,9 @@ def _build(found, comps, pseudo, barometer, order, sections, unused, pages) -> R
             if seen[k] > 1:
                 c.name = f"{c.name} ({seen[k]})"
     missing, checks = [], []
+    from compsuite.casebook.datacheck import data_warnings
+    book.pseudo and __import__("compsuite.thermo.pseudo", fromlist=["register"]).register(book.pseudo)
+    warn = {(w["bundle"], w["case"], w["section"]): w for w in data_warnings(book)}
     for bi, b in enumerate(book.bundles):
         for ci, c in enumerate(b.cases):
             for si, s in enumerate(c.sections):
@@ -558,8 +570,12 @@ def _build(found, comps, pseudo, barometer, order, sections, unused, pages) -> R
                 where_s = f"{c.name} {c.group} · {b.section_names[si] if si < len(b.section_names) else si + 1}".replace("  ", " ")
                 if s.components and abs(tot - 100) > 0.6:
                     checks.append({"bundle": bi, "case": ci, "section": si, "status": "attention", "text": f"{where_s}: composition adds up to {tot:.2f} mol % (normalised to 100 in the analysis)"})
-                if s.components and s.mw:
-                    book.pseudo and __import__("compsuite.thermo.pseudo", fromlist=["register"]).register(book.pseudo)
+                w = warn.get((bi, ci, si))
+                if w:      # a data warning (casebook.datacheck): which case, computed vs stated MW, the likely cause
+                    checks.append({"bundle": bi, "case": ci, "section": si, "status": "attention", "kind": w["kind"],
+                                   "text": f"{where_s}: MW from the composition {w['computed']:.2f} vs datasheet {w['stated']:.2f} ({w['diff_pct']:+.1f} %). "
+                                           f"Likely cause: {w['cause']}" if w["diff_pct"] is not None else f"{where_s}: {w['text']}"})
+                elif s.components and s.mw:
                     mw = mw_of(s.components)
                     if mw:
                         d = 100 * (mw - s.mw) / s.mw

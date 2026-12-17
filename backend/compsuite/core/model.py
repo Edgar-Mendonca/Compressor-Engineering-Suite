@@ -130,9 +130,14 @@ class ShaftDesign(BaseModel):
     material: str = "AISI 4140 Q&T"
     impeller_material: str = "17-4PH H1150"
     shaft_diameter_at_impellers_mm: Optional[float] = None
+    shaft_diameters_at_impellers_mm: list[float] = Field(default_factory=list, description="Shaft diameter at the impellers per location "
+                                                        "along the rotor, coupling end first (e.g. the vendor datasheet): one per section, "
+                                                        "sections and the zones between them, or one per impeller; empty = one diameter")
     journal_diameter_mm: Optional[float] = None
     balance_piston_diameter_mm: Optional[float] = Field(None, gt=0, description="Balance-piston (drum) diameter, e.g. from the vendor datasheet; "
                                                         "blank = sized for the target residual thrust")
+    balance_piston_area_m2: Optional[float] = Field(None, gt=0, description="Balance-piston pressurised area (annulus between the piston land and "
+                                                    "the shaft-end seal sleeve), e.g. from the vendor datasheet; used when no diameter is given")
     bearing_span_mm: Optional[float] = Field(None, gt=0, description="Journal bearing centre distance, e.g. from the vendor datasheet; blank = "
                                              "from the stage pitches, seal zones and journals")
     coupling_diameter_mm: Optional[float] = Field(None, gt=0, description="Shaft diameter at the coupling; blank = from the torque")
@@ -603,6 +608,7 @@ class ConstructionDetail(BaseModel):
     coupling_hub_mass_kg: Optional[float] = None
     balance_piston_clearance_diametral_mm: Optional[float] = Field(None, description="Balance piston labyrinth clearance on the diameter")
     balance_piston_leakage_kg_h: list[float] = Field(default_factory=list, description="Stated piston leakage: normal, then 2x clearance")
+    balance_piston_area_m2: Optional[float] = Field(None, description="Balance-piston area as stated (taken as the pressurised annulus)")
     source: dict[str, Any] = Field(default_factory=dict, description="field -> {page, box, label} for click-to-source")
 
 

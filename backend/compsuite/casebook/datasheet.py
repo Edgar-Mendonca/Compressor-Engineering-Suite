@@ -27,7 +27,7 @@ LINES = [
     ("speed_pct", "Performance", "Speed, % of design", "%", "ours", "speed_pct"),
     ("head_kj_kg", "Performance", "Polytropic head", "kJ/kg", "ours", "head_kj_kg"),
     ("eta_p_pct", "Performance", "Polytropic efficiency", "%", "ours", "eta_p_pct"),
-    ("power_kw", "Performance", "Shaft power", "kW", "ours", "power_kw"),
+    ("power_kw", "Performance", "Gas power (with internal leakage and seals)", "kW", "ours", "gas_power_total_kw"),
     ("discharge_c", "Performance", "Discharge temperature", "°C", "ours", "discharge_c"),
     ("discharge_out_bara", "Performance", "Discharge pressure reached", "bara", "ours", "discharge_bara"),
     ("surge_flow_am3_h", "Performance", "Surge flow at this speed", "Am³/h", "ours", "surge_flow_am3_h"),

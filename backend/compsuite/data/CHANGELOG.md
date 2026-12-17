@@ -3,6 +3,16 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.6 - 2026-12-17
+- **Stepped shaft**: the rotor takes a shaft diameter under each impeller, section or zone between sections when the datasheet states them; impeller bores and masses follow; the seal sleeves step down to a stated journal
+- **Balance piston from its area**: when the datasheet gives the piston area, the piston diameter follows from it; piston leakage at normal and twice the clearance, compared with the vendor's
+- **Critical speeds in the quick run**: undamped and damped criticals with amplification factors also at the fast level, so the critical-speed checks appear there too
+- **Train power like the vendor's**: gas power with internal leakage and seal losses, plus bearing losses, and gear losses for the power at the driver, each with its calculation; the vendor's train power, its +4 % tolerance power and the driver power are now read separately and compared like with like
+- **Data warnings**: the Case book and All cases pages flag a case whose gas composition does not give its stated molecular weight, or whose two sections share one analysis, with the likely cause
+- **Flow coefficient**: a vendor machine with very low-flow impellers is marked for attention with an explanation instead of failing (a design still fails)
+- Version numbers are compared as numbers (0.7.10 comes after 0.7.9) in the update check, the release notes and the changelog
+- Fixed: a single-case Excel table took rows of numbers as case names; the lateral clearance check ignored an entered seal clearance
+
 ## 0.7.5 - 2026-12-16
 - **Construction data from the datasheet**: impeller count, diameters and vanes per section, materials of impellers, shaft, balance piston, diaphragms and casing (and other parts), shaft and journal diameters, bearing span, casing split, MCS and trip speed, MAWP, design temperatures, MDMT, hydrotest and relief pressures, sour service, H2S and chlorides, seals and bearings, critical speeds (lateral and torsional kept apart), weights and nozzles; shown and editable on the new Construction tab of the Case book, each with its source page and how the analysis uses it
 - **The analysis uses the vendor's machine** in vendor mode: stated diameters, materials, speeds, journals and bearing span replace the estimates (each one recorded); the rotor layout is fitted to the stated bearing span and its mass checked against the stated rotor weight

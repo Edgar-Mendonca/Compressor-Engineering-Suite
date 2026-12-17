@@ -470,9 +470,21 @@ def section_sizing(sizing: dict, si: int) -> dict:
 
 
 def construction_checks(b, criticals_rpm: list[float] | None = None, max_inlet_am3_h: float | None = None,
-                        design_pressure_bara: float | None = None, rotor_mass_kg: float | None = None) -> list[dict]:
-    """Our results against the vendor's construction data: critical speeds, casing capacity, settle-out pressure, rotor weight."""
+                        design_pressure_bara: float | None = None, rotor_mass_kg: float | None = None,
+                        piston_leakage_kg_h: tuple[float, float] | None = None) -> list[dict]:
+    """Our results against the vendor's construction data: critical speeds, casing capacity, settle-out pressure, rotor weight,
+    balance-piston leakage (normal and twice the clearance)."""
     c, out = b.construction, []
+    stated = b.construction_detail.balance_piston_leakage_kg_h
+    if stated and piston_leakage_kg_h:
+        # ±30 %: labyrinth leakage correlations (Martin / Hodkinson, Neumann, Vermes) and the discharge coefficient differ by about
+        # this much for the same seal; the vendor's case and tooth count are not stated with the flow.
+        for v, ours, what in zip(stated, piston_leakage_kg_h, ("normal clearance", "twice the normal clearance")):
+            if v and ours is not None:
+                d = (ours / v - 1) * 100
+                out.append({"status": "pass" if abs(d) <= 30 else "attention", "item": "Balance-piston leakage",
+                            "text": f"Datasheet piston leakage at {what} {v:,.0f} kg/h: CentriForge {ours:,.0f} kg/h at the design case "
+                                    f"({d:+.0f} %, limit ±30 %)"})
     w = c.weights_kg.get("rotor")
     if w and rotor_mass_kg:
         d = (rotor_mass_kg / w - 1) * 100

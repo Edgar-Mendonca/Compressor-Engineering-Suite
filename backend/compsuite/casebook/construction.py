@@ -351,6 +351,11 @@ class Reader:
             m = re.match(rf"(?:normal\s*)?clearance\s*(?:\((?P<u0>mm|in|inch)\))?\s*:?\s*(?P<v>{_NUM})\s*(?P<r>\(?\s*radial)?", low)
             if m:   # API 617 sheets state the piston clearance on the diameter; "(radial)" doubles it
                 out.append({"field": "balance_piston_clearance_diametral_mm", "value": _value("dia", m, low) * (2 if m.group("r") else 1), "label": txt})
+            m = re.search(rf"\barea\s*(?:\((?P<u0>m2|m²|mm2|mm²|cm2|cm²|in2|in²|sq\.?\s*in)\))?\s*:?\s*(?P<v>{_NUM})\s*(?:\((?P<u>m2|m²|mm2|mm²|cm2|cm²|in2|in²)\))?", low)
+            if m and _f(m.group("v")) > 0:      # "0" = not filled in
+                u = (m.group("u") or m.group("u0") or "m2").replace("²", "2")
+                f = {"m2": 1.0, "mm2": 1e-6, "cm2": 1e-4}.get(u, 0.00064516)
+                out.append({"field": "balance_piston_area_m2", "value": _f(m.group("v")) * f, "label": txt})
             m = re.match(rf"flow\s*with\s*(?:normal|(?:2\s*x|twice)\s*normal)\s*clearance\s*\(kg/h\)\s*:?\s*(?P<v>{_NUM})", low)
             if m:
                 out.append({"field": "balance_piston_leakage_kg_h", "value": [_f(m.group("v"))], "label": txt})
@@ -591,7 +596,8 @@ def construction_use(project, bi: int) -> list[dict]:
     if c.shaft_diameters_impellers_mm:
         d = max(c.shaft_diameters_impellers_mm)
         row("shaft_diameters_impellers_mm", "Shaft diameter at the impellers", c.shaft_diameters_impellers_mm, "shaft.shaft_diameter_at_impellers_mm", d,
-            "the largest stated diameter (the rotor model has one diameter under the impellers)" if len(c.shaft_diameters_impellers_mm) > 1 else "")
+            "stepped shaft: each stated diameter at its location along the rotor (one per section, sections and the zones between them, "
+            "or one per impeller); the largest sets the journal and seal-sleeve proportions" if len(c.shaft_diameters_impellers_mm) > 1 else "")
     d = b.construction_detail
     if c.shaft_diameter_coupling_mm:
         row("shaft_diameter_coupling_mm", "Shaft diameter at the coupling", c.shaft_diameter_coupling_mm, "shaft.coupling_diameter_mm", c.shaft_diameter_coupling_mm)
@@ -611,6 +617,12 @@ def construction_use(project, bi: int) -> list[dict]:
     if d.balance_piston_leakage_kg_h:
         row("detail.balance_piston_leakage_kg_h", "Balance-piston leakage (normal / 2x clearance)", d.balance_piston_leakage_kg_h,
             note="checked against the seal module's piston leakage")
+    if d.balance_piston_area_m2:
+        if c.balance_piston_diameter_mm:
+            row("detail.balance_piston_area_m2", "Balance-piston area", d.balance_piston_area_m2, note="shown only: the stated piston diameter is used")
+        else:
+            row("detail.balance_piston_area_m2", "Balance-piston area", d.balance_piston_area_m2, "shaft.balance_piston_area_m2", d.balance_piston_area_m2,
+                "taken as the pressurised annulus between the piston land and the shaft-end seal sleeve; the rotor model derives the piston diameter")
     if d.coupling_hub_mass_kg:
         row("detail.coupling_hub_mass_kg", "Coupling hub mass", d.coupling_hub_mass_kg, note="shown only (the rotor model estimates the coupling half from the torque)")
     if c.balance_piston_diameter_mm:
@@ -674,6 +686,9 @@ def apply_construction(project, bi: int) -> list[str]:
         notes.append(f"{b.name}: {r['label']} from the vendor datasheet: {round(r['value'], 2) if isinstance(r['value'], float) else r['value']}" + (f" ({r['stated']})" if str(r["stated"]) != str(r["value"]) else "")
                      + (f" – {r['note']}" if r["note"] else "") + (f"; was {old}" if old != r["value"] else "; same as before"))
     c = b.construction
+    # Stepped shaft: the stated diameters at their locations (the scalar above holds the largest); one diameter clears the list.
+    if any(r["field"] == "shaft_diameters_impellers_mm" and r["used"] for r in construction_use(project, bi)):
+        project.shaft.shaft_diameters_at_impellers_mm = list(c.shaft_diameters_impellers_mm) if len(c.shaft_diameters_impellers_mm) > 1 else []
     n = c.impellers_total or len(c.vanes)
     per = c.impeller_diameters_mm if n and len(c.impeller_diameters_mm) == n else []
     if per or c.vanes:
