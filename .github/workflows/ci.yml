@@ -53,7 +53,7 @@ jobs:
           npm run build
       - name: Install app and browser
         run: |
-          pip install -e "backend[coolprop]" playwright
+          pip install -e "backend[coolprop]" playwright "reportlab>=4"   # reportlab: the AI Link test builds the invented sample datasheet
           python -m playwright install --with-deps chromium
       - name: Open every page with the example project
         timeout-minutes: 20
