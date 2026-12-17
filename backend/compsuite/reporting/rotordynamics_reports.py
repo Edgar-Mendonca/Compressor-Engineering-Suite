@@ -140,8 +140,15 @@ def _bearing_table(d, project, L):
         ("Diameter", f"{list(g.values())[0]['diameter_mm']:.0f} mm", "Oil", f"{b.oil_grade}, inlet {b.oil_supply_temperature_c - b.oil_supply_tolerance_c:.0f} / "
          f"{b.oil_supply_temperature_c:.0f} / {b.oil_supply_temperature_c + b.oil_supply_tolerance_c:.0f} C"),
         *[(f"Clearance ({k})", f"diametral {2 * v['radial_clearance_um']:.0f} um (radial {v['radial_clearance_um']:.0f})", "Preload", _f(v.get("preload"), 3)) for k, v in g.items()],
-        ("Support", "rigid" if not b.support_stiffness_n_m else f"{b.support_stiffness_n_m:.3g} N/m in series", "Seals in model", "yes" if b.include_seals_in_lateral else "no"),
+        ("Support", _support_text(L), "Seals in model", "yes" if b.include_seals_in_lateral else "no"),
     ], [0.07, 0.27, 0.56, 0.7], 7, 44)
+
+
+def _support_text(L) -> str:
+    sp = L.get("supports") or {}
+    if not sp or sp.get("model") == "rigid":
+        return "rigid"
+    return f"{sp['k_n_m']:.3g} N/m, {sp['m_kg']:.0f} kg ({sp['model']}), in series"
 
 
 def _cases_table(d, L):

@@ -3,6 +3,17 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.10 - 2026-12-17
+- **Tilting-pad journal bearings, thermo-hydrodynamic**: finite-length film on every pad with pad tilt, pad-by-pad heat balance with hot-oil carry-over, babbitt temperature at the 75/75 sensor and the peak, loss, oil flow and drain temperature, 8 coefficients reduced at running speed; per-pad table and film plots on Bearings. The old short-bearing model was about twice too stiff at short pads
+- **Thrust bearing film**: tilting-pad thrust faces with load capacity (film and temperature limits), minimum film, pad temperature, loss and oil flow for normal and reverse thrust; collar sized so the film carries the load
+- **Supports and masses**: pedestal stiffness and mass (stated, estimated or rigid) in series with the oil film; every impeller and attached mass shows whether it is stated or estimated
+- **Labyrinth leakage**: tooth-by-tooth Neumann carry-over with Chaplygin contraction, last tooth may choke; side-cavity core rotation from the through-flow; seal and cavity solved together. Leakage about 10–20 % lower than before
+- **Damper seals**: hole-pattern, honeycomb and pocket-damper seals for the balance piston, division wall or interstage, with leakage and stiffness and damping against whirl frequency (chart on Seals); Level II stability takes them at the first mode's frequency; teeth-on-rotor and abradable labyrinths
+- **Balance piston role**: auto, separate piston or centre drum (auto: centre drum on back-to-back machines); stated clearance and vendor leakage go to that seal; division wall leakage as a share of the section it passes again
+- **Lube oil system to API 614**: every consumer (bearings, gearbox, driver, couplings, seal oil); pumps and motors, relief and pressure control, twin coolers and filters, reservoir and heater, coast-down, rundown tank or accumulator, alarms and trips, system diagram; 9 checks
+- **Example export_gas**: bearing L/D 0.3 → 0.4 (typical tilting pads; the short pads put a critical speed in the operating range with the new bearing model)
+- **AI Link**: get_bearings, get_seals and lube_oil_system tools (59)
+
 ## 0.7.9 - 2026-12-17
 - **Impeller FEA on Datum Mesh**: Impeller FEA › Solver: CentriForge, Datum Mesh or Both; CentriForge builds the whole wheel as a Datum Mesh model (10-node tetrahedra, material at temperature, bore restraints, spin load, shrink fit, gas pressure) and runs Datum Mesh in the background with a progress bar
 - **Solver comparison** tab: 24 quantities side by side with stated tolerances, the model assumptions and load checks; acceptance shows both solvers and which one judges

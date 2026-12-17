@@ -62,8 +62,8 @@ WRITES = {"save_project", "save_project_as", "export_file", "print_pdf", "open_i
 # Tools the assistant must not use without the user asking (Claude Desktop asks the user before these).
 DESTRUCTIVE = {"delete_case", "save_project", "save_project_as", "new_project", "open_project"}
 # What the window must send with the call (assist.py reads it): the results of the last run, the run of all cases.
-NEEDS = {"project_summary": ["results"], "get_results_summary": ["results"], "get_checklist": ["results"],
-         "list_calculations": ["results"], "get_calculation_steps": ["results"], "get_results": ["results"],
+NEEDS = {"lube_oil_system": ["results"], "project_summary": ["results"], "get_results_summary": ["results"], "get_checklist": ["results"],
+         "list_calculations": ["results"], "get_calculation_steps": ["results"], "get_results": ["results"], "get_bearings": ["results"], "get_seals": ["results"],
          "compare_with_vendor": ["runall"], "open_in_datum_calc": ["results"], "get_performance_datasheet": ["runall"]}
 
 
@@ -144,10 +144,25 @@ _T: list[tuple[str, str, dict, str]] = [
      "sour_service, geometry …). Paths are dotted, e.g. 'sizing', 'casings.0.lateral.stability', 'operating_points.Rated'. "
      "Long lists are shortened (first, last, min, max); page through keys with offset/limit.",
      _obj({"path": _s("Dotted path into the results"), **PAGE}), "both"),
+    ("get_bearings", "Mechanical › Bearings: the journal and thrust bearings of a casing from the last run, with units. Journal "
+     "(tilting pads: finite-length Reynolds per pad with tilt equilibrium and a pad-by-pad THD energy balance with hot-oil "
+     "carry-over): load, unit load, eccentricity, minimum film, babbitt temperature at the 75/75 RTD and peak (hottest pad), "
+     "loss, oil flow and drain temperature, Reynolds number, the synchronous 8 coefficients at MCS, and with pads=true the "
+     "per-pad table (load, film, pressure, inlet / 75/75 / peak / trailing temperature, carry-over share, loss, fresh oil). "
+     "Thrust: film, babbitt 75/75, capacity and load / capacity for the normal (active face) and reverse (inactive face) load, "
+     "loss, oil flow. Also the bearing supports (stiffness, mass and their sources) and every bearing's oil interface "
+     "(loss_kw, oil_flow_lpm, oil_out_c). Coefficients against speed: get_results 'casings.0.bearings.bearings'.",
+     _obj({"casing": CASING, "pads": _b("Include the per-pad table of each journal bearing (default false)")}), "both"),
     ("what_if", "Try values of one input without changing the project: each value is run (level fast unless asked) on a copy, "
      "and the headline results and check counts come back side by side. At most 8 values.",
      _obj({"path": _s("Dotted input path (get_inputs)"), "values": {"type": "array", "minItems": 1, "maxItems": 8, "description": "Values to try, in the field's unit"},
            "level": _s("fast (default) or full", enum=["fast", "full"])}, ["path", "values"]), "both"),
+    ("get_seals", "Mechanical › Seals of one casing from the last run: every seal (eye, interstage, division wall, balance "
+     "piston) with its type (labyrinth, hole-pattern, honeycomb, pocket damper), clearance, pressures, leakage and its % basis, "
+     "the 2x-clearance flow; which seal the vendor's 'balance piston' is read as (seals.balance_piston_role) and its flow; with "
+     "show 'coefficients', the stiffness K, k and damping C, c, C_eff against whirl frequency of the piston / division wall "
+     "(negative K at low frequency on damper seals). Seal inputs: get_inputs / set_inputs on 'seals'.",
+     _obj({"casing": CASING, "show": _s("seals (default) or coefficients", enum=["seals", "coefficients"]), **PAGE}), "both"),
     # ---- cases and the case book
     ("list_cases", "The operating cases (name, design case, suction and discharge pressure and temperature, flow) and, when the "
      "project has a case book, its bundles, sections and cases (with group and whether each runs), the active bundle, section "
@@ -264,6 +279,12 @@ _T: list[tuple[str, str, dict, str]] = [
            "solver": _s("Solver whose results judge the acceptance: centriforge, datum_mesh or both (one impeller only)",
                         enum=["centriforge", "datum_mesh", "both"]),
            "part": PART, **PAGE}), "both"),
+    ("lube_oil_system", "Auxiliaries › Lube oil system (API 614 console) of the last run: every oil consumer (journal and thrust "
+     "bearings, gearbox, driver bearings, gear couplings, seal oil) with its flow, heat and outlet temperature; total flow and heat, "
+     "pumps (margin, pressure budget, power at the relief setting, motor), relief, spill-back and temperature control valves, twin "
+     "coolers and filters, reservoir capacities and heater, coast-down time with the rundown tank or accumulator, the alarm and "
+     "trip set points and the checks. Change its inputs with set_inputs ('lube.…') and run again.",
+     _obj({"part": PART, **PAGE}), "both"),
     ("shop_tests", "Mechanical › Shop tests: the API 617 balancing limits (each impeller and the rotor planes), the rotor class, "
      "the thrust, the running-test plan with the predicted response and, with readings, their evaluation: the residual "
      "unbalance check (amplitudes at trial-weight angles), the influence-coefficient (high-speed) balance, the running-test "
@@ -398,7 +419,7 @@ API 684 checks). These tools work on the project open in the user's CentriForge 
 - Use what_if, parametric_study or sensitivity_study to compare values without changing the project; optimise_design finds
   the best inputs and changes the project only with apply.
 - The calculations with a page of their own run on the open project: impeller_fea (3D), shop_tests, running_test, ptc10_test,
-  get_transient_model / run_transient, get_performance_datasheet. They return the headline and a list of parts; read a
+  get_transient_model / run_transient, get_performance_datasheet; lube_oil_system reads the API 614 console of the last run. They return the headline and a list of parts; read a
   part with part (and 'steps' for the calculation record). Their reports are export_file kinds.
 - import_datasheet reads a datasheet the user names and shows the review in the window; it changes the case book only
   with use_cases, after the user has checked the values.
@@ -417,7 +438,8 @@ FILE_INSTRUCTIONS = """CentriForge is a centrifugal compressor engineering suite
 - Inputs are addressed by dotted paths ('design_basis.max_tip_speed_m_s', 'cases.Rated.flow_value'); units are in the field
   names (bara, _c = °C, mm, m/s, rpm, kW, %). Every change is checked by the app's own model; undo and redo work in memory.
 - what_if, parametric_study, sensitivity_study and optimise_design study inputs; impeller_fea, shop_tests, running_test,
-  ptc10_test, run_transient and get_performance_datasheet run the calculations of the app's pages (read a part with part);
+  ptc10_test, run_transient and get_performance_datasheet run the calculations of the app's pages, lube_oil_system reads the
+  API 614 console of the last run (read a part with part);
   import_datasheet reads a datasheet the user names and changes the case book only with use_cases.
 - Nothing is written to the project file until save_project (or save_project_as; an existing file is replaced only with
   overwrite, when the user said so). Ask the user before saving. Exports go to Downloads unless a path is given.

@@ -69,7 +69,7 @@ def datasheet(project, res: dict) -> list[tuple[str, list[tuple[str, str, str]]]
         ("Bearings and seals", [("Journal bearing type", project.bearings.journal_type.replace("_", " "), ""),
                                 ("Shaft-end seals", project.seals.shaft_end_seal.replace("_", " "), ""),
                                 ("Lube oil flow (normal)", _f(res["lube"]["normal_flow_l_min"], 0), "L/min"),
-                                ("Bearing + thrust losses", _f(res["lube"]["total_loss_kw"], 1), "kW")]),
+                                ("Oil heat load (bearings, gear, driver)", _f(res["lube"]["total_loss_kw"], 1), "kW")]),
     ]
     return groups
 

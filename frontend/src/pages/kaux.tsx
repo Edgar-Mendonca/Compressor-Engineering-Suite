@@ -1,5 +1,5 @@
 // 0.7.3: Lube oil & piping (view Lube oil, under Auxiliaries) on the page kit: lube oil and piping inputs left; oil system, line sizing,
-// recycle valve, flow meter and the system curve right.
+// recycle valve, flow meter and the system curve right. 0.7.10: the Lube oil system tab (klube.tsx) with the API 614 console.
 import type { Json } from "../api";
 import { Register } from "../components/Calc";
 import { CheckBar, EmptyState, Fold, InputsPanel, KitPage, KpiStrip, PageHeader, ResultTable, Skeleton, SplitLayout, useKit, usePageTab } from "../kit/kit";
@@ -7,12 +7,13 @@ import { show } from "../kit/units";
 import { SchemaFields } from "../kit/schema";
 import { checksFor, sub, type Ctx } from "./common";
 import { Chart, ChecksTable, HowTab, ncol, pc, tcol } from "./kc2";
+import { LubeConsole } from "./klube";
 
 export function AuxPage(c: Ctx) {
   const r = c.results;
   const { sys } = useKit();
   const checks = checksFor(r, ["auxiliary", "piping", "conditioning"]);
-  const tabs = [{ id: "results", label: "Results" }, { id: "checks", label: "Checks", n: checks.length || "" }, { id: "how", label: "How it is calculated" }];
+  const tabs = [{ id: "results", label: "Results" }, { id: "lube", label: "Lube oil system" }, { id: "checks", label: "Checks", n: checks.length || "" }, { id: "how", label: "How it is calculated" }];
   const [tab, setTab] = usePageTab("aux", tabs);
   const inputs = (
     <InputsPanel page="aux">
@@ -31,12 +32,12 @@ export function AuxPage(c: Ctx) {
   const results = <>
     <KpiStrip items={[{ label: "Journal losses", value: l.journal_loss_kw, unit: "kW", nd: 1 }, { label: "Thrust loss", value: l.thrust_loss_kw, unit: "kW", nd: 1 },
       { label: "Normal oil flow", value: l.normal_flow_l_min, unit: "L/min", nd: 0 }, { label: "Pump rated flow", value: l.pump_rated_flow_l_min, unit: "L/min", nd: 0 },
-      { label: "Pump shaft power", value: l.pump_shaft_kw, unit: "kW", nd: 1 }, { label: "Reservoir working volume", value: l.reservoir_working_l, unit: "L", nd: 0 }]} />
-    <ResultTable title="Lube oil system" sub="API 614 considerations" testid="aux-lube" rows={[
+      { label: "Pump shaft power", value: l.pump_shaft_kw, unit: "kW", nd: 1 }, { label: "Reservoir volume", value: l.reservoir_total_l, unit: "L", nd: 0 }]} />
+    <ResultTable title="Lube oil system" sub="API 614 console: the Lube oil system tab has the full sizing" testid="aux-lube" rows={[
       ["Journal bearing losses", l.journal_loss_kw, "kW", 1], ["Thrust bearing loss", l.thrust_loss_kw, "kW", 1], ["Normal oil flow", l.normal_flow_l_min, "L/min", 0],
       ["Pump rated flow", l.pump_rated_flow_l_min, "L/min", 0], ["Pump shaft power", l.pump_shaft_kw, "kW", 1], ["Cooler duty", l.cooler_duty_kw, "kW", 1],
       ["Cooler LMTD", l.cooler_lmtd_c, "Δ°C", 1], ["Cooler area (incl. fouling)", l.cooler_area_m2, "m²", 2], ["Cooling water", l.cooling_water_m3_h, "m³/h", 1],
-      ["Reservoir working volume", l.reservoir_working_l, "L", 0], ["Oil viscosity at drain", l.oil_viscosity_cst_at_drain, "cSt", 1]].map(([q, v, u, nd]) => ({ q, v, u, nd }))}
+      ["Reservoir working capacity", l.reservoir_working_l, "L", 0], ["Reservoir volume", l.reservoir_total_l, "L", 0], ["Coast-down time", l.coastdown_s, "s", 0], ["Oil viscosity at drain", l.oil_viscosity_cst_at_drain, "cSt", 1]].map(([q, v, u, nd]) => ({ q, v, u, nd }))}
       cols={[tcol("q", "Quantity", (x) => x.q), { key: "v", label: "Value", get: (x) => show(x.v, x.u, sys, x.nd)[0], text: false }, tcol("u", "Unit", (x) => show(x.v, x.u, sys, x.nd)[1], { cls: () => "mut" })]} />
     <ResultTable title="Process piping" sub="Line sizing and compressible pressure drop" rows={lines} testid="aux-pipe"
       cols={[tcol("l", "Line", (x) => x.side), tcol("n", "NPS", (x) => String(x.nps_in)), ncol("d", "Inside diameter", (x) => x.id_m * 1e3, "mm", 0, { calc: "Inside diameter mm" }),
@@ -58,6 +59,7 @@ export function AuxPage(c: Ctx) {
       {header}
       <CheckBar items={checks} onShow={() => { setTab("checks"); return true; }} />
       {tab === "results" ? <SplitLayout page="aux" left={inputs} right={results} />
+        : tab === "lube" ? <SplitLayout page="aux" left={inputs} right={<LubeConsole l={l} />} />
         : tab === "checks" ? <div className="kscroll"><ChecksTable items={checks} sub="Lube oil, piping and conditioning" /></div>
           : <HowTab traces={[l.trace, p.trace]} />}
     </KitPage>

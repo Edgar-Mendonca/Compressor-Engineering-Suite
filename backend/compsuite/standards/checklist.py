@@ -249,16 +249,35 @@ def build_checklist(project, res: dict) -> dict:
                            "mechanical.shaft"))
         for label in cas["bearings"]["bearings"]:
             rated = cas["bearing_rated"][label]
+            thd = rated.get("model") == "thd"
             items.append(_item("Bearings", f"Minimum film thickness - {tag} {label}", f">= {cr.bearing_min_film_um} um",
                                f"{rated['h_min_m'] * 1e6:.1f} um", rated["h_min_m"] * 1e6 >= cr.bearing_min_film_um,
-                               "Vendor practice", "bearings"))
-            items.append(_item("Bearings", f"Babbitt temperature (screening) - {tag} {label}", f"<= {cr.bearing_max_babbitt_c} degC",
-                               f"{rated['babbitt_temperature_est_c']:.0f} degC", rated["babbitt_temperature_est_c"] <= cr.bearing_max_babbitt_c,
-                               "API 617 / vendor limit", "bearings", "Screening estimate - confirm with THD analysis", attention=True))
+                               "Khonsari & Booser (film limit vs surface finish) / vendor practice", "bearings"))
+            if thd:
+                items.append(_item("Bearings", f"Babbitt temperature at the 75/75 RTD - {tag} {label}", f"<= {cr.bearing_max_babbitt_c} degC",
+                                   f"{rated['babbitt_75_75_c']:.0f} degC (pad {rated['babbitt_pad']}; peak {rated['babbitt_peak_c']:.0f} degC)",
+                                   rated["babbitt_75_75_c"] <= cr.bearing_max_babbitt_c,
+                                   "API 670 5th ed. (RTD at 75/75) / API 617 8th ed. bearing temperature monitoring", "bearings",
+                                   "Pad-by-pad THD, adiabatic film (no conduction): conservative"))
+            else:
+                items.append(_item("Bearings", f"Babbitt temperature (screening) - {tag} {label}", f"<= {cr.bearing_max_babbitt_c} degC",
+                                   f"{rated['babbitt_temperature_est_c']:.0f} degC", rated["babbitt_temperature_est_c"] <= cr.bearing_max_babbitt_c,
+                                   "API 617 / vendor limit", "bearings", "Screening estimate - confirm with THD analysis", attention=True))
             items.append(_item("Bearings", f"Unit load - {tag} {label}", f"<= {cr.bearing_max_unit_load_mpa} MPa",
                                f"{rated['unit_load_mpa']:.2f} MPa", rated["unit_load_mpa"] <= cr.bearing_max_unit_load_mpa,
-                               "Vendor practice", "bearings", attention=rated["unit_load_mpa"] < 0.3,
+                               "Khonsari & Booser (unit load ranges) / vendor practice", "bearings", attention=rated["unit_load_mpa"] < 0.3,
                                note="Very light load: check pad flutter / stability" if rated["unit_load_mpa"] < 0.3 else ""))
+            if thd and rated.get("reynolds_number", 0) > 1000:
+                items.append(_item("Bearings", f"Laminar film - {tag} {label}", "Re <= 1000", f"{rated['reynolds_number']:.0f}", None,
+                                   "Khonsari & Booser (turbulent films)", "bearings",
+                                   "Turbulent film: loss and temperatures from a laminar model are not representative"))
+        for c in (cas.get("thrust") or {}).get("checks") or []:
+            if c["check"].startswith("Thrust collar"):
+                continue
+            v = c["value"]
+            unit = " um" if "film" in c["check"] else (" degC" if "temperature" in c["check"] else "")
+            items.append(_item("Bearings", f"{c['check']} - {tag}", c["criterion"], f"{v:.2f}{unit}" if not unit else f"{v:.1f}{unit}",
+                               c["status"] == "pass", c.get("reference", "API 617 thrust bearings"), "bearings.thrust"))
         lat = cas["lateral"]
         for case in lat["unbalance_cases"]:
             for pk in case["peaks"]:
@@ -289,6 +308,15 @@ def build_checklist(project, res: dict) -> dict:
             for l2 in s2["level2"]:
                 items.append(_item("Lateral rotordynamics", f"Level II stability log dec (rotor+bearings+seals) - {tag} {l2['label']}",
                                    f">= {lim}", f"{l2['delta_f']:.3f}", l2["delta_f"] >= lim, "API 617 6.8.6", "rotordynamics.lateral"))
+                # 0.7.10 damper seals: their damping is frequency dependent, so it is read at the first forward mode's whirl frequency.
+                for sm in l2.get("seals_at_mode_min") or []:
+                    if sm.get("seal_type", "labyrinth") == "labyrinth":
+                        continue
+                    wcpm = l2.get("whirl_min_seal_cpm")
+                    items.append(_item("Lateral rotordynamics", f"Damper seal effective damping at the first forward mode - {tag} {l2['label']} {sm['label']}",
+                                       "C_eff = C - k/Omega > 0", f"{sm['C_eff'] / 1e3:.2f} kN s/m", sm["C_eff"] > 0, "API 617 6.8.6 / API 684",
+                                       "rotordynamics.lateral", (f"At {wcpm:.0f} cpm whirl, minimum clearance; " if wcpm else "")
+                                       + f"K {sm['K'] / 1e6:.2f} MN/m, k {sm['k'] / 1e6:.2f} MN/m, C {sm['C'] / 1e3:.2f} kN s/m"))
         seals = cas["seals"]
         wc = seals.get("worst_case") or {}       # a bundle: the leakage of every case on the machine, worst one named
         if seals["balance_piston"].get("present", True):        # overhung and integrally geared rotors have no balance piston
@@ -302,6 +330,21 @@ def build_checklist(project, res: dict) -> dict:
                 items.append(_item("Seals", f"Division wall leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
                                    f"{ss['leakage_pct']:.2f} %", ss["leakage_pct"] <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice",
                                    "seals", f"{ss['p_up_bara']:.1f} to {ss['p_down_bara']:.1f} bara; {ss['goes']}"))
+        for co in seals.get("coefficients") or []:
+            if co.get("seal_type", "labyrinth") == "labyrinth" or not co.get("rows"):
+                continue
+            lo = co["rows"][0]
+            neg = [r_ for r_ in co["rows"] if r_["K"] < 0]
+            items.append(_status_item("Seals", f"Damper seal direct stiffness at low whirl frequency - {tag} {co['label']}",
+                                      "K >= 0 (negative K softens the rotor support and lowers the first critical speed)",
+                                      f"{lo['K'] / 1e6:.2f} MN/m at {lo['f_hz']:.0f} Hz", "attention" if neg else "pass", "Childs (1993); API 684",
+                                      "seals", (f"Negative up to {max(r_['f_hz'] for r_ in neg):.0f} Hz: check the critical speeds and Level II with the "
+                                                "frequency-dependent coefficients; a convergent taper raises K" if neg else "Positive over the swept range")))
+        for ss in [*(seals.get("section_seals") or []), seals["balance_piston"]]:
+            if ss.get("seal_type", "labyrinth") != "labyrinth" and ss.get("present", True) and (ss.get("choked") or ss.get("last_tooth_choked")):
+                items.append(_status_item("Seals", f"Damper seal choked at the exit - {tag} {ss.get('name', 'Balance piston')}", "Not choked (bulk-flow model)",
+                                          "choked", "attention", "Kleynhans & Childs (1997)", "seals",
+                                          "Exit Mach number reached 1/sqrt(kappa): leakage is at its maximum and the coefficients are less certain"))
         lk = seals.get("leakage")
         if lk:
             ei, st_, note = lk["eye_interstage_pct"], lk.get("worst_stage"), ""
@@ -349,10 +392,10 @@ def build_checklist(project, res: dict) -> dict:
                                "Local peak above yield: review with detailed 3D FEA" if f["yield_utilisation_overspeed"] > 1 else "",
                                attention=f["yield_utilisation_overspeed"] > 1))
     lube = res.get("lube")
-    if lube:
-        items.append(_item("Auxiliaries", "Oil cooler temperature approach", "No temperature cross",
-                           f"LMTD {lube['cooler_lmtd_c']:.1f} degC" if lube["cooler_lmtd_c"] == lube["cooler_lmtd_c"] else "cross",
-                           lube["cooler_lmtd_c"] == lube["cooler_lmtd_c"] and lube["cooler_lmtd_c"] > 3, "API 614", "auxiliary.lube"))
+    if lube:                                        # 0.7.10: the API 614 console checks of auxiliary/lube.py
+        for c in lube.get("checks") or []:
+            items.append(_status_item("Auxiliaries", c["check"], c["criterion"], c["value"], c["status"], c["reference"], "auxiliary.lube",
+                                      c.get("note", "")))
     pip = res.get("piping")
     if pip:
         for side in ("suction", "discharge"):
@@ -365,7 +408,7 @@ def build_checklist(project, res: dict) -> dict:
                 "Rotor balancing grade and procedure (API 617 2.6.8)",
                 "Confirm Level II stability with vendor seal / impeller coefficients",
                 "Detailed bearing THD analysis and vendor coefficients",
-                "Dry gas seal system design per API 692; lube system per API 614",
+                "Dry gas seal system design per API 692; lube console vendor data (pump curves, cooler and filter data sheets) per API 614",
                 "Material certification, hardness and SSC qualification per ISO 15156",
                 "Datasheet completeness and purchaser specification review"):
         items.append(_item("Review", txt, "Qualified engineering review", "not evaluated by software", None, "-", "-"))

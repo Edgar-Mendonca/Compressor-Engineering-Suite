@@ -52,7 +52,7 @@ export function LateralPage(c: Ctx) {
   const brgFold = <Fold id="brg" title="Bearings" help="c2-brg-in" meta={<span>also on Bearings</span>}>
     <SchemaFields schema={c.schema} def="BearingDesign" value={c.project.bearings} onChange={(v) => sub(c, "bearings", v)}
       only={["journal_type", "length_to_diameter", "radial_clearance_ratio", "pads", "preload", "pivot_offset", "oil_supply_temperature_c", "clearance_tolerance_fraction",
-        "oil_supply_tolerance_c", "lateral_cases", "support_stiffness_n_m", "support_damping_n_s_m", "include_seals_in_lateral"]} />
+        "oil_supply_tolerance_c", "lateral_cases", "support_model", "support_stiffness_n_m", "support_mass_kg", "support_damping_n_s_m", "include_seals_in_lateral"]} />
   </Fold>;
   const lat = k?.lateral;
   if (!k || !lat?.campbell) return <KitPage id="lateral">{header}<CheckBar items={checks} />
@@ -254,8 +254,15 @@ export function LateralPage(c: Ctx) {
       <ResultTable title="Shaft sections" rows={k.rotor.sections} max={360} cols={cols([["Section", (s) => s.label], ["Start z mm", (s) => s.z0_m * 1e3, 1], ["End z mm", (s) => s.z1_m * 1e3, 1],
         ["OD mm", (s) => s.od_m * 1e3, 1], ["ID mm", (s) => s.id_m * 1e3, 1]])} />
       <ResultTable title="Added masses" rows={k.rotor.masses} max={360} cols={cols([["Added mass", (m) => m.label], ["Position z mm", (m) => m.z_m * 1e3, 1], ["Mass kg", (m) => m.mass_kg, 2],
-        ["Polar inertia Ip kg·m²", (m) => m.ip_kgm2, 3], ["Transverse inertia It kg·m²", (m) => m.it_kgm2, 3]])} />
+        ["Polar inertia Ip kg·m²", (m) => m.ip_kgm2, 3], ["Transverse inertia It kg·m²", (m) => m.it_kgm2, 3], ["Mass source", (m) => m.source ?? "–"],
+        ["Inertia source", (m) => m.inertia_source ?? "–"]])} foot={<span>Stated: from the impeller data or the rotor mass table; estimated: the rule shown.</span>} />
     </div>
+    {lat.supports && <ResultTable title="Bearing supports (pedestals)" sub={lat.supports.model === "rigid" ? "rigid supports" : "1-DOF mass-spring-damper in series with each oil film, reduced at the running speed"}
+      rows={[["Stiffness k_s", lat.supports.k_n_m / 1e6, "MN/m", lat.supports.k_source], ["Participating mass m_s", lat.supports.m_kg, "kg", lat.supports.m_source],
+        ["Damping c_s", lat.supports.c_n_s_m ? lat.supports.c_n_s_m / 1e3 : null, "kN·s/m", lat.supports.c_source], ["Structural loss factor η", lat.supports.eta, "-", lat.supports.c_n_s_m ? "-" : "estimated"]]
+        .map(([q, v, u, src]) => ({ q, v, u, src }))}
+      cols={[tcol("q", "Item", (x) => x.q), ncol("v", "Value", (x) => x.v, "", 3), tcol("u", "Unit", (x) => x.u), tcol("src", "Source", (x) => x.src)]}
+      foot={<span>Support (pedestal) stiffness matters when it is below about 3.5 times the bearing stiffness; set it from the vendor or a housing FE model where known.</span>} />}
     {coef && <ResultTable title="Bearing coefficients" sub={`${coefCase.label} (oil inlet ${fmt(coefCase.oil_inlet_c, 1)} °C) · ${brgName}: radial clearance ${fmt(coef.geometry.radial_clearance_um, 1)} µm${coef.geometry.preload != null ? `, preload ${fmt(coef.geometry.preload, 3)}` : ""}`}
       tools={<><Seg value={String(Math.min(bc, cases.length - 1))} items={cases.map((x, i) => [String(i), x.label] as [string, string])} onChange={(v) => setBc(Number(v))} label="Bearing case" />
         <Seg value={String(Math.min(brg, brgs.length - 1))} items={brgs.map(([b], i) => [String(i), b] as [string, string])} onChange={(v) => setBrg(Number(v))} label="Bearing" /></>}

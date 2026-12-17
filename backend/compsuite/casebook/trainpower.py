@@ -17,7 +17,7 @@ CentriForge builds the same chain, each loss from its own model, so the vendor c
             P_leak = m_leak x sum over the sections it passes again of (P_g,i / m_i). In a back-to-back casing the leak runs from
             the last section's discharge to the first section's discharge and passes the last section again; behind a balance
             piston it returns to the first suction through the balance line and passes every section again.
-            m_leak: labyrinth flow (Neumann / Martin with Hodkinson carry-over, seals.labyrinth_leakage) at twice the design
+            m_leak: labyrinth flow (Neumann tooth equation, Chaplygin coefficient and Neumann carry-over, seals.labyrinth_leakage) at twice the design
             clearance - the worn-labyrinth basis vendors use for the power they quote (the flow rises a little faster than the
             clearance: the kinetic-energy carry-over grows with it). When the vendor states the piston leakage (at twice the
             clearance, else at the design clearance), our estimate at that clearance is scaled to it at the design case and the
@@ -86,13 +86,17 @@ def leak_flow(project, b, sizing, secs: list[dict], factor: float = WORN_CLEARAN
     g = _leak_geometry(project, b, sizing)
     up = secs[-1]
     btb = b.layout() == "back_to_back" and len(secs) >= 2
-    p_down = secs[0]["P2"] if btb else secs[0]["P1"]
-    if up["P2"] <= p_down:
-        return {"kg_s": 0.0, "geometry": g, "p_up": up["P2"], "p_down": p_down, "back_to_back": btb}
-    st = up["gas"].state(up["T2"], up["P2"])
-    r = labyrinth_leakage(up["P2"], p_down, up["T2"], up["gas"].mw(), st.Z, g["d"], factor * g["c"], g["teeth"], g["pitch"])
-    return {"kg_s": r["mass_flow_kg_s"], "geometry": g, "p_up": up["P2"], "p_down": p_down, "T_up": up["T2"], "Z": st.Z,
-            "mw": up["gas"].mw(), "back_to_back": btb}
+    # 0.7.10: a back-to-back bundle whose balance piston is stated as a separate piston (construction, balance_piston_role):
+    # the piston at the rotor end leaks from the last section's inlet to the first suction (balance line).
+    piston = btb and (b.construction_detail.balance_piston_role or getattr(project.seals, "balance_piston_role", "auto")) == "separate_piston"
+    p_up, T_up = (up["P1"], up["T1"]) if piston else (up["P2"], up["T2"])
+    p_down = secs[0]["P1"] if (piston or not btb) else secs[0]["P2"]
+    if p_up <= p_down:
+        return {"kg_s": 0.0, "geometry": g, "p_up": p_up, "p_down": p_down, "back_to_back": btb and not piston, "end_piston": piston}
+    st = up["gas"].state(T_up, p_up)
+    r = labyrinth_leakage(p_up, p_down, T_up, up["gas"].mw(), st.Z, g["d"], factor * g["c"], g["teeth"], g["pitch"])
+    return {"kg_s": r["mass_flow_kg_s"], "geometry": g, "p_up": p_up, "p_down": p_down, "T_up": T_up, "Z": st.Z,
+            "mw": up["gas"].mw(), "back_to_back": btb and not piston, "end_piston": piston}
 
 
 def _dh(s: dict) -> float:
@@ -110,7 +114,7 @@ def case_losses(project, b, sizing, secs: list[dict], speed_rpm: float, leak_sca
     # --- internal leakage compressed again
     lk = leak_flow(project, b, sizing, secs)
     m_l = lk["kg_s"] * leak_scale
-    again = [n - 1] if lk["back_to_back"] else list(range(n))
+    again = [n - 1] if lk["back_to_back"] else list(range(n - 1)) if lk.get("end_piston") else list(range(n))
     for i in again:
         out["sections"][i]["leak_kw"] = m_l * _dh(secs[i]) / 1e3
     out["leak_kg_h"], out["leak_kw"] = m_l * 3600, sum(out["sections"][i]["leak_kw"] for i in again)
@@ -177,8 +181,10 @@ def _steps(rec, b, secs, lk, k, m_l, again, o, omega, project) -> None:
                "P_{g,i}": ("Gas power of section i", "kW"), r"\Delta h_i": ("Enthalpy rise of section i", "J/kg"), "k_l": ("Scale to the vendor's stated leakage", "-")})
     rec.assumptions.append("Train power = gas power of the sections + internal leakage compressed again + seal losses + bearing losses "
                            "(casebook.trainpower); power at the driver adds the gear losses when the train has a gear")
-    where = "last section's discharge to the first section's discharge (division wall)" if lk["back_to_back"] else "last discharge to the first suction (balance piston)"
-    rec.step("Leakage, balance piston / division wall", r"\dot m_l = k_l\,C_d\,\Gamma\,\pi D\,(2c)\,\frac{p_u}{\sqrt{Z R T_u}}\sqrt{\frac{1-(p_d/p_u)^2}{n-\ln(p_d/p_u)}}",
+    where = ("last section's discharge to the first section's discharge (division wall, the centre drum)" if lk["back_to_back"] else
+             "last section's inlet to the first suction (piston at the rotor end, balance line)" if lk.get("end_piston") else
+             "last discharge to the first suction (balance piston)")
+    rec.step("Leakage, balance piston / division wall", r"\dot m_l = k_l\,\pi D\,\mu_1 \mu_2\,(2c)\,\sqrt{\frac{p_{i-1}^2 - p_i^2}{Z R T_u}}\ (i = 1 \ldots n)",
              {"D": (g["d"], "m"), "c": (g["c"], "m"), "n": g["teeth"], "p_u": (lk["p_up"], "Pa"), "p_d": (lk["p_down"], "Pa"),
               "T_u": (lk.get("T_up", 0.0), "K"), "k_l": k}, m_l, "kg/s", r"\dot m_l",
              note=f"From the {where}; labyrinth at twice the design clearance (worn, the vendor's power basis); D: {g['d_from']}; c: {g['c_from']}"

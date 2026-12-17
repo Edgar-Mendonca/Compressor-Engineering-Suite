@@ -21,7 +21,7 @@ Claude Desktop ──stdio (MCP, one JSON-RPC message per line)──▶ CentriF
   the app's own model and engine). Window-only tools run in `frontend/src/shell/ai.tsx`.
 - Without the window: `CentriForge.exe --mcp-file FILE`, `python -m compsuite.ai --mcp-file FILE` or `compsuite mcp FILE`
   (`compsuite/ai/mcpfile.py`): the same tools on a `.cfproj` file, in memory until `save_project`.
-- 56 tools with the window, 45 on a file; 4 prompts: `review_design`, `explain_check(id)`, `compare_with_vendor(bundle)`,
+- 59 tools with the window, 48 on a file; 4 prompts: `review_design`, `explain_check(id)`, `compare_with_vendor(bundle)`,
   `what_if(input, values)`.
 - The calculations with a page of their own (`compsuite/ai/pages.py`) run the page's engine code on the open project and
   answer with the headline (acceptance criteria and checks with units) and a list of parts; `part` reads one part in full,
@@ -57,15 +57,16 @@ Claude Desktop ──stdio (MCP, one JSON-RPC message per line)──▶ CentriF
 | Mechanical › Impellers | Impeller design, CFD-lite | ✅ `get_results` (`casings.0.impellers`, CFD-lite in the full run), `get_calculation_steps` |
 | Mechanical › Impellers | Impeller FEA (3D) | ✅ `impeller_fea` (one impeller: acceptance, checks, modes, SAFE, fit, convergence, steps; or every impeller of a casing; `solver` centriforge, datum_mesh or both: the Datum Mesh comparison and the acceptance judged by the chosen solver), `export_file` (`impeller-fea.pdf`, `.vtu`, `.inp`) |
 | Mechanical › Impellers | CFD-lite report and files | ✅ `export_file` (`impeller-cfd.pdf`, `impeller-cfd.zip`) |
-| Mechanical › Rotor | Rotor & thrust, Bearings & seals | ✅ `get_results` (`casings.0.rotor`, `…bearing_rated`, `…seals`), `get_inputs`/`set_inputs` (`shaft`, `bearings`, `seals`) |
+| Mechanical › Rotor | Rotor & thrust, Bearings & seals | ✅ `get_bearings` (journal bearings at MCS: THD babbitt 75/75 and peak, film, loss, oil flow and drain temperature, 8 coefficients, per-pad table with `pads`; thrust film and capacity for the normal and reverse load; supports with their sources; the oil interface `loss_kw` / `oil_flow_lpm` / `oil_out_c` per bearing), `get_results` (`casings.0.rotor`, `…bearing_rated`, `…bearings` coefficients against speed, `…thrust.film`, `…seals`, `bearing_oil`), `get_inputs`/`set_inputs` (`shaft`, `bearings`, `seals`) |
+| Mechanical › Seals | Seals & clearances (seal types, damper seals, balance-piston role, coefficients against frequency) | ✅ `get_seals` (every seal with type, clearance, leakage and its % basis, 2x-clearance flow, the seal the vendor's balance piston is read as; `show: coefficients` for K, k, C, c, C_eff against whirl frequency), `get_inputs`/`set_inputs` (`seals`: `balance_piston_seal`, `interstage_seal`, `labyrinth_type`, `balance_piston_role`, `damper_*`, `pocket_*`) |
 | Mechanical › Materials & tests | Materials | ✅ `get_results` (`materials`, `material_assessment`, `sour_service`), `export_file` (`material-selection.pdf`) |
 | Mechanical › Materials & tests | Shop tests | ✅ `shop_tests` (balancing limits, rotor class, thrust; residual unbalance, influence-coefficient balance, running readings and overspeed record from the readings given); tags and report data: `set_inputs` (`test_tags`, `test_doc`) |
 | Mechanical › Rotor CAD | Rotor STEP, STL | ✅ `export_file` (`rotor.step`, `rotor.stl`) |
-| Dynamics | Rotor model, Bearing coefficients | ✅ `get_results` (`casings.0.…`) |
+| Dynamics | Rotor model, Bearing coefficients | ✅ `get_results` (`casings.0.…`; bearing supports and their sources `casings.0.lateral.supports`, attached masses with stated / estimated sources `casings.0.lateral.mass_sources`) |
 | Dynamics › Lateral | Campbell & stability | ✅ `get_results` (`casings.0.lateral`), `get_calculation_steps`; the analysis reports: `export_file` (`lateral-analysis.pdf`, `stability-analysis.pdf`) |
 | Dynamics › Train | Torsional | ✅ `get_results` (`torsional`), `get_inputs`/`set_inputs` (`train`), `export_file` (`torsional-analysis.pdf`) |
 | Dynamics › Train | Start-up & trip (transients) | ✅ `get_transient_model` (network and scenarios), `set_transient_network` (the P&ID's values, or reset; in the project, one Undo step), `run_transient` (a scenario, the assistant's own events, or every scenario compared), `export_file` (`dynamics.pdf`) |
-| Auxiliaries | Lube oil & piping, Seals | ✅ `get_results` (`lube`, `piping`), `get_inputs`/`set_inputs` (`lube`, `piping`, `seals`) |
+| Auxiliaries | Lube oil & piping, Seals | ✅ `lube_oil_system` (API 614 console: consumers, pumps, valves, coolers, filters, reservoir and heater, coast-down with the rundown tank or accumulator, set points, checks; `part` for each table and `steps`), `get_results` (`lube`, `piping`), `get_inputs`/`set_inputs` (`lube`, `piping`, `seals`) |
 | Drawings | Drawing set, 3D model (views) | ✅ `open_view`; the sheets' title block: `set_inputs` (`drawings.*`) |
 | Drawings › Export | DXF, DWG, PDF; STEP, STL | ✅ `export_file` (`drawings.*`, `model3d.*`) |
 | Report › Reports | Report PDF, HTML, Results Excel, JSON | ✅ `export_file` |

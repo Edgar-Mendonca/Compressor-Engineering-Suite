@@ -616,7 +616,17 @@ def construction_use(project, bi: int) -> list[dict]:
             "seals.balance_piston_clearance_mm", round(d.balance_piston_clearance_diametral_mm / 2, 4), "radial = half the diametral clearance")
     if d.balance_piston_leakage_kg_h:
         row("detail.balance_piston_leakage_kg_h", "Balance-piston leakage (normal / 2x clearance)", d.balance_piston_leakage_kg_h,
-            note="checked against the seal module's piston leakage")
+            note="checked against the seal module's flow of the seal the balance piston is (see 'Balance piston is')")
+    if d.balance_piston_clearance_diametral_mm or d.balance_piston_leakage_kg_h or d.balance_piston_area_m2 or d.balance_piston_role:
+        # 0.7.10: on a back-to-back rotor vendors call the centre drum (the division-wall seal between the two sections) the
+        # balance piston / drum; which seal it is decides where the stated clearance goes and which flow the stated leakage is.
+        btb = b.layout() == "back_to_back"
+        role = d.balance_piston_role or ("centre_drum" if btb else "separate_piston")
+        row("detail.balance_piston_role", "Balance piston is", d.balance_piston_role or f"not stated ({'back-to-back' if btb else 'in-line'} bundle)",
+            "seals.balance_piston_role", role,
+            ("the centre drum (division wall between the sections): the stated clearance is that seal's, the stated leakage is compared with its flow"
+             if role == "centre_drum" else "a separate piston at the rotor end, to the balance line")
+            + ("" if d.balance_piston_role else "; from the arrangement - set it on the construction when the datasheet says otherwise"))
     if d.balance_piston_area_m2:
         if c.balance_piston_diameter_mm:
             row("detail.balance_piston_area_m2", "Balance-piston area", d.balance_piston_area_m2, note="shown only: the stated piston diameter is used")

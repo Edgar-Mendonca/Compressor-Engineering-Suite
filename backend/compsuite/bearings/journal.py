@@ -1,6 +1,11 @@
 """Hydrodynamic journal bearings (plain cylindrical and tilting-pad).
 
-Pressure field: short-bearing solution of the Reynolds equation (Ocvirk;
+Tilting-pad bearings (0.7.10): finite-length Reynolds equation on every pad, pad tilt equilibrium, pad-by-pad
+thermo-hydrodynamic energy balance with hot-oil carry-over and synchronously reduced coefficients - see
+bearings.tilting_pad. The short-bearing model below remains the fixed-geometry path (plain cylindrical bearings)
+and the reference the tilting-pad model reduces to for short pads.
+
+Fixed geometry pressure field: short-bearing solution of the Reynolds equation (Ocvirk;
 valid for L/D <= ~0.6) with half-Sommerfeld (Gümbel) cavitation, solved in
 the same global frame as the rotor model (x horizontal, y vertical up,
 spin +z from x toward y, gravity load along -y).
@@ -72,6 +77,9 @@ class JournalBearing:
     load_between_pads: bool = True
     n_theta: int = 241
     pivot_stiffness: float | None = None  # N/m per pad; None = rigid pivots
+    carryover: float = 0.7                # hot-oil carry-over coefficient (tilting pads, THD)
+    pad_thickness: float | None = None    # m; None = 0.15 D (pad inertia in the synchronous reduction)
+    pivot_type: str = "rocker"
 
     @property
     def R(self):
@@ -331,8 +339,124 @@ def ocvirk_load(mu, omega, R, L, c, ecc):
     return mu * omega * R * L**3 / (4 * c**2) * ecc / (1 - ecc**2) ** 2 * math.sqrt(math.pi**2 * (1 - ecc**2) + 16 * ecc**2)
 
 
-def bearing_performance(bearing: JournalBearing, W: float, omega: float, grade: str, t_supply: float, dT_design: float) -> dict:
-    """Thermal iteration: effective temperature from losses and design oil flow."""
+_TP_CACHE: dict = {}
+
+
+def _tp_performance(b: JournalBearing, W: float, omega: float, grade: str, t_supply: float, dT_design: float, profiles: bool = False) -> dict:
+    """Tilting-pad bearing: finite-length Reynolds per pad with pad-by-pad THD (bearings.tilting_pad)."""
+    from compsuite.bearings import tilting_pad as tp
+    key = (tuple(getattr(b, f.name) for f in fields(b)), float(W), float(omega), grade, float(t_supply), float(dT_design))
+    hit = _TP_CACHE.get(key)
+    if hit is None:
+        r = tp.performance(b, W, omega, lambda T: oil_dynamic_viscosity(grade, T), lambda T: (oil_density(T), oil_cp(T)), t_supply, b.carryover,
+                           b.pad_thickness)
+        if len(_TP_CACHE) >= _COEF_CACHE_MAX:
+            _TP_CACHE.pop(next(iter(_TP_CACHE)))
+        _TP_CACHE[key] = hit = r
+    r = hit
+    pads = r["pads"]
+    loss = r["power_loss_w"]
+    t_mean = r["t_eff_mean_c"]
+    rho, cp = oil_density(t_mean), oil_cp(t_mean)
+    q_req = r["fresh_flow_m3_s"]
+    q_des = loss / (rho * cp * dT_design) if dT_design > 0 else q_req
+    q = max(q_req, q_des)
+    t_out = t_supply + loss / (rho * cp * q) if q > 0 else t_supply
+    hot = max(pads, key=lambda x: x["t_75_75_c"])
+    peak = max(pads, key=lambda x: x["t_max_c"])
+    U = omega * b.R
+    p_unit = W / (b.length * b.diameter)
+    mu_hot = hot["viscosity_pa_s"]
+    S = mu_hot * (omega / (2 * math.pi)) * b.length * b.diameter / W * (b.R / b.clearance) ** 2
+    out = {k: r[k] for k in ("kxx", "kxy", "kyx", "kyy", "cxx", "cxy", "cyx", "cyy", "eccentricity", "attitude_deg", "h_min_m", "converged", "x0_m", "y0_m")}
+    out.update({"load_n": W, "unit_load_mpa": p_unit / 1e6, "surface_speed_m_s": U, "viscosity_pa_s": mu_hot, "effective_temperature_c": t_mean,
+                "power_loss_kw": loss / 1e3, "oil_flow_l_min": q * 6e4, "oil_flow_required_l_min": q_req * 6e4, "oil_flow_design_l_min": q_des * 6e4,
+                "oil_out_c": t_out, "babbitt_temperature_est_c": hot["t_75_75_c"], "babbitt_75_75_c": hot["t_75_75_c"], "babbitt_peak_c": peak["t_max_c"],
+                "babbitt_pad": hot["pad"], "sommerfeld": S, "reynolds_number": r["reynolds"], "pads": pads, "model": "thd",
+                "pad_clearance_m": r["pad_clearance_m"], "pad_mass_kg": r["pad_mass_kg"], "pad_thickness_m": r["pad_thickness_m"],
+                "carryover": b.carryover, "loss_kw": loss / 1e3, "oil_flow_lpm": q * 6e4})
+    if profiles:
+        out["film_profiles"] = tp.film_profiles(r, b)
+    doc = b.__dict__.pop("_doc", None)
+    if doc:
+        _tp_steps(doc[0], doc[1], b, out, r, omega, grade, t_supply, dT_design, rho, cp)
+    return out
+
+
+def _tp_steps(rec, i, b, o, r, omega, grade, t_s, dT, rho, cp) -> None:
+    """Calculation steps of the tilting-pad THD model at the rated (MCS) speed, one bearing (row i)."""
+    W, U = o["load_n"], o["surface_speed_m_s"]
+    cp_ = o["pad_clearance_m"]
+    rec.step("Bearing static load", "W = R_{static}", {}, W, "N", "W", row=i, note="Static bearing reaction of the rotor weight from the shaft model", ui="Load N")
+    rec.step("Unit load", r"p = \frac{W}{L\,D}", {"W": (W, "N"), "L": (b.length, "m"), "D": (b.diameter, "m")}, o["unit_load_mpa"], "MPa", "p", row=i,
+             ui="Unit load MPa")
+    rec.step("Journal surface speed", r"U = \omega\,R", {r"\omega": (omega, "rad/s"), "R": (b.R, "m")}, U, "m/s", "U", row=i, ui="U m/s")
+    rec.step("Pad clearance", r"C_p = \frac{C_b}{1 - m}", {"C_b": (b.clearance, "m"), "m": b.preload}, cp_ * 1e6, "µm", "C_p", row=i,
+             note=f"{b.n_pads} pads of {b.pad_arc_deg:g}°, pivot at {b.pivot_offset:g} of the arc, load {'between' if b.load_between_pads else 'on'} pads, "
+                  f"{b.pivot_type} pivots" + (f", pivot stiffness {b.pivot_stiffness:.3g} N/m" if b.pivot_stiffness else ", rigid pivots"))
+    rec.step("Film pressure (finite-length Reynolds, each pad)",
+             r"\frac{\partial}{\partial\phi}\Big(\bar h^3\frac{\partial \bar p}{\partial\phi}\Big) + \frac{\partial}{\partial Z}\Big(\bar h^3\frac{\partial \bar p}{\partial Z}\Big)"
+             r" = 6\,\frac{\partial \bar h}{\partial\phi} + 12\,\frac{\partial \bar h}{\partial \tau},\quad \bar h = 1 - (m + \bar\xi)\cos\phi - \bar\zeta\sin\phi",
+             {r"n_\phi": 31, "n_Z": 9}, 31 * 17, "", "N_{grid}", row=i,
+             note="Central differences on the pad (31 x 17 nodes, symmetric half solved); p = 0 on the pad edges; negative pressures set to zero")
+    rec.step("Pad tilt equilibrium", r"\int\!\!\int \bar p\,\sin\phi\;d\phi\,dZ = 0", {}, max(p["xi_over_cb"] for p in o["pads"]), "", r"\xi/C_b", row=i,
+             note="Each pad turns until its film force passes through the pivot; the static pad load then depends on the journal approach xi alone "
+                  "(largest xi/Cb shown)")
+    rec.step("Eccentricity ratio", r"\sum_k P_k(\xi_k)\,\mathbf{e}_k + \mathbf{W} = 0,\quad \varepsilon = \frac{\sqrt{x_0^2 + y_0^2}}{C_b}",
+             {"W": (W, "N"), "C_b": (b.clearance, "m")}, o["eccentricity"], "", r"\varepsilon", row=i,
+             note="Journal position by Newton iteration with every pad at its own effective viscosity", ui="ε")
+    hot = next(p for p in o["pads"] if p["pad"] == o["babbitt_pad"])
+    k = hot["pad"] - 1
+    up = o["pads"][k - 1]
+    rec.step("Pad inlet temperature (hot-oil carry-over)", r"T_{in} = T_s + \kappa\,(T_{te,prev} - T_s),\quad \kappa = \frac{\min(\lambda\,Q_{te,prev},\ Q_{le})}{Q_{le}}",
+             {"T_s": (t_s, "°C"), r"\lambda": b.carryover, "Q_{te,prev}": (up["q_trailing_l_min"], "L/min"), "Q_{le}": (hot["q_leading_l_min"], "L/min"),
+              "T_{te,prev}": (up["t_trailing_c"], "°C")}, hot["t_inlet_c"], "°C", "T_{in}", row=i,
+             note=f"Pad {hot['pad']} (the hottest at its RTD), fed by pad {up['pad']}; lambda is the hot-oil carry-over coefficient (Ettles' mixing model)")
+    rec.step("Film temperature scale", r"T^* = \frac{\mu\,\omega\,R^2}{\rho\,c_p\,C_p^2}",
+             {r"\mu": (hot["viscosity_pa_s"], "Pa·s"), r"\omega": (omega, "rad/s"), "R": (b.R, "m"), r"\rho": (rho, "kg/m³"), "c_p": (cp, "J/(kg K)"),
+              "C_p": (cp_, "m")}, hot["t_scale_k"], "K", "T^*", row=i,
+             note="The adiabatic film energy equation rho c_p q . grad T = mu U^2/h + h^3 |grad p|^2/(12 mu) scales with T*")
+    rec.step("Pad effective temperature and viscosity", r"T_{eff} = T_{in} + T^*\,\bar\Theta_{mean},\quad \log\log(\nu + 0.7) = A - B\,\log T",
+             {"T_{in}": (hot["t_inlet_c"], "°C"), "T^*": (hot["t_scale_k"], "K")}, hot["viscosity_pa_s"] * 1e3, "mPa·s", r"\mu", row=i,
+             note=f"{grade}; pad {hot['pad']} effective (area-mean) film temperature {hot['t_eff_c']:.1f} °C; iterated with the journal position")
+    rec.step("Babbitt temperature at the RTD (75/75)", r"T_{75} = T_{in} + T^*\,\bar\Theta(0.75\,\beta,\ z = 0)",
+             {"T_{in}": (hot["t_inlet_c"], "°C"), "T^*": (hot["t_scale_k"], "K")}, o["babbitt_75_75_c"], "°C", "T_{75}", row=i,
+             note=f"Pad {hot['pad']}, 75 % of the arc from the leading edge on the axial centre line; adiabatic film (no conduction into pad or journal), "
+                  f"babbitt surface = local film temperature", ui=["Babbitt °C (75/75)", "Babbitt °C (est.)"])
+    rec.step("Peak babbitt temperature", r"T_{max} = \max_{pads}\big(T_{in} + T^*\,\bar\Theta_{max}\big)", {}, o["babbitt_peak_c"], "°C", "T_{max}", row=i,
+             ui="Peak °C")
+    rec.step("Minimum film thickness", r"h_{min} = \min_{pads} C_p\,\bar h_{min}", {"C_p": (cp_, "m")}, o["h_min_m"] * 1e6, "µm", "h_{min}", row=i, ui="hmin µm")
+    rec.step("Power loss", r"P_f = \sum_{pads}\int\!\!\int\Big(\frac{\mu U^2}{h} + \frac{h^3}{12\mu}|\nabla p|^2\Big)\,dA", {r"\mu": (hot["viscosity_pa_s"], "Pa·s"),
+             "U": (U, "m/s")}, o["power_loss_kw"], "kW", "P_f", row=i, note="Viscous dissipation over the pad films (no churning loss between the pads)", ui="Loss kW")
+    rec.step("Oil flow required by the pads", r"Q_{req} = \sum_{pads}\big(Q_{le} - \min(\lambda\,Q_{te,prev}, Q_{le})\big)", {r"\lambda": b.carryover},
+             o["oil_flow_required_l_min"], "L/min", "Q_{req}", row=i, note="Fresh oil each pad's leading edge draws beyond the hot oil carried over")
+    rec.step("Oil flow", r"Q = \max\Big(Q_{req},\ \frac{P_f}{\rho\,c_p\,\Delta T}\Big)", {"P_f": (o["power_loss_kw"] * 1e3, "W"), r"\rho": (rho, "kg/m³"),
+             "c_p": (cp, "J/(kg K)"), r"\Delta T": (dT, "K"), "Q_{req}": (o["oil_flow_required_l_min"], "L/min")}, o["oil_flow_l_min"], "L/min", "Q", row=i, ui="Oil L/min")
+    rec.step("Oil drain temperature", r"T_{out} = T_s + \frac{P_f}{\rho\,c_p\,Q}", {"T_s": (t_s, "°C"), "P_f": (o["power_loss_kw"] * 1e3, "W"), "Q": (o["oil_flow_l_min"] / 6e4, "m³/s")},
+             o["oil_out_c"], "°C", "T_{out}", row=i, ui="Drain °C")
+    rec.step("Film Reynolds number", r"Re = \frac{\rho\,U\,C_b}{\mu_{min}}", {r"\rho": (rho, "kg/m³"), "U": (U, "m/s"), "C_b": (b.clearance, "m")},
+             o["reynolds_number"], "", "Re", row=i, note="Laminar film assumed; above about 1000 the film becomes turbulent (higher loss, lower temperatures)")
+    rec.step("Sommerfeld number", r"S = \frac{\mu\,n\,L\,D}{W}\left(\frac{R}{C_b}\right)^2", {r"\mu": (o["viscosity_pa_s"], "Pa·s"), "n": (omega / (2 * math.pi), "1/s"),
+             "L": (b.length, "m"), "D": (b.diameter, "m"), "W": (W, "N"), "R": (b.R, "m"), "C_b": (b.clearance, "m")}, o["sommerfeld"], "", "S", row=i)
+    pk = o["pads"][k]
+    rec.step("Pad film stiffness (pad frame)", r"k_{\xi\xi} = \frac{\partial P}{\partial \xi},\ k_{\xi\zeta},\ k_{\zeta\xi},\ k_{\zeta\zeta}",
+             {r"k_{\xi\zeta}": (pk["k_rz"] / 1e6, "MN/m"), r"k_{\zeta\xi}": (pk["k_tx"] / 1e6, "MN/m"), r"k_{\zeta\zeta}": (pk["k_tz"] / 1e6, "MN/m")},
+             pk["k_rr"] / 1e6, "MN/m", r"k_{\xi\xi}", row=i, note=f"Pad {pk['pad']}: central differences of the pad force in xi and zeta = eta + d")
+    for kk, nm in (("kxx", "Stiffness kxx"), ("kyy", "Stiffness kyy"), ("kxy", "Stiffness kxy"), ("kyx", "Stiffness kyx")):
+        rec.step(nm, r"\mathbf{Z}_{red} = \mathbf{Z} - \mathbf{Z}\,(\mathbf{Z} + \mathbf{K}_p - \Omega^2\mathbf{M}_p)^{-1}\mathbf{Z},\quad K = \Re\sum_k \mathbf{T}_k^T\mathbf{Z}_{red,k}\mathbf{T}_k",
+                 {r"\Omega": (omega, "rad/s"), "m_p": (o["pad_mass_kg"], "kg")}, o[kk] / 1e6, "MN/m", "K_{ij}", row=i,
+                 note="Pad tilt (and pivot deflection, with a pivot stiffness) eliminated at the synchronous frequency; pad inertia from a steel pad "
+                      f"{o['pad_thickness_m'] * 1e3:.0f} mm thick")
+    for kk, nm in (("cxx", "Damping cxx"), ("cyy", "Damping cyy")):
+        rec.step(nm, r"C = \Im\Big(\sum_k \mathbf{T}_k^T\mathbf{Z}_{red,k}\mathbf{T}_k\Big)/\Omega", {r"\Omega": (omega, "rad/s")}, o[kk] / 1e3, "kN·s/m", "C_{ij}", row=i,
+                 note="Synchronously reduced damping (pads free to tilt)")
+
+
+def bearing_performance(bearing: JournalBearing, W: float, omega: float, grade: str, t_supply: float, dT_design: float, profiles: bool = False) -> dict:
+    """Operating point of a journal bearing. Tilting pads: finite-length THD model (bearings.tilting_pad). Plain (fixed geometry):
+    short-bearing film, effective temperature from the design oil temperature rise and design oil flow."""
+    if bearing.kind == "tilting_pad":
+        return _tp_performance(bearing, W, omega, grade, t_supply, dT_design, profiles)
     t_eff = t_supply + 0.8 * dT_design
     for _ in range(6):
         mu = oil_dynamic_viscosity(grade, t_eff)
@@ -354,7 +478,8 @@ def bearing_performance(bearing: JournalBearing, W: float, omega: float, grade: 
                      t_babbitt, sommerfeld, coeffs)
     return {**coeffs, "load_n": W, "unit_load_mpa": p_unit / 1e6, "surface_speed_m_s": U, "viscosity_pa_s": mu,
             "effective_temperature_c": t_eff, "power_loss_kw": loss / 1e3, "oil_flow_l_min": flow * 60000,
-            "babbitt_temperature_est_c": t_babbitt, "sommerfeld": sommerfeld}
+            "babbitt_temperature_est_c": t_babbitt, "sommerfeld": sommerfeld, "model": "short-bearing",
+            "oil_out_c": t_supply + dT_design, "loss_kw": loss / 1e3, "oil_flow_lpm": flow * 60000}
 
 
 def _rated_steps(rec, i, b, W, omega, grade, t_s, dT, t_eff, mu, loss, rho, cp, flow, U, p_unit, t_b, S, k) -> None:
@@ -394,21 +519,49 @@ def _rated_steps(rec, i, b, W, omega, grade, t_s, dT, t_eff, mu, loss, rho, cp, 
 
 def size_journal(W: float, shaft_d: float, design) -> JournalBearing:
     D = shaft_d
+    n = design.pads
+    arc = getattr(design, "pad_arc_deg", None) or 300.0 / n          # 83 % of the circumference covered (60 deg for 5 pads)
+    t_pad = getattr(design, "pad_thickness_mm", None)
     return JournalBearing(diameter=D, length=design.length_to_diameter * D, clearance=design.radial_clearance_ratio * D / 2,
                           kind="plain_cylindrical" if design.journal_type == "plain_cylindrical" else "tilting_pad",
-                          n_pads=design.pads, preload=design.preload, pivot_offset=design.pivot_offset, pivot_stiffness=getattr(design, "pivot_stiffness_n_m", None),
-                          load_between_pads=design.load_between_pads)
+                          n_pads=n, pad_arc_deg=arc, preload=design.preload, pivot_offset=design.pivot_offset,
+                          pivot_stiffness=getattr(design, "pivot_stiffness_n_m", None), load_between_pads=design.load_between_pads,
+                          carryover=getattr(design, "hot_oil_carryover", 0.7), pad_thickness=t_pad / 1e3 if t_pad else None,
+                          pivot_type=getattr(design, "pivot_type", "rocker"))
 
 
 def bearing_tables(bearings: dict[str, tuple[JournalBearing, float]], speeds_rad: np.ndarray, design) -> dict:
     """Speed-dependent coefficients for each bearing: {label: (bearing, static load)}."""
-    rec = record("bearings", "Short-bearing Reynolds with half-Sommerfeld cavitation; finite-difference K, C",
-                 [design, list(speeds_rad)],
-                 assumptions=["Short-bearing approximation (L/D <= 0.6)", "Isoviscous at an effective temperature",
-                              "Tilting pads: free pivots, fully reduced zero-frequency coefficients, no pad inertia",
-                              "Babbitt temperature is a screening estimate only"],
-                 references=["Ocvirk (1952) NACA TN 2808", "Childs, Turbomachinery Rotordynamics (1993)",
-                             "Someya, Journal-Bearing Databook (1989) for validation"])
+    tilting = any(b.kind == "tilting_pad" for b, _ in bearings.values())
+    if tilting:
+        b0_ = next(iter(bearings.values()))[0]
+        rec = record("bearings", "Tilting-pad THD: finite-length Reynolds per pad (finite differences), pad tilt equilibrium, pad-by-pad energy "
+                     "balance with hot-oil carry-over, synchronously reduced K, C", [design, list(speeds_rad)],
+                     assumptions=["Laminar, incompressible film; finite-length Reynolds equation solved on each pad; Guembel condition (negative pressures "
+                                  "set to zero)",
+                                  "Pads pivot freely (no pivot friction); rigid pivots unless a pivot stiffness is given (then in series, per pad, with the "
+                                  "pad mass)", f"Pivot type: {b0_.pivot_type}" + (" (flexure rotational stiffness not modelled)" if b0_.pivot_type == "flexure" else ""),
+                                  "Each pad at its own effective viscosity: area-mean film temperature from an adiabatic energy balance (heat carried by "
+                                  "the oil; no conduction into pads or journal: conservative for the babbitt temperature)",
+                                  f"Hot-oil carry-over: a fraction lambda = {b0_.carryover:g} of each pad's trailing-edge flow enters the next pad (Ettles' "
+                                  "mixing model); the rest of the leading-edge flow is fresh supply oil",
+                                  "Babbitt temperature = film temperature at the pad surface: at the RTD 75 % of the arc from the leading edge on the axial "
+                                  "centre line (the 75/75 location) and the peak over the pad",
+                                  "Coefficients synchronously reduced (pad tilt eliminated at the running frequency, pad inertia from a steel pad "
+                                  "0.15 D thick unless given); no churning loss between the pads; thermal and elastic pad deformation not modelled",
+                                  "Oil flow: the larger of the fresh flow the pads draw and the flow for the design oil temperature rise"],
+                     references=["Someya (ed.), Journal-Bearing Databook (1989): tilting-pad tables (validation basis)",
+                                 "Raimondi & Boyd, ASLE Trans. 1 (1958) finite-bearing tables (solver check)",
+                                 "Lund, ASLE Trans. 7 (1964) pad assembly method; Nicholas, Gunter & Allaire, ASLE Trans. 22 (1979)",
+                                 "Ettles, ASME J. Lubr. Technol. (1980) hot-oil carry-over",
+                                 "Khonsari & Booser, Applied Tribology, 3rd ed. (2017): thermal effects, effective temperature", "Childs, Turbomachinery Rotordynamics (1993)",
+                                 "API 670 5th ed.: bearing temperature sensor at the 75/75 location"])
+    else:
+        rec = record("bearings", "Short-bearing Reynolds with half-Sommerfeld cavitation; finite-difference K, C",
+                     [design, list(speeds_rad)],
+                     assumptions=["Short-bearing approximation (L/D <= 0.6)", "Isoviscous at an effective temperature",
+                                  "Babbitt temperature is a screening estimate only"],
+                     references=["Ocvirk (1952) NACA TN 2808", "Childs, Turbomachinery Rotordynamics (1993)"])
     out = {}
     for label, (brg, W) in bearings.items():
         rows = []
@@ -423,7 +576,10 @@ def bearing_tables(bearings: dict[str, tuple[JournalBearing, float]], speeds_rad
         out[label] = {"geometry": {"diameter_mm": brg.diameter * 1e3, "length_mm": brg.length * 1e3,
                                    "radial_clearance_um": brg.clearance * 1e6, "type": brg.kind,
                                    "pads": brg.n_pads if brg.kind != "plain_cylindrical" else None,
-                                   "preload": brg.preload if brg.kind != "plain_cylindrical" else None},
+                                   "preload": brg.preload if brg.kind != "plain_cylindrical" else None,
+                                   **({"pad_arc_deg": brg.pad_arc_deg, "pivot_offset": brg.pivot_offset, "load": "between pads" if brg.load_between_pads else "on pad",
+                                       "pivot_type": brg.pivot_type, "carryover": brg.carryover,
+                                       "pad_clearance_um": brg.clearance / (1 - brg.preload) * 1e6} if brg.kind == "tilting_pad" else {})},
                       "speeds_rpm": (speeds_rad * 60 / (2 * math.pi)).tolist(), "rows": rows}
     b0 = next(iter(bearings.values()))[0] if bearings else None
     rec.sym(**{"p": ("Film pressure / unit load", "Pa"), r"\mu": ("Oil dynamic viscosity", "Pa·s"), "L": ("Bearing length", "m"), "D": ("Journal diameter", "m"),
@@ -441,8 +597,31 @@ def bearing_tables(bearings: dict[str, tuple[JournalBearing, float]], speeds_rad
                "C_{ij}": ("Damping coefficient", "N·s/m"), "F_i": ("Film force component", "N"), "q_j": ("Journal displacement", "m"),
                r"\dot q_j": ("Journal velocity", "m/s"), r"\delta": ("Displacement step", "m"), r"\dot\delta": ("Velocity step", "m/s"),
                "n_\\theta": ("Grid points around one pad", "-"), "N_s": ("Number of speeds in the table", "-"),
-               "N_{pts}": ("Speed points over all bearings", "-")})
-    if b0 is not None:
+               "N_{pts}": ("Speed points over all bearings", "-"), "C_b": ("Assembled (bearing) radial clearance", "m"),
+               "C_p": ("Pad (machined) radial clearance", "m"), "m": ("Preload 1 - C_b/C_p", "-"), r"\phi": ("Angle from the pivot", "rad"),
+               "Z": ("Axial coordinate / R", "-"), r"\bar p": ("Dimensionless pressure p C_p^2/(mu omega R^2)", "-"),
+               r"\bar h": ("Dimensionless film h/C_p", "-"), r"\tau": ("Dimensionless time omega t", "-"),
+               r"\bar\xi": ("Journal approach to the pivot / C_p", "-"), r"\bar\zeta": ("Tangential journal motion plus pad tilt / C_p", "-"),
+               r"k_{\xi\zeta}": ("Pad radial force per tangential motion", "N/m"),
+               r"k_{\zeta\xi}": ("Pad tangential force per radial approach", "N/m"), r"k_{\zeta\zeta}": ("Pad tangential film stiffness", "N/m"),
+               r"\xi/C_b": ("Journal approach to the pivot / C_b", "-"), "P_k": ("Load carried by pad k", "N"), r"\mathbf{e}_k": ("Unit vector to pivot k", "-"),
+               "T_{in}": ("Pad inlet oil temperature", "°C"), r"\kappa": ("Fraction of hot oil in the pad inlet flow", "-"),
+               r"\lambda": ("Hot-oil carry-over coefficient", "-"), "Q_{te,prev}": ("Trailing-edge flow of the pad upstream", "m³/s"),
+               "Q_{le}": ("Leading-edge flow of the pad", "m³/s"), "T_{te,prev}": ("Trailing-edge temperature of the pad upstream", "°C"),
+               "T^*": ("Film temperature scale", "K"), r"\bar\Theta": ("Dimensionless film temperature rise", "-"),
+               r"\bar\Theta_{mean}": ("Area-mean dimensionless temperature rise of the pad", "-"), r"\bar\Theta_{max}": ("Peak dimensionless temperature rise", "-"),
+               "T_{75}": ("Babbitt temperature at the 75/75 RTD", "°C"), "T_{max}": ("Peak babbitt temperature", "°C"), r"\beta": ("Pad arc", "rad"),
+               "Q_{req}": ("Fresh oil the pads draw", "m³/s"), "T_{out}": ("Oil drain temperature", "°C"), "Re": ("Film Reynolds number", "-"),
+               r"\mu_{min}": ("Lowest pad viscosity", "Pa·s"), r"k_{\xi\xi}": ("Pad radial film stiffness", "N/m"),
+               r"\mathbf{Z}": ("Pad film impedance K + i Omega C (pad frame)", "N/m"), r"\mathbf{K}_p": ("Pivot stiffness matrix", "N/m"),
+               r"\mathbf{M}_p": ("Pad mass / tilt inertia matrix", "kg"), r"\Omega": ("Excitation frequency (synchronous)", "rad/s"),
+               r"\mathbf{T}_k": ("Rotation pad k frame -> x, y", "-"), "m_p": ("Pad mass", "kg"), "N_{grid}": ("Grid nodes per pad", "-"),
+               r"n_\phi": ("Nodes along the arc", "-"), "n_Z": ("Nodes over the half length", "-")})
+    if tilting and out:
+        n_ok = sum(r["converged"] for b in out.values() for r in b["rows"])
+        rec.step("Converged speed points", r"|\Delta T_{eff}| < 0.02\ \mathrm{K},\ \max(|F_x|, |F_y - W|)/W < 10^{-6}", {"N_{pts}": len(speeds_rad) * len(out)}, n_ok, "", "",
+                 note="Journal position and pad temperatures iterated together at each speed and bearing")
+    if b0 is not None and b0.kind != "tilting_pad":
         n_th = b0.n_theta if b0.kind == "plain_cylindrical" else max(41, b0.n_theta // 4)
         rec.step("Film pressure (short-bearing Reynolds)",
                  r"p(\theta) = -\frac{\mu\,L^3}{2\,h^3}\left(\omega\,\frac{\partial h}{\partial \theta} + 2\,\frac{\partial h}{\partial t}\right),\quad"

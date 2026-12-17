@@ -364,7 +364,12 @@ def test_vendor_rotor_data_in_the_rotor_model(result):
     ro = x["casings"][0]["rotor"]
     assert ro["bearing_span_m"] == pytest.approx(1.65) and ro["journal_diameter_m"] == pytest.approx(0.105)
     assert ro["bearing_z_m"][0] == pytest.approx(q.shaft.coupling_overhang_mm / 1e3)
-    assert x["casings"][0]["seals"]["balance_piston"]["clearance_mm"] == pytest.approx(0.24)
+    # 0.7.10: the stated clearance goes to the seal the vendor's "balance piston" is read as (seals.balance_piston_role):
+    # the centre drum (division wall) on a back-to-back rotor by default, the end piston otherwise.
+    se = x["casings"][0]["seals"]
+    held = (next(s for s in se["section_seals"] if s["kind"] == "division_wall") if se["piston_role"] == "centre_drum"
+            else se["balance_piston"])
+    assert held["clearance_mm"] == pytest.approx(0.24)
     m = ro["shaft_mass_kg"]
     assert ro["mass_without_coupling_kg"] == pytest.approx(m + sum(a["mass_kg"] for a in ro["masses"] if a["kind"] != "coupling"))
     w = next(c for c in x["bundle"]["checks"] if c["item"] == "Rotor weight")

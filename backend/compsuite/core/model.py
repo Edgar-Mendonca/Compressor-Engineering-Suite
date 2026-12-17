@@ -164,7 +164,9 @@ class BearingCoefficients(BaseModel):
 
 class BearingDesign(Checked):
     _LIMITS = {"length_to_diameter": (0.1, 2.0, "L/D"), "radial_clearance_ratio": (0.0003, 0.006, "Cr / R"), "pads": (2, 12, "-"),
-                "preload": (0.0, 0.9, "m"), "pivot_offset": (0.3, 0.8, "fraction of arc"), "oil_supply_temperature_c": (10, 90, "deg C")}
+                "preload": (0.0, 0.9, "m"), "pivot_offset": (0.3, 0.8, "fraction of arc"), "oil_supply_temperature_c": (10, 90, "deg C"),
+                "hot_oil_carryover": (0.0, 1.0, "-"), "pad_arc_deg": (20.0, 120.0, "deg"), "thrust_pads": (3, 16, "-"),
+                "thrust_pivot_offset": (0.4, 0.8, "fraction of arc"), "thrust_pad_coverage": (0.5, 0.95, "-"), "thrust_axial_float_mm": (0.05, 2.0, "mm")}
 
     journal_type: Literal["tilting_pad", "plain_cylindrical", "user"] = "tilting_pad"
     length_to_diameter: float = 0.4
@@ -176,16 +178,36 @@ class BearingDesign(Checked):
     clearance_tolerance_fraction: float = Field(0.11, description="Bearing clearance range +/- fraction (min/max cases)")
     oil_supply_tolerance_c: float = Field(5.0, description="Oil supply temperature range +/- (min/max cases)")
     load_between_pads: bool = True
+    pad_arc_deg: Optional[float] = Field(None, gt=0, description="Arc of one tilting pad; blank = 300/pads (83 % of the circumference)")
+    pivot_type: Literal["rocker", "spherical", "flexure"] = Field("rocker", description="Pad pivot: rocker-back (line contact), spherical "
+                                                                 "(ball and socket) or flexure; a stated pivot stiffness acts in series with the film")
+    hot_oil_carryover: float = Field(0.7, description="Fraction of each pad's trailing-edge oil carried into the next pad (THD mixing coefficient; "
+                                     "0.6-0.8 flooded, lower with directed lubrication)")
+    pad_thickness_mm: Optional[float] = Field(None, gt=0, description="Tilting-pad thickness (pad inertia); blank = 0.15 x journal diameter")
     oil_grade: Literal["ISO VG 32", "ISO VG 46", "ISO VG 68"] = "ISO VG 32"
     oil_supply_temperature_c: float = 50.0
     oil_temperature_rise_c: float = 17.0
     user_coefficients: Optional[BearingCoefficients] = None
     thrust_allowable_unit_load_mpa: float = 2.4
     thrust_target_residual_kn: float = 10.0
+    thrust_pads: int = Field(8, description="Tilting pads per thrust face (active side)")
+    thrust_inactive_pads: Optional[int] = Field(None, ge=3, le=16, description="Pads on the inactive (reverse) face; blank = as the active face")
+    thrust_inner_diameter_mm: Optional[float] = Field(None, gt=0, description="Thrust pad inner diameter; blank = 1.1 x journal diameter")
+    thrust_outer_diameter_mm: Optional[float] = Field(None, gt=0, description="Thrust pad outer diameter; blank = the collar sized for the design load")
+    thrust_pad_coverage: float = Field(0.8, description="Pad arc / pad pitch (fraction of the annulus covered by pads)")
+    thrust_pivot_offset: float = Field(0.6, description="Thrust pad pivot from the leading edge, fraction of the arc (0.5 = centre pivot, "
+                                       "bidirectional; 0.6 typical for one direction)")
+    thrust_axial_float_mm: float = Field(0.35, description="Total axial float of the rotor between the two thrust faces")
     lateral_cases: Literal["min_avg_max", "all"] = Field("min_avg_max", description="Bearing cases: min / average / max clearance with min / nominal / max oil "
                                                          "inlet temperature; 'all' adds min clearance + max oil and max clearance + min oil")
-    support_stiffness_n_m: float = Field(0.0, description="Bearing support (pedestal / casing) stiffness in series with the oil film; 0 = rigid")
+    support_model: Optional[Literal["estimated", "stated", "rigid"]] = Field(None, description="Bearing supports (pedestal / casing) in the rotor "
+                                                                              "model: stated values, an estimate from the journal size, or rigid; "
+                                                                              "blank = stated when a support stiffness is given, else estimated")
+    support_stiffness_n_m: float = Field(0.0, description="Bearing support (pedestal / casing) stiffness in series with the oil film, stated "
+                                         "(e.g. vendor or test); 0 = not stated")
     support_damping_n_s_m: float = 0.0
+    support_mass_kg: Optional[float] = Field(None, ge=0, description="Effective (modal) mass of each bearing support, stated; blank = estimated "
+                                             "(bearing housing ring) when the supports are flexible")
     include_seals_in_lateral: bool = Field(True, description="Labyrinth / balance-drum seal stiffness and damping in the lateral response model")
     bearing_make_model: str = ""
     rotor_weight_drawing_kg: Optional[float] = Field(None, description="Rotor weight from the rotor assembly drawing (consistency check)")
@@ -211,6 +233,24 @@ class SealDesign(Checked):
     labyrinth_tooth_height_mm: float = 3.5
     gas_viscosity_pa_s: float = 1.3e-5
     seal_cross_coupling_n_m: float = Field(0.0, description="User-supplied total seal cross-coupling (if known)")
+    # 0.7.10: labyrinth construction, damper seals and the reading of a vendor's balance piston
+    labyrinth_type: Literal["teeth_on_stator", "teeth_on_rotor", "abradable"] = Field(
+        "teeth_on_stator", description="Labyrinths: teeth on the stator (rotor land smooth), teeth on the rotor, or teeth on the rotor cutting an "
+                                       "abradable stator (clearance rule halved)")
+    balance_piston_seal: Literal["labyrinth", "hole_pattern", "honeycomb", "pocket_damper"] = Field(
+        "labyrinth", description="Seal of the balance piston and the division wall: labyrinth or a damper seal")
+    interstage_seal: Literal["labyrinth", "hole_pattern", "honeycomb"] = Field("labyrinth", description="Interstage (diaphragm shaft) seals")
+    damper_clearance_mm: Optional[float] = Field(None, gt=0, description="Damper seals, radial (mean) clearance; None = as the labyrinth it replaces")
+    damper_length_mm: Optional[float] = Field(None, gt=0, description="Damper seal length; None = teeth x pitch of the labyrinth it replaces")
+    damper_cell_depth_mm: float = Field(3.3, gt=0, description="Hole / cell depth of hole-pattern and honeycomb seals")
+    damper_hole_area_ratio: Optional[float] = Field(None, gt=0, lt=1, description="Hole (cell) area over the stator surface; None = 0.69 hole-pattern, 0.90 honeycomb")
+    damper_taper_ratio: float = Field(1.0, gt=0.2, lt=5.0, description="Inlet over exit clearance of hole-pattern / honeycomb seals; > 1 convergent")
+    pocket_count: int = Field(4, ge=1, le=20, description="Pocket damper seal: active pockets along the seal")
+    pocket_clearance_ratio: float = Field(2.0, gt=0.2, lt=5.0, description="Pocket damper seal: exit over inlet blade clearance; > 1 diverging (positive damping)")
+    pocket_depth_mm: float = Field(10.0, gt=0, description="Pocket damper seal: pocket depth")
+    balance_piston_role: Literal["auto", "separate_piston", "centre_drum"] = Field(
+        "auto", description="Which seal a stated balance piston is: a separate piston at the rotor end, or the centre drum (division wall) of a "
+                            "back-to-back rotor; auto = centre drum on a back-to-back rotor, else the separate piston")
 
 
 class TorsionalElement(BaseModel):
@@ -312,15 +352,49 @@ class TrainDesign(BaseModel):
 
 
 class LubeDesign(BaseModel):
-    pump_margin: float = Field(1.15, description="Rated pump flow / normal required flow")
-    supply_pressure_barg: float = 1.5
-    pump_discharge_pressure_barg: float = 10.0
-    pump_efficiency: float = 0.70
+    """Lube oil console to API 614 Part 2 (special-purpose oil systems). 0.7.10: per-consumer flows and heat, twin coolers and
+    filters, pressure budget, relief and control valves, reservoir capacities and heater, rundown tank / accumulator for the
+    coast-down, instrument set points. Values marked 'typical' are common purchaser / vendor practice to confirm."""
+    pump_margin: float = Field(1.15, description="Rated pump flow / normal required flow (typical >= 1.10)")
+    supply_pressure_barg: float = Field(1.5, description="Oil header pressure at the bearings")
+    pump_discharge_pressure_barg: float = Field(10.0, description="Pump rated discharge pressure (checked against the pressure budget)")
+    pump_efficiency: float = Field(0.70, description="Pump overall efficiency (hydraulic and mechanical)")
+    pump_type: Literal["screw", "gear", "centrifugal"] = Field("screw", description="Main and standby pump type")
+    main_pump_drive: Literal["motor", "shaft", "steam_turbine"] = Field("motor", description="Main pump driver; the standby pump is motor driven")
+    cooler_medium: Literal["water", "air"] = "water"
     cooling_water_inlet_c: float = 32.0
     cooling_water_rise_c: float = 8.0
-    cooler_u_w_m2k: float = 350.0
-    reservoir_retention_min: float = 8.0
-    filter_pressure_drop_bar: float = 0.5
+    cooler_u_w_m2k: float = Field(350.0, description="Clean overall heat transfer coefficient, water cooler (on the tube outside area)")
+    air_inlet_c: float = Field(40.0, description="Design air temperature, air cooler")
+    air_rise_c: float = Field(15.0, description="Air temperature rise, air cooler")
+    air_cooler_u_w_m2k: float = Field(30.0, description="Clean overall heat transfer coefficient, air cooler (on the bare tube area)")
+    fouling_oil_m2k_kw: float = Field(0.18, description="Fouling resistance, oil side")
+    fouling_coolant_m2k_kw: float = Field(0.35, description="Fouling resistance, water / air side")
+    cooler_pressure_drop_bar: float = Field(0.7, description="Oil-side pressure drop of one cooler at normal flow")
+    filter_pressure_drop_bar: float = Field(0.30, description="Clean filter pressure drop at normal flow and 38 °C (element sizing basis)")
+    filter_dirty_pressure_drop_bar: float = Field(1.0, description="High filter differential: alarm and change-over to the clean filter")
+    filter_rating_um: float = Field(10.0, description="Filtration rating (nominal, um)")
+    tcv_pressure_drop_bar: float = Field(0.5, description="Temperature control valve pressure drop at normal flow")
+    piping_pressure_drop_bar: float = Field(0.5, description="Supply piping, transfer valves, check valves and bearing orifices")
+    reservoir_retention_min: float = Field(8.0, description="Retention time: oil below the maximum operating level / normal flow")
+    reservoir_working_time_min: float = Field(5.0, description="Working capacity between the maximum and minimum operating levels / normal flow")
+    reservoir_free_surface_m2_per_l_s: float = Field(0.25, description="Free oil surface per L/s of normal flow (typical)")
+    reservoir_max_level_m: float = Field(1.0, description="Largest oil depth at the maximum operating level (sets the plan area)")
+    system_holdup_time_min: float = Field(2.0, description="Oil in coolers, filters and piping that drains back at a stop, minutes of normal flow")
+    min_ambient_c: float = Field(0.0, description="Lowest site temperature for the cold start (heater sizing)")
+    startup_max_viscosity_cst: float = Field(100.0, description="Highest oil viscosity at which the pumps may start the train (start permissive)")
+    heater_heatup_hours: float = Field(12.0, description="Time to heat the charge from the lowest site temperature to the start temperature")
+    heater_watt_density_w_cm2: float = Field(2.3, description="Largest heater sheath watt density (mineral oil, typical)")
+    coastdown_supply: Literal["rundown_tank", "accumulator", "both", "none"] = Field(
+        "rundown_tank", description="Oil for the coast-down on loss of both pumps (rundown tank) and for the standby pump start (accumulator)")
+    rundown_min_time_min: float = Field(3.0, description="Smallest rundown tank capacity, minutes of normal flow (typical)")
+    coastdown_gas_power_fraction: float = Field(0.3, description="Gas power absorbed just after the trip (recycle open) / rated shaft power")
+    standby_start_s: float = Field(4.0, description="Time for the standby pump to reach pressure after the start signal")
+    gearbox_loss_fraction: float = Field(0.012, description="Separate speed-increasing gearbox: mesh, windage and bearing loss / transmitted power")
+    driver_bearings_on_console: bool = Field(True, description="Motor or steam turbine bearings fed from this console (a gas turbine has its own)")
+    driver_bearing_loss_fraction: float = Field(0.0006, description="Driver bearing loss / driver rating (sleeve bearings, estimate)")
+    gear_coupling_oil_l_min: float = Field(5.0, description="Continuously lubricated gear coupling: oil flow per coupling")
+    seal_oil_per_seal_l_min: float = Field(20.0, description="Oil-film shaft seals: seal oil flow per seal")
     control_oil_allowance_l_min: float = 0.0
 
 
@@ -357,6 +431,9 @@ class Criteria(BaseModel):
     bearing_min_film_um: float = 15.0
     bearing_max_babbitt_c: float = 110.0
     bearing_max_unit_load_mpa: float = 2.8
+    thrust_min_film_um: float = Field(10.0, description="Thrust bearing minimum film thickness (load capacity limit)")
+    thrust_max_babbitt_c: Optional[float] = Field(None, description="Thrust pad babbitt temperature limit at the 75/75 RTD; blank = the journal limit")
+    thrust_load_fraction_max: float = Field(0.5, description="Thrust load / load capacity (API 617: at most 50 % of the ultimate rating)")
     surge_margin_min: float = Field(0.10, description="Minimum surge margin at each operating case (flow fraction)")
     impeller_burst_margin_min: float = 1.3
     seal_balance_piston_leakage_max_pct: float = 3.0
@@ -609,6 +686,9 @@ class ConstructionDetail(BaseModel):
     balance_piston_clearance_diametral_mm: Optional[float] = Field(None, description="Balance piston labyrinth clearance on the diameter")
     balance_piston_leakage_kg_h: list[float] = Field(default_factory=list, description="Stated piston leakage: normal, then 2x clearance")
     balance_piston_area_m2: Optional[float] = Field(None, description="Balance-piston area as stated (taken as the pressurised annulus)")
+    balance_piston_role: Optional[Literal["separate_piston", "centre_drum"]] = Field(
+        None, description="What the datasheet's balance piston is: a separate piston at the rotor end, or the centre drum (division wall) of a "
+                          "back-to-back rotor; None = from the arrangement (back-to-back: centre drum, in-line: separate piston)")
     source: dict[str, Any] = Field(default_factory=dict, description="field -> {page, box, label} for click-to-source")
 
 

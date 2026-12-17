@@ -24,26 +24,28 @@ from compsuite.rotordynamics import fe
 # --------------------------------------------------------------------------- 1. pinned example results
 # Values of the 0.7.3 code (before the speed-ups); the 0.7.4 code reproduces them to ~1e-13. The export_gas unbalance
 # response values (crit1_af, amax_um_*, bode_peak_um) were re-pinned for the 0.7.4 seal cavity model (side-cavity
-# pressures change the labyrinth coefficients), not for the speed-ups.
+# pressures change the labyrinth coefficients), not for the speed-ups. 0.7.10: bearing, rotor and stability pins re-pinned for
+# the thermo-hydrodynamic tilting-pad model and the example bearing L/D 0.3 -> 0.4, and for the Neumann labyrinth leakage
+# and through-flow cavity rotation (seal coefficients).
 PINS = {
     ("export_gas", "full"): {
-        "gas_z": 0.9214580502963171, "gas_dew_c": -13.180679240840334, "speed_rpm": 15062.480243866345,
-        "shaft_power_kw": 11140.05109467891, "discharge_t_c": 129.98205265849845,
-        "brg1_kxx_mcs": 101708062.192476, "brg1_kyy_mcs": 113775579.963906, "brg1_cxx_mcs": 92947.37444710746,
-        "brg1_cyy_mcs": 100401.61910022116, "brg1_ecc_mcs": 0.18713801659475432, "brg1_hmin_um": 66.41225836052904,
-        "brg2_kyy_low": 56051167.07399266, "logdec_qa": 0.30567910327489245, "mode1_cpm": 5271.370882217963,
-        "static_max_um": 35.99583899220652,
-        "crit1_rpm": 6100.488595746629, "crit1_af": 3.1159587045929364, "amax_um_min": 1.610608288348282,
-        "amax_um_max": 3.0194160082454733, "bode_peak_um": 3.9492084815394914, "k_mcs_min_clr": 176181968.6405482,
-        "q0_n_m": 9003191.134043287,
+        "gas_z": 0.9214580502963169, "gas_dew_c": -13.180679240840277, "speed_rpm": 15062.480243866336,
+        "shaft_power_kw": 11140.051094678898, "discharge_t_c": 129.9820526584955,
+        "brg1_kxx_mcs": 68145673.44573312, "brg1_kyy_mcs": 78294688.72877112, "brg1_cxx_mcs": 52197.591222344774,
+        "brg1_cyy_mcs": 55830.121605744134, "brg1_ecc_mcs": 0.2241248653482014, "brg1_hmin_um": 68.70289288442146,
+        "brg2_kyy_low": 44617719.233900815, "logdec_qa": 0.30387560208696296, "mode1_cpm": 4827.171806072601,
+        "static_max_um": 43.21952414286355,
+        "crit1_rpm": 5471.027546355451, "crit1_af": 1.9571585431628837, "amax_um_min": 2.0092760842537616,
+        "amax_um_max": 4.222390489629703, "bode_peak_um": 8.578234796579435, "k_mcs_min_clr": 109822169.2458168,
+        "q0_n_m": 8518170.736248937,
     },
     ("sour_reinjection", "fast"): {
-        "gas_z": 0.9897575825279576, "gas_dew_c": 23.17009352541345, "speed_rpm": 11192.665326126305,
-        "shaft_power_kw": 1851.8625703477917, "discharge_t_c": 137.43276518568865,
-        "brg1_kxx_mcs": 120388076.03248516, "brg1_kyy_mcs": 132875550.1161696, "brg1_cxx_mcs": 166827.85326621318,
-        "brg1_cyy_mcs": 175731.51813255588, "brg1_ecc_mcs": 0.15286814999100723, "brg1_hmin_um": 80.55967462907833,
-        "brg2_kyy_low": 65720974.78148727, "logdec_qa": 0.3843647827934302, "mode1_cpm": 4378.75186435335,
-        "static_max_um": 57.222928466503184,
+        "gas_z": 0.9897575825279569, "gas_dew_c": 23.17009352541345, "speed_rpm": 11192.665326126313,
+        "shaft_power_kw": 1851.8625703477799, "discharge_t_c": 137.4327651856862,
+        "brg1_kxx_mcs": 28664424.623958446, "brg1_kyy_mcs": 41905514.4908853, "brg1_cxx_mcs": 60309.419639211104,
+        "brg1_cyy_mcs": 55103.30194830487, "brg1_ecc_mcs": 0.3086428869082945, "brg1_hmin_um": 70.20810099976234,
+        "brg2_kyy_low": 49257914.21233617, "logdec_qa": 0.7578785741841726, "mode1_cpm": 3263.850753401502,
+        "static_max_um": 87.07023189327734,
     },
 }
 

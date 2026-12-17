@@ -11,10 +11,16 @@
   (delta_f).
 
 Labyrinth coefficients: one-control-volume bulk-flow model (Childs &
-Scharrer 1986 structure; isothermal, Neumann/Martin leakage with Hodkinson
-carry-over, Blasius wall shear), solved per cavity for the circumferential
-pressure and swirl perturbations at whirl frequencies 0 and Omega. It is an
-estimate for screening: replace with vendor seal coefficients for design.
+Scharrer 1986 structure; isothermal, Neumann leakage with Chaplygin flow
+coefficient and Neumann carry-over (0.7.10, the same equation as the seal
+module's leakage), Blasius wall shear), solved per cavity for the
+circumferential pressure and swirl perturbations at whirl frequencies 0 and
+Omega; teeth on the stator or on the rotor (the toothed surface sees the
+cavity walls). Damper seals (hole-pattern, honeycomb, pocket damper; 0.7.10,
+seals.damper) have strongly frequency-dependent coefficients: Level II then
+evaluates them at the whirl frequency of the first forward mode, iterating
+the eigenvalue solution until that frequency settles. It is an estimate for
+screening: replace with vendor seal coefficients for design.
 The Level I region A/B boundary is a digitised approximation of the API
 chart and must be checked against the licensed edition.
 """
@@ -27,7 +33,8 @@ import numpy as np
 from scipy.optimize import brentq
 
 from compsuite.rotordynamics import fe
-from compsuite.seals.seals import hodkinson_carry_over
+from compsuite.seals import damper
+from compsuite.seals.seals import neumann_carry_over, neumann_flux
 
 BC, C_API = 3.0, 9.55
 # (average gas density kg/m3, CSR) points of the region A / B boundary (region B above).
@@ -62,19 +69,19 @@ def level1_screening(q0_over_qa: float | None, delta_a: float, csr: float, rho_a
 # ------------------------------------------------------------------ labyrinth seal coefficients
 def labyrinth_coefficients(R: float, cr: float, n_teeth: int, pitch: float, height: float, p_in: float, p_out: float,
                            rt: float, mu: float, omega: float, swirl_in: float, whirl: float | None = None,
-                           cd: float = 0.71) -> dict:
+                           teeth_on: str = "stator") -> dict:
     """Direct/cross-coupled stiffness K, k (N/m) and damping C, c (N s/m) of a
-    see-through labyrinth (teeth on stator). rt = p / rho of the gas (Z R T)."""
+    see-through labyrinth, teeth on the stator (default) or on the rotor. rt = p / rho of the gas (Z R T)."""
     n = n_teeth - 1
     if n < 1 or p_in <= p_out:
         return {"K": 0.0, "k": 0.0, "C": 0.0, "c": 0.0, "leakage_kg_s": 0.0}
-    p = np.sqrt(p_in**2 - np.arange(n_teeth + 1) * (p_in**2 - p_out**2) / n_teeth)
-    pr = p_out / p_in
-    q0 = cd * hodkinson_carry_over(n_teeth, cr, pitch) * cr * p_in / math.sqrt(rt) * math.sqrt((1 - pr**2) / (n_teeth - math.log(pr)))
+    q0, pl, _ = neumann_flux(p_in, p_out, rt, cr, n_teeth, neumann_carry_over(n_teeth, cr, pitch))
+    p = np.array(pl)
     rho = p / rt
     A = (height + cr) * pitch
     dh = 2 * (height + cr) * pitch / (height + cr + pitch)
-    a_r, a_s = pitch, pitch + 2 * height
+    # Wetted lengths per cavity: the toothed surface carries the two tooth flanks as well
+    a_r, a_s = (pitch, pitch + 2 * height) if teeth_on != "rotor" else (pitch + 2 * height, pitch)
     nb, mb = 0.079, -0.25
     U = R * omega
 
@@ -141,8 +148,11 @@ def seal_supports(seal_rows: list[dict]) -> list[fe.Support]:
 
 
 def seal_inventory(stages: list[dict], impellers: list[dict], seals: dict, rotor: dict, sd) -> list[dict]:
-    """Eye seals (one per impeller) and the balance piston, with pressures and nominal radial clearance."""
+    """Eye seals (one per impeller), the division wall (back-to-back) and the balance piston, with pressures, nominal radial
+    clearance and seal type (labyrinth or damper seal)."""
     out = []
+    swirl_eye = 0.0 if getattr(sd, "swirl_brakes", False) else getattr(sd, "pre_swirl_ratio", 0.5)
+    swirl_bp = 0.0 if getattr(sd, "balance_piston_swirl_brake", True) else getattr(sd, "pre_swirl_ratio", 0.5)
     for st, imp, lab, z in zip(stages, impellers, seals["labyrinths"], rotor["impeller_z_m"]):
         p_in = st["P_in_bara"] * 1e5
         # upstream / downstream of the eye seal as the seal module has them (front cavity to eye static, 0.7.4)
@@ -150,29 +160,109 @@ def seal_inventory(stages: list[dict], impellers: list[dict], seals: dict, rotor
             (p_in + 0.6 * (st["P_out_bara"] * 1e5 - p_in), p_in)
         out.append({"label": f"Eye seal {lab['stage']}", "kind": "eye", "z_m": z - 0.25 * imp["b2_mm"] / 1e3,
                     "radius_m": lab["eye_diameter_mm"] / 2e3, "clearance_m": lab["eye_clearance_mm"] / 1e3,
-                    "teeth": sd.labyrinth_teeth, "p_in": p_up, "p_out": p_dn, "rt": p_in / st["rho_in"],
-                    "swirl": 0.0 if getattr(sd, "swirl_brakes", False) else getattr(sd, "pre_swirl_ratio", 0.5)})
+                    "teeth": sd.labyrinth_teeth, "p_in": p_up, "p_out": p_dn, "rt": p_in / st["rho_in"], "swirl": swirl_eye,
+                    "seal_type": "labyrinth"})
+    zdw = next(((x["z0_m"] + x["z1_m"]) / 2 for x in rotor.get("sections", []) if x["label"] == "Division wall"), None)
+    for ss in seals.get("section_seals") or []:
+        if ss["kind"] == "division_wall" and zdw is not None and ss["p_up_bara"] > ss["p_down_bara"]:
+            out.append({"label": "Division wall", "kind": "division_wall", "z_m": zdw, "radius_m": ss["diameter_mm"] / 2e3,
+                        "clearance_m": ss["clearance_mm"] / 1e3, "teeth": ss["teeth"], "p_in": ss["p_up_bara"] * 1e5,
+                        "p_out": ss["p_down_bara"] * 1e5, "rt": ss.get("rt") or stages[-1]["P_out_bara"] * 1e5 / stages[-1]["rho_out"],
+                        "swirl": swirl_bp, "seal_type": ss.get("seal_type", "labyrinth"), "length_m": (ss.get("length_mm") or 0) / 1e3 or None})
     bp = seals["balance_piston"]
     zb = next((m["z_m"] for m in rotor["masses"] if m["kind"] == "balance_piston"), None)
     if zb is not None and stages and bp.get("present", True):
         out.append({"label": "Balance piston", "kind": "balance_piston", "z_m": zb, "radius_m": bp["diameter_mm"] / 2e3,
                     "clearance_m": bp["clearance_mm"] / 1e3, "teeth": sd.balance_piston_teeth,
                     "p_in": (bp.get("p_up_bara") or stages[-1]["P_out_bara"]) * 1e5, "p_out": stages[0]["P_in_bara"] * 1e5,
-                    "rt": stages[-1]["P_out_bara"] * 1e5 / stages[-1]["rho_out"],
-                    "swirl": 0.0 if getattr(sd, "balance_piston_swirl_brake", True) else getattr(sd, "pre_swirl_ratio", 0.5)})
+                    "rt": bp.get("rt") or stages[-1]["P_out_bara"] * 1e5 / stages[-1]["rho_out"], "swirl": swirl_bp,
+                    "seal_type": bp.get("seal_type", "labyrinth"), "length_m": (bp.get("length_mm") or 0) / 1e3 or None})
     return out
 
 
-def seal_coefficient_table(inventory: list[dict], omega: float, extra_clearance_m: float, sd) -> list[dict]:
+_DAMPER_BASE: dict = {}
+
+
+def _damper_base(s: dict, cr: float, omega: float, sd):
+    """Zeroth-order (steady) flow of a damper seal, cached per seal, clearance and speed (it does not depend on whirl)."""
+    L = s.get("length_m") or s["teeth"] * sd.labyrinth_pitch_mm / 1e3
+    geo = damper.geometry(s["seal_type"], s["radius_m"], cr, L, sd)
     mu = getattr(sd, "gas_viscosity_pa_s", 1.3e-5)
-    h = getattr(sd, "labyrinth_tooth_height_mm", 3.5) / 1e3
+    key = (s["seal_type"], round(s["radius_m"], 7), round(cr, 9), round(L, 7), round(s["p_in"], 1), round(s["p_out"], 1), round(s["rt"], 3),
+           round(omega, 4), s["swirl"], tuple(sorted((k, v) for k, v in geo.items() if k != "kind")), mu)
+    if key not in _DAMPER_BASE:
+        if len(_DAMPER_BASE) > 512:
+            _DAMPER_BASE.clear()
+        _DAMPER_BASE[key] = (geo, damper.steady(geo, s["p_in"], s["p_out"], s["rt"], mu, omega, s["swirl"]))
+    return _DAMPER_BASE[key]
+
+
+def seal_coefficients(s: dict, cr: float, omega: float, sd, whirl: float | None = None) -> dict:
+    """K, k, C, c of one inventory seal at radial clearance cr. Labyrinths: K, k at zero whirl, C, c from the whirl at
+    `whirl` (running speed by default; their coefficients change little with frequency). Damper seals: all four at `whirl`
+    (forward / backward circular orbits), plus C_eff = C - k / whirl."""
+    W = omega if whirl is None else whirl
+    if s.get("seal_type", "labyrinth") == "labyrinth":
+        mu = getattr(sd, "gas_viscosity_pa_s", 1.3e-5)
+        h = getattr(sd, "labyrinth_tooth_height_mm", 3.5) / 1e3
+        on = "rotor" if getattr(sd, "labyrinth_type", "teeth_on_stator") in ("teeth_on_rotor", "abradable") else "stator"
+        co = labyrinth_coefficients(s["radius_m"], cr, s["teeth"], sd.labyrinth_pitch_mm / 1e3, h, s["p_in"], s["p_out"], s["rt"], mu, omega,
+                                    s["swirl"], W, teeth_on=on)
+        co["C_eff"] = co["C"] - co["k"] / W if W else co["C"]
+        co["frequency_dependent"] = False
+        return co
+    geo, base = _damper_base(s, cr, omega, sd)
+    mu = getattr(sd, "gas_viscosity_pa_s", 1.3e-5)
+    r = damper.coefficients(geo, s["p_in"], s["p_out"], s["rt"], mu, omega, s["swirl"], [max(W, 1e-3 * omega)], base=base)
+    row = r["rows"][0]
+    return {"K": row["K"], "k": row["k"], "C": row["C"], "c": row["c"], "C_eff": row["C_eff"], "leakage_kg_s": r["leakage_kg_s"],
+            "choked": r["choked"], "frequency_dependent": True, "whirl_rad_s": row["whirl_rad_s"]}
+
+
+def seal_coefficient_table(inventory: list[dict], omega: float, extra_clearance_m: float, sd, damper_whirl: float | None = None) -> list[dict]:
+    """Coefficients of every inventory seal at rotor speed omega; damper seals at the whirl frequency damper_whirl (rad/s;
+    default the running speed), labyrinths as labyrinth_coefficients has them."""
     rows = []
     for s in inventory:
-        co = labyrinth_coefficients(s["radius_m"], s["clearance_m"] + extra_clearance_m, s["teeth"], sd.labyrinth_pitch_mm / 1e3,
-                                    h, s["p_in"], s["p_out"], s["rt"], mu, omega, s["swirl"])
+        co = seal_coefficients(s, s["clearance_m"] + extra_clearance_m, omega, sd, damper_whirl if s.get("seal_type", "labyrinth") != "labyrinth" else None)
         rows.append({"label": s["label"], "kind": s["kind"], "z_m": s["z_m"], "radial_clearance_mm": (s["clearance_m"] + extra_clearance_m) * 1e3,
-                     "pre_swirl_ratio": s["swirl"], **co})
+                     "pre_swirl_ratio": s["swirl"], "seal_type": s.get("seal_type", "labyrinth"), **co})
     return rows
+
+
+def frequency_sweep(s: dict, omega: float, sd, ratios=(0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2, 1.5)) -> list[dict]:
+    """K, k, C, c and the effective damping C_eff = C - k/Omega of one seal against whirl frequency (ratio to running speed)."""
+    out = []
+    for r in ratios:
+        w = r * omega
+        co = seal_coefficients(s, s["clearance_m"], omega, sd, w)
+        out.append({"ratio": r, "f_hz": w / (2 * math.pi), "K": co["K"], "k": co["k"], "C": co["C"], "c": co["c"],
+                    "C_eff": co["C"] - co["k"] / w if w else co["C"]})
+    return out
+
+
+def has_damper(inventory: list[dict]) -> bool:
+    return any(s.get("seal_type", "labyrinth") != "labyrinth" for s in inventory)
+
+
+def first_forward_with_seals(model, omega, inv, extra_clearance_m, sd, structural, basis, start_cpm=None, more=()) -> tuple[dict, list[dict]]:
+    """First forward mode with the seal coefficients in the rotor. With damper seals the coefficients depend on the whirl
+    frequency: they are evaluated at the mode's damped natural frequency, iterating (at most 8 times, to 0.5 %) from the
+    frequency without seals."""
+    if not has_damper(inv):
+        tab = seal_coefficient_table(inv, omega, extra_clearance_m, sd)
+        return first_forward(model, omega, seal_supports(tab) + list(more), structural, basis), tab
+    f = (start_cpm or first_forward(model, omega, list(more), structural, basis)["freq_cpm"]) * math.pi / 30
+    res, tab = None, None
+    for _ in range(8):
+        tab = seal_coefficient_table(inv, omega, extra_clearance_m, sd, damper_whirl=f)
+        res = first_forward(model, omega, seal_supports(tab) + list(more), structural, basis)
+        fn = res["freq_cpm"] * math.pi / 30
+        if abs(fn - f) <= 5e-3 * f:
+            break
+        f = 0.5 * (f + fn) if abs(fn - f) > 0.3 * f else fn
+    res = dict(res, whirl_cpm=f * 30 / math.pi)
+    return res, tab
 
 
 # ------------------------------------------------------------------ log dec evaluation
@@ -238,14 +328,17 @@ def stability_analysis(cases: list[dict], rotor: dict, stages: list[dict] | None
         fb = first_forward(m, w, None, S, B)
         row = {"case": c["key"], "label": c["label"], "delta_b": fb["logdec"], "freq_b_cpm": fb["freq_cpm"]}
         for key, tab in tables.items():
-            sup = seal_supports(tab)
-            ff = first_forward(m, w, sup, S, B)
-            fq = first_forward(m, w, sup + [fe.Support("QA", z_mid, fe.constant_support(kxy=QA, kyx=-QA), "cross_coupling")], S, B)
+            ex = 0.0 if key == "min" else tol
+            ff, tab_m = first_forward_with_seals(m, w, inv, ex, sd, S, B, fb["freq_cpm"])
+            fq, _ = first_forward_with_seals(m, w, inv, ex, sd, S, B, ff["freq_cpm"],
+                                             [fe.Support("QA", z_mid, fe.constant_support(kxy=QA, kyx=-QA), "cross_coupling")])
             vs = []
             for f in np.linspace(0.7, 1.1, 5):
                 ws = f * w
-                sp = seal_supports(seal_coefficient_table(inv, ws, 0.0 if key == "min" else tol, sd))
-                vs.append({"speed_rpm": ws * 30 / math.pi, **first_forward(m, ws, sp, S, B)})
+                vs.append({"speed_rpm": ws * 30 / math.pi, **first_forward_with_seals(m, ws, inv, ex, sd, S, B, ff["freq_cpm"])[0]})
+            if has_damper(inv):
+                row[f"seals_at_mode_{key}"] = [{k: r[k] for k in ("label", "seal_type", "K", "k", "C", "c", "C_eff")} for r in tab_m]
+                row[f"whirl_{key}_seal_cpm"] = ff.get("whirl_cpm")
             row[f"delta_f_{key}_seal"] = ff["logdec"]
             row[f"freq_f_{key}_seal_cpm"] = ff["freq_cpm"]
             row[f"delta_f_qa_{key}_seal"] = fq["logdec"]
@@ -255,7 +348,14 @@ def stability_analysis(cases: list[dict], rotor: dict, stages: list[dict] | None
         row["pass_api"] = row["delta_f"] > cr.lateral_logdec_min
         row["pass_dep"] = None if dep is None else row["delta_f"] > dep
         level2.append(row)
-    return {"qa_table": rows, "qa_total_kn_mm": QA / 1e6, "avg_gas_density_kg_m3": rho_avg, "csr": csr, "fcsr_rpm": fcsr,
+    sweep = []
+    for x in inv:
+        if x["kind"] != "eye":
+            try:
+                sweep.append({"label": x["label"], "seal_type": x.get("seal_type", "labyrinth"), "rows": frequency_sweep(x, w, sd)})
+            except (ValueError, ZeroDivisionError, np.linalg.LinAlgError):
+                pass
+    return {"qa_table": rows, "qa_total_kn_mm": QA / 1e6, "seal_frequency": sweep, "damper_seals": has_damper(inv), "avg_gas_density_kg_m3": rho_avg, "csr": csr, "fcsr_rpm": fcsr,
             "location_z_m": z_mid, "screening_boundary": SCREENING_BOUNDARY, "level1": level1,
             "seal_coefficients": tables, "level2": level2, "logdec_min_api": cr.lateral_logdec_min, "logdec_min_dep": dep,
             "level2_required": any(r["level2_required"] for r in level1),

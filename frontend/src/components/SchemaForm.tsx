@@ -2,6 +2,7 @@ import type { Json } from "../api";
 
 // Field names carry their units as suffixes (e.g. max_tip_speed_m_s).
 const UNITS: [string, string][] = [
+  ["_m2_per_l_s", "m²/(L/s)"], ["_m2k_kw", "m²K/kW"], ["_w_cm2", "W/cm²"], ["_cst", "cSt"],
   ["_l_mmscfd", "L/MMSCFD"], ["_ng_nm3", "ng/Nm³"], ["_nm_rad", "N·m/rad"], ["_nm3_h", "Nm³/h"], ["_w_m2k", "W/m²K"], ["_kg_m3", "kg/m³"],
   ["_n_s_m", "N·s/m"], ["_pa_s", "Pa·s"], ["_mm_y", "mm/y"], ["_rad_s", "rad/s"], ["_kgm2", "kg·m²"], ["_l_min", "L/min"],
   ["_m3_h", "m³/h"], ["_m_s", "m/s"], ["_n_m", "N/m"], ["_1_s", "1/s"], ["_bara", "bara"], ["_barg", "barg"], ["_psig", "psig"], ["_bar", "bar"],

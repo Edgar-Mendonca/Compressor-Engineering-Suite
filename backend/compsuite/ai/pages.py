@@ -391,6 +391,31 @@ def _datum_mesh(a: dict, req) -> Optional[dict]:
     return {"head": head, "page": page}
 
 
+# ---------------------------------------------------------------- lube oil system (0.7.10)
+def lube_oil_system(doc: Doc, a: dict) -> dict:
+    from compsuite.ai.assist import _need_results, _results_note
+    lu = (_need_results(doc) or {}).get("lube")
+    if not lu:
+        raise ToolError("The last run has no lube oil system result: run the project first (run).")
+    out = _json(lu)
+    pu, co, fi, rs, cd = (out.get(k) or {} for k in ("pumps", "coolers", "filters", "reservoir", "coastdown"))
+    head = {**_results_note(doc),
+            "console": [{"item": c["item"], "value": _num(c["value"]), "unit": c["unit"]} for c in out.get("console") or []],
+            "consumers": _rows(out.get("consumers"), ("consumer", "kind", "loss_kw", "flow_l_min", "oil_out_c", "source")),
+            "totals": {k: _num(out.get(k)) for k in ("normal_flow_l_min", "total_loss_kw", "cooler_duty_kw", "return_temperature_c", "pump_rated_flow_l_min")},
+            "pumps": {k: _num(v) for k, v in pu.items()},
+            "coolers": {k: _num(v) for k, v in co.items()},
+            "filters": {k: _num(v) for k, v in fi.items()},
+            "reservoir": {k: _num(v) for k, v in rs.items()},
+            "coastdown": {k: _num(v) for k, v in cd.items() if not isinstance(v, (list, dict))},
+            "instruments": _rows(out.get("instruments"), ("instrument", "service", "normal", "setpoint", "unit", "action")),
+            "checks": _rows(out.get("checks"), ("check", "criterion", "value", "status", "reference")),
+            "clauses": out.get("clauses"),
+            "units": {"flow": "L/min", "loss, power, duty": "kW", "temperature": "°C", "pressure": "barg (dp: bar)", "volume": "L",
+                      "time": "s (coast-down), min (rundown)"}}
+    return _view(out, a, head)
+
+
 # ---------------------------------------------------------------- shop tests
 def shop_tests(doc: Doc, a: dict) -> dict:
     from compsuite.api import app as A
@@ -755,8 +780,72 @@ def page_export(project: dict, kind: str, o: dict) -> Optional[tuple[bytes, str]
     return None
 
 
-HANDLERS = {"import_datasheet": import_datasheet, "get_performance_datasheet": get_performance_datasheet,
-            "set_performance_datasheet": set_performance_datasheet, "impeller_fea": impeller_fea, "shop_tests": shop_tests,
+# ---------------------------------------------------------------- seals (0.7.10)
+def get_seals(doc: Doc, a: dict) -> dict:
+    """Mechanical › Seals of one casing from the last run: every seal with its type, clearance, pressures and leakage, the
+    balance-piston reading the vendor data are compared with, and the stiffness and damping against whirl frequency."""
+    from compsuite.ai.assist import _need_results, _results_note
+    r = _need_results(doc)
+    ci = _casing(a)
+    cas = r.get("casings") or []
+    if ci >= len(cas):
+        raise ToolError(f"No casing {ci + 1}: the machine has {len(cas)}")
+    se = cas[ci].get("seals") or {}
+    if not se:
+        raise ToolError("No seal results in this run")
+    lk = se.get("leakage") or {}
+    rows = []
+    for x in se.get("labyrinths") or []:
+        rows.append({"seal": f"Eye seal {x['stage']}", "type": "labyrinth", "clearance_mm": _num(x.get("eye_clearance_mm")),
+                     "p_up_bara": _num(x.get("eye_p_up_bara")), "p_down_bara": _num(x.get("eye_p_down_bara")),
+                     "leakage_kg_s": _num(x.get("eye_leakage_kg_s")), "leakage_pct": _num(x.get("eye_leakage_pct")),
+                     "core_rotation_K": _num(x.get("core_rotation_eye")), "reversed": bool(x.get("eye_reversed"))})
+        if x.get("interstage_leakage_kg_s") is not None:
+            rows.append({"seal": f"Interstage {x['stage']}", "type": x.get("interstage_seal_type") or "labyrinth",
+                         "clearance_mm": _num(x.get("interstage_clearance_mm")), "p_up_bara": _num(x.get("interstage_p_up_bara")),
+                         "p_down_bara": _num(x.get("interstage_p_down_bara")), "leakage_kg_s": _num(x.get("interstage_leakage_kg_s")),
+                         "leakage_pct": _num(x.get("interstage_leakage_pct")), "core_rotation_K": _num(x.get("core_rotation_back")),
+                         "reversed": bool(x.get("interstage_reversed"))})
+    for x in se.get("section_seals") or []:
+        rows.append({"seal": x["name"], "type": x.get("seal_type", "labyrinth"), "role": x.get("role"), "clearance_mm": _num(x.get("clearance_mm")),
+                     "p_up_bara": _num(x.get("p_up_bara")), "p_down_bara": _num(x.get("p_down_bara")), "leakage_kg_s": _num(x.get("leakage_kg_s")),
+                     "leakage_pct": _num(x.get("leakage_pct")), "pct_of_kg_s": _num(x.get("leakage_basis_kg_s")),
+                     "leakage_2x_clearance_kg_s": _num(x.get("mass_flow_2x_clearance_kg_s")), "choked": bool(x.get("choked")), "goes": x.get("goes")})
+    bp = se.get("balance_piston") or {}
+    if bp.get("present", True):
+        rows.append({"seal": "Balance piston", "type": bp.get("seal_type", "labyrinth"), "role": bp.get("role"), "clearance_mm": _num(bp.get("clearance_mm")),
+                     "p_up_bara": _num(bp.get("p_up_bara")), "p_down_bara": _num(bp.get("p_down_bara")), "leakage_kg_s": _num(bp.get("mass_flow_kg_s")),
+                     "leakage_pct": _num(bp.get("leakage_pct")), "leakage_2x_clearance_kg_s": _num(bp.get("mass_flow_2x_clearance_kg_s")),
+                     "choked": bool(bp.get("last_tooth_choked"))})
+    coef = [{"seal": c["label"], "type": c["seal_type"], "running_hz": _num(c["running_hz"]),
+             "rows": [{"whirl_ratio": _num(q["ratio"]), "f_hz": _num(q["f_hz"]), "K_mn_m": _num(q["K"] / 1e6), "k_mn_m": _num(q["k"] / 1e6),
+                       "C_kn_s_m": _num(q["C"] / 1e3), "c_kn_s_m": _num(q["c"] / 1e3), "C_eff_kn_s_m": _num(q["C_eff"] / 1e3)} for q in c["rows"]]}
+            for c in se.get("coefficients") or []]
+    want = str(a.get("show") or "seals")
+    out: dict = {**_results_note(doc), "casing": ci + 1, "seal_types": se.get("seal_types"), "balance_piston_role": se.get("piston_role"),
+                 "vendor_balance_piston": ({"seal": se["vendor_piston"]["seal"], "role": se["vendor_piston"]["role"],
+                                            "kg_h": _num(se["vendor_piston"]["kg_s"] * 3600),
+                                            "kg_h_2x_clearance": _num((se["vendor_piston"].get("kg_s_2x") or math.nan) * 3600)}
+                                           if se.get("vendor_piston") else None),
+                 "eye_interstage": {"worst_stage": lk.get("worst_stage"), "worst_pct": _num(lk.get("eye_interstage_pct")),
+                                    "all_stages_pct": _num(lk.get("total_pct")), "limit_pct": _num(lk.get("limit_pct")), "status": lk.get("status")},
+                 "internal_recirculation_kg_s": _num(se.get("internal_recirculation_kg_s")),
+                 "note": "Labyrinths: Neumann carry-over with Chaplygin contraction tooth by tooth (last tooth may choke); damper seals "
+                         "(hole-pattern, honeycomb): isothermal bulk flow with cell storage; pocket damper: partitioned pockets. Leakage % "
+                         "is of the compressor flow, the division wall's of the section it passes again. Coefficients at rated speed, "
+                         "nominal clearance, forward whirl; C_eff = C - k/Omega. The Level II stability (get_results "
+                         "casings.N.lateral.stability_api617) takes damper seals at the first forward mode's frequency."}
+    if want == "coefficients":
+        out["coefficients"] = coef
+    else:
+        part, page = _page(rows, a, 40)
+        out.update({"seals": part, **page, "coefficient_sweeps": [c["seal"] for c in coef],
+                    "next": "get_seals with show 'coefficients' for stiffness and damping against whirl frequency"})
+    return out
+
+
+HANDLERS = {"get_seals": get_seals, "import_datasheet": import_datasheet, "get_performance_datasheet": get_performance_datasheet,
+            "set_performance_datasheet": set_performance_datasheet, "impeller_fea": impeller_fea, "shop_tests": shop_tests, "lube_oil_system": lube_oil_system,
             "running_test": running_test, "ptc10_test": ptc10_test, "get_transient_model": get_transient_model,
             "set_transient_network": set_transient_network, "run_transient": run_transient, "parametric_study": parametric_study,
             "sensitivity_study": sensitivity_study, "optimise_design": optimise_design}

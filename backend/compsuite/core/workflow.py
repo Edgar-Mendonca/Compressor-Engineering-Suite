@@ -81,12 +81,32 @@ def _case_gas_rows(project, cases_out) -> list[dict]:
     return rows
 
 
-def _supports_from_tables(tables: dict, rotor: dict, speeds_rad: np.ndarray) -> list[fe.Support]:
+def _supports_from_tables(tables: dict, rotor: dict, speeds_rad: np.ndarray, design=None) -> list[fe.Support]:
+    """Bearing supports of the rotor model: film coefficients per speed, in series with the stated or estimated pedestal (0.7.10)."""
+    from compsuite.rotordynamics.supports import series, support_params
+    sp = support_params(design, rotor["journal_diameter_m"], rotor.get("journal_length_m") or 0.4 * rotor["journal_diameter_m"]) if design is not None else None
     out = []
     for (label, tab), z in zip(tables["bearings"].items(), rotor["bearing_z_m"]):
-        rows = tab["rows"]
-        table = {k: np.array([r[k] for r in rows]) for k in fe.COEF_KEYS}
+        table = series(tab["rows"], speeds_rad, sp)
         out.append(fe.Support(label, z, fe.tabulated_support(speeds_rad, table), "bearing"))
+    return out
+
+
+def bearing_oil(casings: list[dict]) -> list[dict]:
+    """The bearings' oil interface for the lube system: one dict per journal and thrust bearing with the bearing name, kind,
+    loss_kw (heat to the oil), oil_flow_lpm (supply flow: the larger of the flow the pads draw and the flow for the design oil
+    temperature rise) and oil_out_c (drain temperature at that flow)."""
+    out = []
+    for ci, c in enumerate(casings):
+        tag = c.get("label") or (f"Casing {ci + 1}" if len(casings) > 1 else "")
+        for lb, r in (c.get("bearing_rated") or {}).items():
+            if r.get("loss_kw") is not None:
+                out.append({"bearing": f"{tag} {lb}".strip(), "casing": ci, "kind": "journal", "loss_kw": r["loss_kw"], "oil_flow_lpm": r["oil_flow_lpm"],
+                            "oil_out_c": r["oil_out_c"]})
+        t = c.get("thrust") or {}
+        if t.get("loss_kw") is not None:
+            out.append({"bearing": f"{tag} Thrust bearing".strip(), "casing": ci, "kind": "thrust", "loss_kw": t["loss_kw"], "oil_flow_lpm": t["oil_flow_lpm"],
+                        "oil_out_c": t["oil_out_c"]})
     return out
 
 
@@ -274,13 +294,10 @@ def run_project(project, level: str = "full") -> dict:
 
     # Step 12: auxiliaries.
     cas0 = casings[0]
-    rated_rows = [r for c in casings for r in c["bearing_rated"].values()]
-    if extra_loss:
-        rated_rows.append({"power_loss_kw": extra_loss})
-    res["lube"] = lube_system(rated_rows, {**cas0["rotor"]["thrust"], "inner_diameter_m": cas0["rotor"]["journal_diameter_m"] * 1.1},
-                              cas0["speed_rpm"] * math.pi / 30 if "speed_rpm" in cas0 else omega, project, project.seals.shaft_end_seal)
-    if extra_loss:
-        res["lube"]["trace"].assumptions.append(f"Gear mesh and windage loss {extra_loss:.0f} kW added to the oil heat load")
+    # Per-bearing oil interface for the lube system (0.7.10): every journal and thrust bearing with loss_kw, oil_flow_lpm, oil_out_c.
+    res["bearing_oil"] = bearing_oil(casings)
+    res["lube"] = lube_system(project, casings, sizing=sizing, torsional=res.get("torsional"), gear_loss_kw=extra_loss,
+                              machine_type=res["geometry"].get("machine_type", "between_bearing"), omega=omega)
     if full is not None:
         from compsuite.casebook.machine import construction_checks
         res["bundle"]["checks"] = construction_checks(book.bundles[full["bundle"]["index"]], res.pop("_crit"), None,
@@ -398,12 +415,17 @@ def _pressure_rows(project, gases, cases, sizing, env, b_secs, gas) -> list[dict
     return rows
 
 
-def _piston_kg_h(cas: dict) -> tuple[float, float] | None:
-    """Balance-piston leakage of a casing at normal and at twice the clearance (kg/h), None without a piston."""
-    bp = (cas.get("seals") or {}).get("balance_piston") or {}
+def _piston_kg_h(cas: dict) -> tuple[float, float, str] | None:
+    """Leakage of the seal the vendor's balance piston is (0.7.10: the separate piston, or the centre drum / division wall of
+    a back-to-back rotor - seals.balance_piston_role) at normal and at twice the clearance (kg/h) and its name; None without one."""
+    se = cas.get("seals") or {}
+    v = se.get("vendor_piston")
+    if v:
+        return v["kg_s"] * 3600, (v.get("kg_s_2x") if v.get("kg_s_2x") is not None else math.nan) * 3600, v["seal"]
+    bp = se.get("balance_piston") or {}
     if not bp.get("present"):
         return None
-    return bp["mass_flow_kg_s"] * 3600, bp.get("mass_flow_2x_clearance_kg_s", math.nan) * 3600
+    return bp["mass_flow_kg_s"] * 3600, bp.get("mass_flow_2x_clearance_kg_s", math.nan) * 3600, "Balance piston"
 
 
 def _bundle_checks(res, project, full, casings) -> None:
@@ -443,7 +465,8 @@ def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, sp
     bcases = None
     if project.bearings.journal_type == "user" and project.bearings.user_coefficients:
         uc = project.bearings.user_coefficients.model_dump()
-        supports = [fe.Support(f"Bearing {i + 1}", z, fe.constant_support(**uc)) for i, z in enumerate(rotor["bearing_z_m"])]
+        utab = {"bearings": {f"Bearing {i + 1}": {"rows": [uc] * len(speeds_rad)} for i in range(len(rotor["bearing_z_m"]))}}
+        supports = _supports_from_tables(utab, rotor, speeds_rad, project.bearings)     # user film coefficients in series with the supports
         tables = {"bearings": {s.label: {"geometry": {"type": "user"}, "speeds_rpm": [], "rows": []} for s in supports},
                   "trace": record("bearings", "User-supplied coefficients", uc)}
         rated = {s.label: {"h_min_m": float("nan"), "babbitt_temperature_est_c": float("nan"), "unit_load_mpa": float("nan"),
@@ -451,11 +474,11 @@ def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, sp
     else:
         jb = {lb: (size_journal(W, rotor["journal_diameter_m"], bdes), max(W, 100.0)) for lb, W in loads.items()}
         tables = bearing_tables(jb, speeds_rad, bdes)
-        supports = _supports_from_tables(tables, rotor, speeds_rad)
+        supports = _supports_from_tables(tables, rotor, speeds_rad, bdes)
         bcases = bearing_cases(jb, speeds_rad, bdes) if level == "full" else None
         bd = bdes
         rated = {lb: bearing_performance(b, W, omega * db.max_continuous_speed_pct / 100, bd.oil_grade,
-                                         bd.oil_supply_temperature_c, bd.oil_temperature_rise_c)
+                                         bd.oil_supply_temperature_c, bd.oil_temperature_rise_c, profiles=True)
                  for lb, (b, W) in jb.items()}
     model = fe_model(rotor, shaft_mat, supports)
     static = fe.static_deflection(model, omega)
@@ -490,7 +513,7 @@ def analyse_rotor(project, gas, sub, stages, imps, rotor, shaft_mat, imp_mat, sp
     out = {"stages": [s["index"] for s in stages], "impellers": imps, "rotor": rotor, "bearings": tables, "bearing_rated": rated,
            "static": static, "shaft": shaft, "seals": seals, "lateral": lateral, "impeller_stress": stress, "impeller_fea": fea, "_imp_mat": imp_mat,
            "thrust": thrust_analysis(rotor, imps["impellers"], stages, lateral["speeds"], sub.get("mass_flow_kg_s", 0.0),
-                                     project.train.coupling_type),
+                                     project.train.coupling_type, design=bdes, criteria=project.criteria),
            "mass_properties": model.mass_properties(), "_model": model, "_shaft_material": shaft_mat, "speed_rpm": speed}
     if label:
         out["label"] = label

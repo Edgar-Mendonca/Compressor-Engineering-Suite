@@ -21,7 +21,7 @@ def export_gas() -> Project:
     t.gear_module_mm, t.gear_pressure_angle_deg, t.gear_helix_angle_deg = 6.5, 22.5, 25.0
     t.gear_ratio = 177 / 26
     b = p.bearings
-    b.oil_grade, b.oil_supply_temperature_c, b.preload, b.length_to_diameter = "ISO VG 46", 50.0, 0.45, 0.3
+    b.oil_grade, b.oil_supply_temperature_c, b.preload, b.length_to_diameter = "ISO VG 46", 50.0, 0.45, 0.4
     p.seals.swirl_brakes, p.seals.balance_piston_swirl_brake = True, True  # swirl brakes on eye seals and piston
     return p
 

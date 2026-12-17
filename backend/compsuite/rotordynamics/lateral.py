@@ -250,10 +250,9 @@ def lateral_analysis(model: fe.RotorModel, rotor: dict, sizing: dict, project, w
             rec.assumptions.append("Labyrinth and balance-drum seal stiffness and damping (bulk-flow estimate at MCS) included in the lateral response model")
         except (KeyError, ValueError, ZeroDivisionError) as exc:
             rec.warn(f"Seal coefficients not included in the lateral model: {exc}")
-    if getattr(project.bearings, "support_stiffness_n_m", 0):
-        rec.assumptions.append(f"Bearing supports flexible: {project.bearings.support_stiffness_n_m:.3g} N/m in series with the oil film (support mass neglected)")
-    else:
-        rec.assumptions.append("Bearing supports rigid (pedestal / casing flexibility not modelled)")
+    from compsuite.rotordynamics.supports import support_params
+    sup_p = support_params(project.bearings, rotor["journal_diameter_m"], rotor.get("journal_length_m") or 0.4 * rotor["journal_diameter_m"])
+    rec.assumptions.append(sup_p["text"])
     for bc in bearing_cases or [None]:
         mc = _case_model(model, rotor, bc, project.bearings, seal_sup)
         case = bc or {"key": "nominal", "label": "Nominal clearance / nominal oil inlet temperature",
@@ -287,7 +286,11 @@ def lateral_analysis(model: fe.RotorModel, rotor: dict, sizing: dict, project, w
             "amplitude_limit_um": amplitude_limit_um(n_mcs, cr.amplitude_limit_um_cap),
             "separation_and_amplitude_pass": all_pass, "bearing_cases": v2, "unbalance_table": v2[0]["unbalance"] and
             [{k: u[k] for k in ("case", "label", "unbalances")} for u in v2[0]["unbalance"]],
-            "stability_api617": stab2, "seal_coefficients_lateral": seal_rows, "conclusion": {"items": concl, "pass": all(i["pass"] or "Level I" in i["item"] for i in concl)},
+            "stability_api617": stab2, "seal_coefficients_lateral": seal_rows,
+            "supports": {k: v for k, v in sup_p.items()},
+            "mass_sources": [{k: m.get(k) for k in ("label", "kind", "mass_kg", "ip_kgm2", "it_kgm2", "source", "inertia_source", "it_source")}
+                             for m in rotor.get("masses", []) if m.get("source")],
+            "conclusion": {"items": concl, "pass": all(i["pass"] or "Level I" in i["item"] for i in concl)},
             "trace": rec}
 
 
@@ -518,32 +521,22 @@ def bearing_cases(jb: dict, speeds_rad: np.ndarray, design) -> list[dict]:
     return out
 
 
-def series_support(rows: list[dict], w: np.ndarray, ks: float, cs: float) -> dict:
-    """Oil film in series with a flexible support: Z = Zb Zs / (Zb + Zs) on the direct terms (Z = k + i w c);
-    cross-coupled terms scaled by the same complex ratio. Support mass neglected."""
-    out = {k: np.array([r[k] for r in rows], dtype=float) for k in fe.COEF_KEYS}
-    if ks <= 0:
-        return out
-    for d in ("xx", "yy"):
-        zb = out["k" + d] + 1j * w * out["c" + d]
-        zs = ks + 1j * w * cs
-        ze = zb * zs / (zb + zs)
-        ratio = ze / zb
-        out["k" + d], out["c" + d] = ze.real, ze.imag / np.maximum(w, 1e-9)
-        for x in ("xy", "yx") if d == "xx" else ():
-            zc = (out["k" + x] + 1j * w * out["c" + x]) * ratio
-            out["k" + x], out["c" + x] = zc.real, zc.imag / np.maximum(w, 1e-9)
-    return out
+def series_support(rows: list[dict], w: np.ndarray, ks: float, cs: float, ms: float = 0.0, eta: float = 0.0) -> dict:
+    """Oil film in series with a flexible support of stiffness ks, damping cs, loss factor eta and mass ms, reduced at each
+    speed w (synchronous): Z_eff = Zb - Zb (Zb + Zs I)^-1 Zb, Zs = ks (1 + i eta) + i w cs - ms w^2 (rotordynamics.supports)."""
+    from compsuite.rotordynamics.supports import series
+    return series(rows, w, {"model": "flex", "k_n_m": ks, "c_n_s_m": cs, "m_kg": ms, "eta": eta} if ks > 0 else None)
 
 
 def _case_model(model: fe.RotorModel, rotor: dict, bc: dict | None, design=None, seal_sup: list | None = None) -> fe.RotorModel:
     if bc is None and not seal_sup:
         return model
     sup = [s for s in model.supports if s.kind == "bearing"] if bc is None else []
-    ks, cs = float(getattr(design, "support_stiffness_n_m", 0) or 0), float(getattr(design, "support_damping_n_s_m", 0) or 0)
+    from compsuite.rotordynamics.supports import series, support_params
+    sp = support_params(design, rotor["journal_diameter_m"], rotor.get("journal_length_m") or 0.4 * rotor["journal_diameter_m"]) if design is not None else None
     for (label, tab), z in zip((bc or {}).get("tables", {}).get("bearings", {}).items(), rotor["bearing_z_m"]):
         w = np.asarray(tab["speeds_rpm"]) * math.pi / 30
-        sup.append(fe.Support(label, z, fe.tabulated_support(w, series_support(tab["rows"], w, ks, cs))))
+        sup.append(fe.Support(label, z, fe.tabulated_support(w, series(tab["rows"], w, sp))))
     return fe.RotorModel(model.sections, model.masses, sup + list(seal_sup or []), model.E, model.G, model.rho, model.max_element_length)
 
 

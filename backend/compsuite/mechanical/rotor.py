@@ -21,6 +21,26 @@ STEP = 0.005  # round diameters up to 5 mm
 SLENDERNESS = 8.5  # max bearing span / shaft diameter at impellers
 
 
+IMPELLER_MASS_RULE = "equivalent disc m = 0.62 rho pi (r_o^2 - r_i^2)(0.035 D2 + b2)"
+
+
+def mass_source(label: str, kind: str, impellers: list[dict], table: bool = False) -> dict:
+    """Where an attached mass and its inertias come from: stated (impeller data, the user's mass table) or estimated (and how)."""
+    if table:
+        return {"source": "stated (rotor mass table)", "inertia_source": "stated (rotor mass table)", "it_source": "stated (rotor mass table)"}
+    if kind == "impeller":
+        idx = int(label.split()[-1]) - 1 if label.split()[-1].isdigit() else -1
+        imp = next((i for i in impellers if i.get("index") == idx), None) or {}
+        v = imp.get("vendor") or {}
+        m = "stated (impeller data)" if v.get("mass_kg") is not None else f"estimated: {IMPELLER_MASS_RULE}"
+        ip = "stated (impeller data)" if v.get("ip_kgm2") is not None else "estimated: Ip = m (0.55 r_o^2 + r_i^2)/2"
+        it = "stated (impeller data)" if v.get("it_kgm2") is not None else "estimated: It = Ip/2 + m L^2/12"
+        return {"source": m, "inertia_source": ip, "it_source": it}
+    rule = {"coupling": "estimated from the torque: m = 8 (1.5 T/1000)^0.7", "balance_piston": "estimated: drum 0.7 rho pi/4 (d_bp^2 - d^2) L_bp",
+            "thrust_collar": "estimated: collar disc rho pi/4 (D_c^2 - d_j^2) x 40 mm", "sleeve": "estimated: DGS sleeve ring"}.get(kind, "estimated")
+    return {"source": rule, "inertia_source": "estimated: ring / disc formulas", "it_source": "estimated: ring / disc formulas"}
+
+
 def _round_up(d: float) -> float:
     return math.ceil(d / STEP - 1e-9) * STEP
 
@@ -193,7 +213,22 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
     thrust_design = max(abs(residual) + swing, 5e3)
     pad_area = thrust_design / (project.bearings.thrust_allowable_unit_load_mpa * 1e6)
     d_in = d_j * 1.1
-    d_collar = math.sqrt(pad_area / 0.8 * 4 / math.pi + d_in**2)
+    d_area = math.sqrt(pad_area / 0.8 * 4 / math.pi + d_in**2)
+    # 0.7.10: the pad-area rule alone gave narrow pad rings that cannot carry the load in the film model (bearings.thrust_film):
+    # the collar is the smallest pad ring (ro/ri 1.3 ... square pads) whose film capacity carries the design load within the
+    # API 617 load fraction at the rated speed, and not smaller than the pad-area rule. A stated thrust bearing outer diameter
+    # is the collar.
+    from compsuite.bearings.thrust_film import size_outer
+    bd = project.bearings
+    beta_t = (getattr(bd, "thrust_pad_coverage", 0.8) or 0.8) * 2 * math.pi / max(int(getattr(bd, "thrust_pads", 8) or 8), 3)
+    d_od = getattr(bd, "thrust_outer_diameter_mm", None)
+    if d_od:
+        d_collar, collar_src = d_od / 1e3, "stated"
+    else:
+        ro_f, collar_src = size_outer(bd, project.criteria, omega, d_in / 2, thrust_design)
+        d_collar = max(d_area, 2 * ro_f)
+        if d_area > 2 * ro_f:
+            collar_src = "pad-area rule (design load at the allowable unit load)"
 
     # --- axial layout ----------------------------------------------------------
     if sd.sections_override:
@@ -302,7 +337,8 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
            span, z_b1, z_b2, P_s, P_bp, gross, target, d_bp, F_bp, residual, swing, thrust_design, pad_area, d_in, d_collar,
            project.bearings.thrust_allowable_unit_load_mpa, n_bp_len, masses,
            extra={"zones": zones, "d_st": d_st, "d_gaps": d_gaps, "seal_rule": seal_rule, "d_small": d_small, "bp_area": bp_area,
-                  "d_nde": d_nde, "c_bp": project.seals.balance_piston_clearance_mm, "stages": stages})
+                  "d_nde": d_nde, "c_bp": project.seals.balance_piston_clearance_mm, "stages": stages,
+                  "beta_t": beta_t, "collar_src": collar_src})
     if zones:
         rec.assumptions.append(f"Stepped shaft: stated diameters {'/'.join(f'{x:g}' for x in sd.shaft_diameters_at_impellers_mm)} mm read as "
                                f"{zones['reading']} (coupling end first); each impeller seat and the zone between sections on its own diameter")
@@ -338,8 +374,8 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
                  or "Balance" in s.label]
     return {
         "sections": [{"z0_m": s.z0, "z1_m": s.z1, "od_m": s.od, "id_m": s.id, "label": s.label} for s in sections],
-        "masses": [{"label": m.label, "kind": m.kind, "z_m": m.z, "mass_kg": m.mass, "ip_kgm2": m.ip, "it_kgm2": m.it}
-                   for m in masses],
+        "masses": [{"label": m.label, "kind": m.kind, "z_m": m.z, "mass_kg": m.mass, "ip_kgm2": m.ip, "it_kgm2": m.it,
+                    **mass_source(m.label, m.kind, impellers, bool(sd.masses_override))} for m in masses],
         "mass_without_coupling_kg": m_rotor, "shaft_mass_kg": m_shaft, "rotor_weight_stated_kg": w_stated,
         "bearing_z_m": [z_b1, z_b2], "bearing_span_m": span, "span_to_diameter": span / d_imp,
         "shaft_diameter_impellers_m": d_imp, "shaft_diameters_impellers_m": list(d_st), "journal_diameter_m": d_j, "journal_length_m": L_j,
@@ -349,7 +385,7 @@ def build_rotor(project, sizing: dict, stages: list[dict], impellers: list[dict]
                                                       "piston_p_up_pa": P_bp, "piston_p_down_pa": P_s, "piston_face": bp_face,
                                                       "residual_n": residual, "design_swing_n": swing,
                                                       "thrust_bearing_load_n": thrust_design,
-                                                      "pad_area_m2": pad_area, "collar_diameter_m": d_collar},
+                                                      "pad_area_m2": pad_area, "collar_diameter_m": d_collar, "collar_source": collar_src},
         "close_clearance_locations": [{"label": a, "z_m": b, "diameter_m": c} for a, b, c in seal_locs],
         "impeller_z_m": imp_z, "trace": rec,
     }
@@ -366,7 +402,8 @@ def _steps(rec, sd, sizing, shaft_mat, imp_mat, P, omega, T, tau_a, d_t, d, d_j,
                "F_i": ("Thrust of one impeller", "N"), "F_g": ("Gross impeller thrust", "N"), "F_t": ("Target residual thrust", "N"),
                "d_{bp}": ("Balance piston diameter", "m"), "F_{bp}": ("Balance piston force", "N"), "F_r": ("Residual thrust", "N"),
                "F_{sw}": ("Thrust swing allowance", "N"), "F_d": ("Thrust bearing design load", "N"), "p_a": ("Allowable pad unit load", "Pa"),
-               "A_p": ("Thrust pad area", "m²"), "d_{in}": ("Collar inner pad diameter", "m"), "D_c": ("Thrust collar diameter", "m"),
+               "A_p": ("Thrust pad area", "m²"), "d_{in}": ("Collar inner pad diameter", "m"), "D_c": ("Thrust collar diameter", "m"), r"\beta_t": ("Thrust pad arc", "rad"), "f_{max}": ("Allowed thrust load / film capacity", "-"),
+               "W_{cap}": ("Thrust face film capacity", "N"), "r_o": ("Thrust pad outer radius", "m"), "r_i": ("Thrust pad inner radius", "m"),
                r"\rho": ("Material density", "kg/m³"), "L_{bp}": ("Balance piston length", "m"), "m": ("Mass", "kg"),
                "m_{imp}": ("Impeller mass from the impeller design", "kg"), "d_{user}": ("Diameter set by the user", "m")})
     rec.step("Casing torque", r"T = P / \omega", {"P": (P, "W"), r"\omega": (omega, "rad/s")}, T, "N·m", "T", ui="Torque")
@@ -431,8 +468,12 @@ def _steps(rec, sd, sizing, shaft_mat, imp_mat, P, omega, T, tau_a, d_t, d, d_j,
     rec.step("Thrust swing", r"F_{sw} = 0.3\,|F_g|", {"F_g": (F_g, "N")}, F_sw / 1e3, "kN", "F_{sw}")
     rec.step("Thrust bearing design load", r"F_d = \max(|F_r| + F_{sw},\ 5\ \mathrm{kN})", {"F_r": (F_r, "N"), "F_{sw}": (F_sw, "N")}, F_d / 1e3, "kN", "F_d", row=0, ui="Design load kN")
     rec.step("Thrust pad area", r"A_p = F_d / p_a", {"F_d": (F_d, "N"), "p_a": (p_a * 1e6, "Pa")}, A_p * 1e4, "cm²", "A_p")
-    rec.step("Thrust collar diameter", r"D_c = \sqrt{\frac{4\,A_p}{0.8\,\pi} + d_{in}^2},\quad d_{in} = 1.1\,d_j",
-             {"A_p": (A_p, "m²"), "d_{in}": (d_in, "m")}, D_c * 1e3, "mm", "D_c", row=0, note="Pads cover 80 % of the ring", ui="Collar mm")
+    beta_t = ex.get("beta_t", 0.2 * math.pi)
+    rec.step("Thrust collar diameter", r"D_c = \max\Big(\sqrt{\frac{4\,A_p}{0.8\,\pi} + d_{in}^2},\ 2\,r_o\Big),\quad d_{in} = 1.1\,d_j,"
+             r"\quad r_o:\ F_d \le f_{max}\,W_{cap}(r_o)\ \text{for}\ r_o/r_i = 1.3 \ldots \frac{1 + \beta_t/2}{1 - \beta_t/2}",
+             {"A_p": (A_p, "m²"), "d_{in}": (d_in, "m"), r"\beta_t": (beta_t, "rad"), "F_d": (F_d, "N")}, D_c * 1e3, "mm", "D_c", row=0,
+             note=f"Collar: {ex.get('collar_src', '')}. W_cap: tilting-pad film capacity at the rated speed (bearings.thrust_film); "
+                  "pad-area rule: pads cover 80 % of the ring", ui="Collar mm")
     if sd.masses_override:
         return
     rho_i, rho_s = imp_mat["density_kg_m3"], shaft_mat["density_kg_m3"]

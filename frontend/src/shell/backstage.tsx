@@ -108,8 +108,8 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.10</span><b>Bearings, seals and lube</b><span>Bearing film temperature, damper seals, thrust film, API 614 systems.</span></div>
-            <div><span class="rmv">0.8.0</span><b>Reciprocating compressors</b><span>API 618 cylinders, valves, rod load, packing, pulsation.</span></div></div></section>
+          <div class="rmtile"><div class="next"><span class="rmv">0.8.0</span><b>Reciprocating compressors</b><span>API 618 cylinders, valves, rod load, packing, pulsation.</span></div>
+            <div><span class="rmv">0.9.0</span><b>Screw and PD types; plant level</b><span>API 619, foundations, packaging, life-cycle cost.</span></div></div></section>
       </div>
       <UpdateCard />
     </div>

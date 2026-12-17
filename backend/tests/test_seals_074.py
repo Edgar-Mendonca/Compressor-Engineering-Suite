@@ -26,6 +26,22 @@ def test_cavity_pressure_forced_vortex_hand_value():
     assert CORE_ROTATION == 0.5
 
 
+def test_core_rotation_through_flow_poncet():
+    """Poncet, Chauve & Le Gal (2005): K = 2 (5.9 Cqr + 0.63)^(5/7) - 1; no through-flow 0.438, inward flow spins up,
+    outward slows down; the integrated cavity pressure reduces to the forced vortex for a constant K."""
+    from compsuite.seals.seals import K_NO_FLOW, core_rotation
+    assert K_NO_FLOW == pytest.approx(2 * 0.63 ** (5 / 7) - 1) and K_NO_FLOW == pytest.approx(0.4378, abs=1e-4)
+    rho, mu, w, r = 20.0, 1.3e-5, 1000.0, 0.15
+    # hand value: Q = 0.01 m3/s, Re_r = w r^2 / nu, Cqr = Q Re^0.2 / (2 pi w r^3)
+    re = w * r * r / (mu / rho)
+    cq = 0.01 * re**0.2 / (2 * math.pi * w * r**3)
+    assert core_rotation(0.01 * rho, rho, mu, w, r) == pytest.approx(2 * (5.9 * cq + 0.63) ** (5 / 7) - 1)
+    assert core_rotation(0.2, rho, mu, w, r) > K_NO_FLOW > core_rotation(-0.2, rho, mu, w, r) >= 0.0
+    assert core_rotation(-50.0, rho, mu, w, r) == 0.0 and core_rotation(50.0, rho, mu, w, r) == 1.0
+    # no through-flow: the numerical integral equals the forced vortex at K = 0.438
+    assert cavity_pressure(10e5, 10.0, 1000.0, 0.2, 0.1, m_in=0.0) == pytest.approx(cavity_pressure(10e5, 10.0, 1000.0, 0.2, 0.1, K_NO_FLOW), rel=1e-9)
+
+
 class _Gas:
     """Ideal gas, M = 20 kg/kmol, for the hand checks."""
     def density(self, T, P):
@@ -108,13 +124,19 @@ def test_example_seal_pressures_follow_the_cavity_model(ref):
     for k, (lab, imp) in enumerate(zip(labs, imps)):
         x = imp["static"]
         assert st[k]["P_in_bara"] > x["p1_bara"] and st[k]["P_in_bara"] < x["p2_bara"] < st[k]["P_out_bara"]
-        pf = cavity_pressure(x["p2_bara"] * 1e5, x["rho2_kg_m3"], omega, imp["D2_mm"] / 2e3, lab["eye_diameter_mm"] / 2e3) / 1e5
-        assert lab["eye_p_up_bara"] == pytest.approx(pf) and lab["eye_p_down_bara"] == pytest.approx(x["p1_bara"])
+        # 0.7.10: the cavity through-flow is the seal's own leakage (inward for the eye seal), solved together with it
+        pf = cavity_pressure(x["p2_bara"] * 1e5, x["rho2_kg_m3"], omega, imp["D2_mm"] / 2e3, lab["eye_diameter_mm"] / 2e3,
+                             m_in=lab["eye_leakage_kg_s"]) / 1e5
+        assert lab["eye_p_up_bara"] == pytest.approx(pf, rel=1e-6) and lab["eye_p_down_bara"] == pytest.approx(x["p1_bara"])
+        # inward leakage spins the core above the no-flow value, so the seal sees less than the fixed-K forced vortex gives
+        assert lab["core_rotation_eye"] > 0.438 and pf < cavity_pressure(x["p2_bara"] * 1e5, x["rho2_kg_m3"], omega, imp["D2_mm"] / 2e3,
+                                                                         lab["eye_diameter_mm"] / 2e3, 0.438) / 1e5
         assert not lab["eye_reversed"]
         if lab["interstage_leakage_kg_s"] is not None:
-            pb = cavity_pressure(x["p2_bara"] * 1e5, x["rho2_kg_m3"], omega, imp["D2_mm"] / 2e3, lab["interstage_diameter_mm"] / 2e3) / 1e5
+            m_i = lab["interstage_leakage_kg_s"] * (-1 if lab["interstage_reversed"] else 1)     # reversed = outward through the cavity
+            pb = cavity_pressure(x["p2_bara"] * 1e5, x["rho2_kg_m3"], omega, imp["D2_mm"] / 2e3, lab["interstage_diameter_mm"] / 2e3, m_in=m_i) / 1e5
             p_next = imps[k + 1]["static"]["p1_bara"]
-            assert lab["back_cavity_bara"] == pytest.approx(pb)
+            assert lab["back_cavity_bara"] == pytest.approx(pb, rel=1e-6)
             # the next eye (after diffuser + return channel) sits above the swirl-reduced back cavity: reversed, reported
             assert lab["interstage_reversed"] == (p_next > pb)
             assert (lab["interstage_p_up_bara"], lab["interstage_p_down_bara"]) == pytest.approx((max(pb, p_next), min(pb, p_next)))

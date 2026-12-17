@@ -94,6 +94,9 @@ def test_balance_piston_from_the_stated_area(book):
     Twice the clearance more than doubles the leakage (larger gap and more carry-over between the teeth)."""
     p = _project(book, 1)
     assert p.shaft.balance_piston_area_m2 == pytest.approx(0.012) and p.shaft.balance_piston_diameter_mm is None
+    # 0.7.10: on a back-to-back rotor the stated piston data are read as the centre drum's by default; this test is about the
+    # end piston, so the role is set to the separate piston (the stated clearance then goes to it).
+    p.seals.balance_piston_role = "separate_piston"
     r = run_project(p, "quick")
     cas = r["casings"][0]
     ro, th, bp = cas["rotor"], cas["rotor"]["thrust"], cas["seals"]["balance_piston"]
@@ -149,8 +152,11 @@ def test_fast_criticals_track_the_full_sweep_on_the_example():
     """export_gas: the fast level's first amplified critical (AF >= 2.5) lies within 10 % of the unbalance-response peak of the full
     level (the full level adds the seals and the min / max bearing clearance cases)."""
     from compsuite.examples import EXAMPLES
-    fast = run_project(EXAMPLES["export_gas"]["build"](), "fast")
+    proj = EXAMPLES["export_gas"]["build"]()
+    proj.bearings.length_to_diameter = 0.3  # short pads: amplified criticals to compare (at the example's 0.4 they are critically damped)
+    fast = run_project(proj, "fast")
     crit = [c["speed_rpm"] for c in fast["casings"][0]["lateral"]["damped_criticals"] if c["af"] >= 2.5]
     assert crit and fast["summary"]["critical_speeds_rpm"] == [round(c) for c in crit]
-    assert crit[0] == pytest.approx(6100.49, rel=0.10)          # full-level first critical (min clearance case), pinned in test_perf_golden
+    # full-level first critical (min clearance case) at L/D 0.3 with the 0.7.10 THD tilting-pad bearings (was 6100.49 before 0.7.10)
+    assert crit[0] == pytest.approx(5097.54, rel=0.10)
     assert np.all(np.diff(crit) > 0)

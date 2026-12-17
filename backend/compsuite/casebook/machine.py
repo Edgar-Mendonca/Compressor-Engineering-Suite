@@ -471,20 +471,27 @@ def section_sizing(sizing: dict, si: int) -> dict:
 
 def construction_checks(b, criticals_rpm: list[float] | None = None, max_inlet_am3_h: float | None = None,
                         design_pressure_bara: float | None = None, rotor_mass_kg: float | None = None,
-                        piston_leakage_kg_h: tuple[float, float] | None = None) -> list[dict]:
+                        piston_leakage_kg_h: tuple | None = None) -> list[dict]:
     """Our results against the vendor's construction data: critical speeds, casing capacity, settle-out pressure, rotor weight,
     balance-piston leakage (normal and twice the clearance)."""
     c, out = b.construction, []
     stated = b.construction_detail.balance_piston_leakage_kg_h
     if stated and piston_leakage_kg_h:
-        # ±30 %: labyrinth leakage correlations (Martin / Hodkinson, Neumann, Vermes) and the discharge coefficient differ by about
+        # ±30 %: labyrinth leakage correlations (Neumann, Martin / Hodkinson, Vermes) and the discharge coefficient differ by about
         # this much for the same seal; the vendor's case and tooth count are not stated with the flow.
-        for v, ours, what in zip(stated, piston_leakage_kg_h, ("normal clearance", "twice the normal clearance")):
-            if v and ours is not None:
+        ours_n, ours_2, seal = (tuple(piston_leakage_kg_h) + ("Balance piston",))[:3]
+        # A stated 2x-clearance flow of exactly twice the normal flow is the vendor's convention (flow scaled with the clearance),
+        # not a calculation at twice the clearance (which gives about 2.4-2.8 x through the larger carry-over): compared like for like.
+        scaled = len(stated) >= 2 and stated[0] and stated[1] and abs(stated[1] / stated[0] - 2.0) < 0.02
+        what = (("normal clearance", ours_n, ""),
+                ("twice the normal clearance", 2 * ours_n if scaled else ours_2,
+                 " - the datasheet's value is twice its normal-clearance flow, so it is compared with twice ours" if scaled else ""))
+        for v, (lbl, ours, how) in zip(stated, what):
+            if v and ours is not None and ours == ours:
                 d = (ours / v - 1) * 100
                 out.append({"status": "pass" if abs(d) <= 30 else "attention", "item": "Balance-piston leakage",
-                            "text": f"Datasheet piston leakage at {what} {v:,.0f} kg/h: CentriForge {ours:,.0f} kg/h at the design case "
-                                    f"({d:+.0f} %, limit ±30 %)"})
+                            "text": f"Datasheet piston leakage at {lbl} {v:,.0f} kg/h: CentriForge {ours:,.0f} kg/h at the design case, "
+                                    f"{seal.lower()} ({d:+.0f} %, limit ±30 %){how}"})
     w = c.weights_kg.get("rotor")
     if w and rotor_mass_kg:
         d = (rotor_mass_kg / w - 1) * 100

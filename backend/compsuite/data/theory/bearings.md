@@ -8,34 +8,51 @@ The journal runs off-centre in its bearing. The oil gap is
 
 $$h(\theta) = c - x\cos\theta - y\sin\theta$$
 
-where $c$ is the radial clearance and $(x, y)$ the journal position. For a short bearing (length up to about 0.6 of the diameter), the oil pressure around the bearing is
+where $c$ is the radial clearance and $(x, y)$ the journal position.
+
+**Plain and lemon bearings** (fixed geometry) use the short-bearing solution (length up to about 0.6 of the diameter):
 
 $$p(\theta) = -\frac{\mu\,L^3}{2\,h^3}\left(\omega\,\frac{\partial h}{\partial\theta} + 2\,\frac{\partial h}{\partial t}\right)$$
 
-Where this gives a negative pressure the film breaks up, so those values are set to zero. Summing the pressure around the bearing gives the oil-film force.
+Where this gives a negative pressure the film breaks up, so those values are set to zero.
 
-In a tilting-pad bearing each pad turns freely on its pivot. At every journal position each pad is turned until the pressure has no moment about the pivot. Preload sets how far the pad's curve is from the shaft's curve.
+**Tilting-pad bearings** solve the finite-length Reynolds equation on each pad. In the pad frame, with the angle $\phi$ from the pivot, the pad clearance $C_p$ (assembled clearance $C_b$, preload $m = 1 - C_b/C_p$), the journal approach to the pivot $\xi$ and the tangential motion plus the pad tilt $\zeta$:
+
+$$\bar h = 1 - (m + \bar\xi)\cos\phi - \bar\zeta\sin\phi, \qquad \frac{\partial}{\partial\phi}\Big(\bar h^3\frac{\partial\bar p}{\partial\phi}\Big) + \frac{\partial}{\partial Z}\Big(\bar h^3\frac{\partial\bar p}{\partial Z}\Big) = 6\,\frac{\partial\bar h}{\partial\phi} + 12\,\frac{\partial\bar h}{\partial\tau}$$
+
+with $\bar p = p\,C_p^2/(\mu\,\omega\,R^2)$ and $Z = z/R$, solved by finite differences on the pad (negative pressures set to zero). Each pad turns until its film force passes through the pivot (no moment). The pad results are tabulated once per pad geometry and interpolated while the journal position and temperatures are iterated. The finite-length solution is checked against Raimondi & Boyd (full bearing, $L/D = 1$) and tends to the short-bearing (Ocvirk) result for short pads.
 
 ## Running position
-The journal position is found by Newton iteration so that the film force exactly carries the static load $W$ (the bearing reaction from the shaft model). The results are the eccentricity ratio $\varepsilon = e/c$ and the minimum film thickness $h_{min}$. The Sommerfeld number
+The journal position is found so that the film forces exactly carry the static load $W$ (the bearing reaction from the shaft model). The results are the eccentricity ratio $\varepsilon = e/c$ and the minimum film thickness $h_{min}$. The Sommerfeld number
 
 $$S = \frac{\mu\,n\,L\,D}{W}\left(\frac{R}{c}\right)^2$$
 
 sums up the operating state: high $S$ means a lightly loaded, centred journal.
 
 ## Dynamic coefficients
-For rotordynamics the film is replaced by springs and dampers. Moving the journal a tiny step and measuring the change in force gives the stiffness; giving it a tiny velocity gives the damping:
+For rotordynamics the film is replaced by springs and dampers:
 
 $$K_{ij} = -\frac{\partial F_i}{\partial q_j}, \qquad C_{ij} = -\frac{\partial F_i}{\partial \dot q_j}$$
 
-Both use central differences of one ten-thousandth of the clearance. For tilting pads the pads are re-balanced at each shifted position for stiffness, and held at their running tilt for damping. The cross terms $K_{xy}$, $K_{yx}$ of a plain bearing push the shaft sideways and can drive whirl; free tilting pads have almost none, which is why they are used on high-speed compressors.
+For tilting pads each pad has its own 2 x 2 film stiffness and damping; the pad's tilt (and, with a pivot stiffness, its radial motion) is then eliminated at the excitation frequency $\Omega$ (Lund's pad assembly method),
 
-## Heat and oil flow
-The film works at one effective temperature, $T_{eff} = T_s + 0.8\,\Delta T$, and the oil viscosity at that temperature comes from the grade's 40 °C and 100 °C values. The shear loss and the oil needed to carry it away are
+$$Z_{red} = Z - Z\,(Z + K_p - \Omega^2 M_p)^{-1} Z, \qquad Z = K + i\,\Omega\,C,$$
 
-$$P_f = \frac{\mu(\omega R)^2}{c_{eff}}\,R\,\theta_{arc}\,L, \qquad Q = \frac{P_f}{\rho\,c_p\,\Delta T}$$
+and at $\Omega = \omega$ this gives the **synchronously reduced** 8 coefficients used by the rotor model. The pad inertia comes from a steel pad 0.15 D thick unless the pad thickness is given. Free tilting pads have almost no cross-coupling, which is why they are used on high-speed compressors.
 
-The babbitt (pad metal) temperature is a rough screening value only.
+## Heat, babbitt temperature and oil flow
+**Tilting pads (THD).** The heat made in the film (viscous shear and pressure flow) is carried by the oil along the pad (adiabatic film: no heat into the pads or the shaft, which errs on the hot side). Each pad has its own viscosity at its mean film temperature. The oil entering a pad mixes fresh supply oil with hot oil carried over from the pad upstream:
+
+$$T_{in} = T_s + \kappa\,(T_{te,prev} - T_s), \qquad \kappa = \frac{\min(\lambda\,Q_{te,prev},\ Q_{le})}{Q_{le}}$$
+
+with the hot-oil carry-over coefficient $\lambda$ (input, default 0.7). The babbitt temperature is reported at the usual RTD position, 75 % of the pad arc from the leading edge on the axial centre line ("75/75", the position API 670 uses for bearing temperature sensors), together with the pad's peak. The oil flow is the larger of the fresh oil the pads draw and $P_f/(\rho\,c_p\,\Delta T)$ for the design oil temperature rise; the drain temperature follows from the loss and that flow.
+
+**Plain bearings** keep one effective temperature, $T_{eff} = T_s + 0.8\,\Delta T$; their babbitt temperature is a screening value only.
+
+The film Reynolds number $Re = \rho\,\omega\,R\,C_b/\mu$ is reported: above about 1000 the film turns turbulent and the laminar losses and temperatures are not representative.
+
+## Thrust bearing
+The tilting-pad thrust bearing is solved the same way on a sector pad in polar coordinates: each pad pitches about its pivot line until the pressure has no moment about it, and its load scales as $W = n\,\mu\,\omega\,r_o^4\,w'/h_p^2$. Both faces share the axial float, so the inactive face runs on the remaining gap and adds loss. The film temperature rise of a face depends only on its load, $T^* = W/(n\,\rho\,c_p\,r_o^2\,w')$. The capacity of a face is the lower of the load at the minimum film limit and the load at the babbitt temperature limit (75/75 position); API 617 asks that the thrust load stays within 50 % of the ultimate capacity. Both directions are checked: the normal thrust on the active face and the reverse (surge, start-up) thrust on the inactive face. When the bearing size is not given, the collar is the smallest pad ring (outer / inner radius 1.3 up to square pads) that carries the design load within that fraction.
 
 ## Labyrinth seals
 A labyrinth is a row of sharp teeth with a small gap to the shaft. Gas throttles at each tooth, so leakage falls as teeth are added:
@@ -59,8 +76,9 @@ The shaft ends are sealed with dry gas seals held at suction pressure behind the
 Seal gas expands across the faces at constant enthalpy and cools (Joule–Thomson). Liquid dropping out on the faces destroys them, so the gas temperature is followed along the expansion from supply to vent pressure and compared with the hydrocarbon and water dew points. The smallest gap is the superheat margin; if it is below the required margin a seal gas heater is needed.
 
 ## Limits
-- Short-bearing theory loses accuracy for $L/D$ above about 0.6.
-- One film temperature; no heat flow into the pads or shaft, no pad flexibility or pad inertia.
+- Plain bearings: short-bearing theory loses accuracy for $L/D$ above about 0.6.
+- Tilting pads: laminar, adiabatic film; no pad or pivot flexibility unless a pivot stiffness is given, no thermal or elastic pad crowning; pad inertia estimated.
+- Hot-oil carry-over is a mixing coefficient (default 0.7): measured values depend on the oil feed (flooded, directed lube).
 - Labyrinth leakage uses a simple formula with a fixed discharge coefficient; honeycomb and hole-pattern seals are not modelled.
 - The cross-coupling estimate is a screening value; detailed seal and impeller-cavity models give better numbers.
 - Dry gas seal leakage should be replaced by vendor curves for design.

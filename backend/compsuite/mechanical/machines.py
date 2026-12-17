@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 
 from compsuite.core.trace import record
-from compsuite.mechanical.rotor import coupling_estimate
+from compsuite.mechanical.rotor import coupling_estimate, mass_source
 
 G0 = 9.80665
 K_ALLOW = 3.5            # N/mm², usual upper K-factor of a high-speed through-hardened / case-carburised gear (preliminary)
@@ -54,7 +54,7 @@ def full_rotor(rm: dict, imps: list[dict], dirs: list[int], imp_z: list[float], 
         masses.append({"label": "Coupling half", "kind": "coupling", "z_m": 0.03, "mass_kg": c["mass_kg"], "ip_kgm2": c["ip_kgm2"], "it_kgm2": c["it_kgm2"]})
     for imp, z in zip(imps, imp_z):
         masses.append({"label": f"Impeller {imp['index'] + 1}", "kind": "impeller", "z_m": z, "mass_kg": imp["mass_kg"],
-                       "ip_kgm2": imp["ip_kgm2"], "it_kgm2": imp["it_kgm2"]})
+                       "ip_kgm2": imp["ip_kgm2"], "it_kgm2": imp["it_kgm2"], **mass_source(f"Impeller {imp['index'] + 1}", "impeller", imps)})
     gross = sum(i["thrust_n"] * d for i, d in zip(imps, dirs))
     swing = 0.3 * sum(abs(i["thrust_n"]) for i in imps)
     design = max(abs(gross) + swing, 2e3)

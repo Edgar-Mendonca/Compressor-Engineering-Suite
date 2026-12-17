@@ -33,7 +33,9 @@ def test_type2_co2_example(ctx):
     p, res = ctx
     out = ptc10.ptc10_analysis(p, res, {"test_type": 2})
     s = out["sections"][0]
-    assert s["selected"]["gas"] == "CO2" and s["selected"]["qualified"]
+    # 0.7.10: CO2 (test speed about 10 300 rpm) is now rejected for a critical speed near 10 300 rpm from the THD tilting-pad bearing
+    # model; the heavier R134a at a lower speed qualifies (before 0.7.10 the test pinned CO2)
+    assert s["selected"]["gas"] in ("CO2", "R134a") and s["selected"]["qualified"]
     assert any(not c["qualified"] for c in s["combinations"])          # some combinations are rejected
     ln = next(ln for ln in s["lines"] if abs(ln["speed_frac"] - 1) < 1e-6)
     r = min((r for r in ln["results"] if "test" in r), key=lambda r: abs(r["similarity"]["phi"] - 1))
@@ -68,7 +70,8 @@ def test_corrections_similarity_and_stability(ctx):
     assert r["test"]["heat_loss_estimated"] and r["test"]["heat_loss_kw"] > 0
     assert r["converted"]["re_factor"] != 1.0 and out["reynolds_correction"]
     assert all(r["similarity_ok"].values()) and r["stable"] and len(r["stability"]) == 6
-    assert s["surge_line"] and s["deviation"] and s["gas_properties"]["test"]["mw"] == pytest.approx(44.01, abs=0.01)
+    mw = {"CO2": 44.01, "R134a": 102.03}[s["selected"]["gas"]]
+    assert s["surge_line"] and s["deviation"] and s["gas_properties"]["test"]["mw"] == pytest.approx(mw, abs=0.01)
     assert 0.9 < s["gas_properties"]["specified"]["z"] < 1.0 and "Type 2" in out["scope"]
 
 

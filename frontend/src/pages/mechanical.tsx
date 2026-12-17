@@ -145,6 +145,7 @@ export function BearingsSealsPage(c: Ctx) {
   const k = cas(c);
   const [coef, setCoef] = useState<"k" | "c">("k");
   const [bSel, setBSel] = useState(0);
+  const [prof, setProf] = useState<"t_c" | "p_mpa" | "h_um">("t_c");
   const checks = checksFor(c.results, mod("bearings").checks);
   const tabs = [{ id: "results", label: "Bearings" }, { id: "seals", label: "Seals & cross-coupling" }, { id: "checks", label: "Checks", n: checks.length || "" },
     { id: "how", label: "How it is calculated" }];
@@ -171,6 +172,11 @@ export function BearingsSealsPage(c: Ctx) {
   const rated = Object.entries(k.bearing_rated) as [string, Json][];
   const hmin = rated.reduce((a, x) => (x[1].h_min_m < a[1].h_min_m ? x : a));
   const tb = rated.reduce((a, x) => (x[1].babbitt_temperature_est_c > a[1].babbitt_temperature_est_c ? x : a));
+  const thd = (r: Json) => r?.model === "thd";
+  const babLbl = (r: Json) => (thd(r) ? "THD · RTD at 75/75" : "screening estimate");
+  const rb = k.bearing_rated[bn];
+  const thr: Json | undefined = k.thrust?.film;
+  const PROF = { t_c: ["Film temperature", "°C"], p_mpa: ["Pressure (centre line)", "MPa"], h_um: ["Film thickness", "µm"] } as const;
   const tr = [k.bearings.trace, seals.trace];
   const filmOk = hmin[1].h_min_m * 1e6 >= film;
   const nOk = rated.filter((x) => x[1].h_min_m * 1e6 >= film).length;
@@ -184,8 +190,14 @@ export function BearingsSealsPage(c: Ctx) {
         <Field label="Eccentricity ratio" sym="ε" value={k.bearing_rated[bn].eccentricity} unit="-" nd={3} calc />
         <Field label="Minimum film" sym={<>h<sub>min</sub></>} value={k.bearing_rated[bn].h_min_m * 1e6} unit="µm" nd={1} calc hint={`Limit ≥ ${film} µm`}
           state={k.bearing_rated[bn].h_min_m * 1e6 < film ? "error" : undefined} msg={k.bearing_rated[bn].h_min_m * 1e6 < film ? "Below the minimum film thickness." : undefined} />
-        <Field label="Babbitt temperature" value={k.bearing_rated[bn].babbitt_temperature_est_c} unit="°C" nd={0} calc hint={`Screening estimate · ≤ ${bab} °C`}
-          state={k.bearing_rated[bn].babbitt_temperature_est_c > bab ? "attention" : undefined} msg={k.bearing_rated[bn].babbitt_temperature_est_c > bab ? "Above the criterion (screening estimate)." : undefined} />
+        <Field label={thd(rb) ? "Babbitt temperature 75/75" : "Babbitt temperature"} value={rb.babbitt_temperature_est_c} unit="°C" nd={0} calc
+          hint={`${thd(rb) ? `pad ${rb.babbitt_pad} · peak ${f(rb.babbitt_peak_c, 0)} °C` : "Screening estimate"} · ≤ ${bab} °C`}
+          state={rb.babbitt_temperature_est_c > bab ? "attention" : undefined} msg={rb.babbitt_temperature_est_c > bab ? `Above the criterion (${babLbl(rb)}).` : undefined} />
+        {thd(rb) && <>
+          <Field label="Oil flow" sym="Q" value={rb.oil_flow_l_min} unit="L/min" nd={1} calc hint={`pads draw ${f(rb.oil_flow_required_l_min, 1)} L/min`} />
+          <Field label="Oil drain temperature" value={rb.oil_out_c} unit="°C" nd={1} calc />
+          <Field label="Film Reynolds number" sym="Re" value={rb.reynolds_number} unit="-" nd={0} calc hint="laminar model valid below about 1000" />
+        </>}
       </>}
     </Fold>
     {inFolds}
@@ -194,7 +206,7 @@ export function BearingsSealsPage(c: Ctx) {
   const results = <>
     <KpiStrip items={[
       { label: "Lowest film thickness", value: hmin[1].h_min_m * 1e6, unit: "µm", nd: 1, state: st(filmOk), sub: `${hmin[0]} at MCS · limit ≥ ${film} µm` },
-      { label: "Highest babbitt temperature", value: tb[1].babbitt_temperature_est_c, unit: "°C", nd: 0, state: tb[1].babbitt_temperature_est_c > bab ? "att" : "ok", sub: `${tb[0]} · screening · ≤ ${bab} °C` },
+      { label: "Highest babbitt temperature", value: tb[1].babbitt_temperature_est_c, unit: "°C", nd: 0, state: tb[1].babbitt_temperature_est_c > bab ? "att" : "ok", sub: `${tb[0]} · ${babLbl(tb[1])} · ≤ ${bab} °C` },
       { label: "Bearing power loss", value: rated.reduce((a, x) => a + x[1].power_loss_kw, 0), unit: "kW", nd: 1, sub: "journal bearings, total at MCS" },
       { label: "Residual thrust", value: k.rotor.thrust.residual_n / 1e3, unit: "kN", nd: 1, sub: `design load ${f(k.rotor.thrust.thrust_bearing_load_n / 1e3, 1)} kN` },
       ...(seals.balance_piston.present !== false ? [{ label: "Balance piston leakage", value: seals.balance_piston.leakage_pct, unit: "%", nd: 2, state: st(seals.balance_piston.leakage_pct <= bpMax), sub: `limit ≤ ${bpMax} %` }] : []),
@@ -210,11 +222,30 @@ export function BearingsSealsPage(c: Ctx) {
     <ResultTable title="Journal bearing performance at MCS" rows={rated} mark={(x) => (x[1].h_min_m * 1e6 < film ? "fail" : "ok")} sel={(x) => x[0] === bn} onRow={(x) => setBSel(names.indexOf(x[0]))}
       cols={colsOf([["Bearing", (x) => x[0]], ["Load N", (x) => x[1].load_n, 0], ["Unit load MPa", (x) => x[1].unit_load_mpa, 2], ["U m/s", (x) => x[1].surface_speed_m_s, 0],
         ["ε", (x) => x[1].eccentricity, 3], ["hmin µm", (x) => x[1].h_min_m * 1e6, 1], ["Loss kW", (x) => x[1].power_loss_kw, 1], ["Oil L/min", (x) => x[1].oil_flow_l_min, 0],
-        ["Babbitt (est.) °C", (x) => x[1].babbitt_temperature_est_c, 0]])}
-      foot={<span>U journal surface speed · ε eccentricity ratio · hmin minimum film thickness · babbitt temperature is a screening estimate.</span>} />
+        ["Babbitt 75/75 °C", (x) => x[1].babbitt_temperature_est_c, 0], ["Peak °C", (x) => x[1].babbitt_peak_c ?? null, 0], ["Oil out °C", (x) => x[1].oil_out_c, 1]])}
+      foot={<span>U journal surface speed · ε eccentricity ratio · hmin minimum film thickness · tilting pads: pad-by-pad THD model, babbitt
+        temperature at the 75/75 RTD (75 % of the arc, axial centre line) and peak; plain bearings: screening estimate.</span>} />
+    {thd(rb) && rb.pads && <ResultTable title={`Pad results, ${bn}`} sub={`hot-oil carry-over λ ${f(c.project.bearings.hot_oil_carryover ?? 0.7, 2)} · supply ${f(c.project.bearings.oil_supply_temperature_c, 0)} °C`}
+      rows={rb.pads} sel={(p) => p.pad === rb.babbitt_pad} mark={(p) => (p.t_75_75_c > bab || p.h_min_um < film ? "fail" : "ok")}
+      cols={colsOf([["Pad", (p) => String(p.pad)], ["Pivot °", (p) => p.pivot_deg, 0], ["Load N", (p) => p.load_n, 0], ["hmin µm", (p) => p.h_min_um, 1],
+        ["pmax MPa", (p) => p.p_max_mpa, 2], ["T inlet °C", (p) => p.t_inlet_c, 1], ["T 75/75 °C", (p) => p.t_75_75_c, 1], ["T peak °C", (p) => p.t_max_c, 1],
+        ["T trailing °C", (p) => p.t_trailing_c, 1], ["κ", (p) => p.kappa, 2], ["Loss kW", (p) => p.loss_kw, 2], ["Fresh oil L/min", (p) => p.q_fresh_l_min, 1]])}
+      foot={<span>Pivot angle from the horizontal, rotation positive · κ hot-oil share of the pad inlet flow · highlighted: the pad with the highest 75/75 temperature.</span>} />}
+    {thd(rb) && rb.film_profiles && <Chart title={`${PROF[prof][0]} along the pads`} sub={`${bn} at MCS · axial centre line`} height={280}
+      tools={<Seg value={prof} items={[["t_c", "T"], ["p_mpa", "p"], ["h_um", "h"]]} onChange={(v) => setProf(v as typeof prof)} label="Quantity" />}
+      data={rb.film_profiles.map((p: Json, j: number) => ({ x: p.angle_deg, y: p[prof], name: `Pad ${p.pad}`, mode: "lines", line: { color: pc(j) } }))}
+      layout={{ xaxis: { title: "Angle θ [°]" }, yaxis: { title: `${PROF[prof][0]} [${PROF[prof][1]}]` } }} />}
     <ResultTable title="Thrust bearing" rows={[k.rotor.thrust]} cols={colsOf([["Gross kN", (t) => t.gross_impeller_n / 1e3, 1], ["Piston kN", (t) => t.balance_piston_n / 1e3, 1],
       ["Residual kN", (t) => t.residual_n / 1e3, 1], ["Design load kN", (t) => t.thrust_bearing_load_n / 1e3, 1], ["Collar mm", (t) => t.collar_diameter_m * 1e3, 0]])}
       foot={<span>Gross impeller thrust, balance piston force, residual thrust, thrust bearing design load and collar diameter.</span>} />
+    {thr && <ResultTable title="Thrust bearing film (tilting pads, THD)" sub={`${thr.geometry.pads_active} + ${thr.geometry.pads_inactive} pads · ${f(thr.geometry.inner_diameter_mm, 0)} / ${f(thr.geometry.outer_diameter_mm, 0)} mm · pivot ${f(thr.geometry.pivot_offset, 2)} · float ${f(thr.geometry.axial_float_mm, 2)} mm`}
+      rows={[thr.active, thr.reverse]} mark={(r) => (r.load_fraction != null && r.load_fraction > thr.limits.load_fraction_max ? "fail" : "ok")}
+      cols={colsOf([["Load case", (r) => (r.case === "active" ? "Normal (active face)" : "Reverse / surge (inactive)")], ["Load kN", (r) => r.load_kn, 1],
+        ["Capacity kN", (r) => r.capacity_kn, 1], ["Load / capacity", (r) => r.load_fraction, 2], ["Governs", (r) => r.governs], ["hmin µm", (r) => r.h_min_um ?? null, 1],
+        ["T 75/75 °C", (r) => r.babbitt_75_75_c ?? null, 1], ["T peak °C", (r) => r.babbitt_peak_c ?? null, 1], ["Loss kW", (r) => r.loss_kw ?? null, 2]])}
+      foot={<span>Capacity: the load at the film limit ({f(thr.limits.min_film_um, 0)} µm) or at the babbitt limit ({f(thr.limits.babbitt_c, 0)} °C), whichever is lower;
+        API 617 asks for load ≤ {f(100 * thr.limits.load_fraction_max, 0)} % of it · bearing loss {f(thr.loss_kw, 2)} kW · oil {f(thr.oil_flow_lpm, 1)} L/min · drain {f(thr.oil_out_c, 1)} °C ·
+        outer Ø {thr.geometry.sources.outer}; inner Ø {thr.geometry.sources.inner}.</span>} />}
   </>;
 
   const sealsTab = <div className="kscroll">

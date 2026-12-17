@@ -614,6 +614,43 @@ def get_results(doc: Doc, a: dict) -> dict:
     return {**_results_note(doc), **browse(r, toks, a)}
 
 
+def get_bearings(doc: Doc, a: dict) -> dict:
+    """Journal (THD) and thrust bearing results of one casing, the supports and the oil interface."""
+    r = _need_results(doc)
+    cas_all = r.get("casings") or []
+    i = max(0, int(a.get("casing") or 1) - 1)
+    if i >= len(cas_all):
+        raise ToolError(f"No casing {i + 1} (the machine has {len(cas_all)})")
+    c = cas_all[i]
+    keep = ("model", "load_n", "unit_load_mpa", "eccentricity", "h_min_m", "babbitt_temperature_est_c", "babbitt_75_75_c", "babbitt_peak_c",
+            "babbitt_pad", "power_loss_kw", "oil_flow_l_min", "oil_flow_required_l_min", "oil_out_c", "reynolds_number", "viscosity_pa_s",
+            "kxx", "kxy", "kyx", "kyy", "cxx", "cxy", "cyx", "cyy", "converged")
+    journal = []
+    for name, b in (c.get("bearing_rated") or {}).items():
+        row = {"bearing": name, **{k: _num(b.get(k)) for k in keep if k in b}}
+        if "h_min_m" in row and row["h_min_m"] is not None:
+            row["h_min_um"] = _num(b["h_min_m"] * 1e6)
+            row.pop("h_min_m")
+        if a.get("pads") and b.get("pads"):
+            row["pads"] = [{k: _num(v) for k, v in p.items() if not k.startswith(("k_", "c_"))} for p in b["pads"]]
+        journal.append(row)
+    th = (c.get("thrust") or {}).get("film") or {}
+    thrust = None
+    if th:
+        tk = ("load_kn", "capacity_kn", "load_fraction", "governs", "h_min_um", "babbitt_75_75_c", "babbitt_peak_c", "loss_kw", "unit_load_mpa")
+        thrust = {"geometry": {k: _num(v) for k, v in th["geometry"].items() if not isinstance(v, dict)}, "sources": th["geometry"].get("sources"),
+                  "limits": th.get("limits"), "active": {k: _num(th["active"].get(k)) for k in tk},
+                  "reverse": {k: _num(th["reverse"].get(k)) for k in tk},
+                  **{k: _num(th.get(k)) for k in ("loss_kw", "oil_flow_lpm", "oil_out_c")}}
+    sup = (c.get("lateral") or {}).get("supports") or {}
+    return {**_results_note(doc), "casing": i + 1, "journal": journal, "thrust": thrust,
+            "supports": {k: _num(v) for k, v in sup.items()} if sup else None,
+            "oil_interface": [{k: _num(v) for k, v in x.items()} for x in r.get("bearing_oil") or [] if x.get("casing", i) == i],
+            "units": {"load_n": "N", "unit_load_mpa": "MPa", "h_min_um": "µm", "babbitt": "°C", "loss_kw": "kW", "oil_flow": "L/min",
+                      "k": "N/m", "c": "N·s/m", "load_kn": "kN", "supports.k_n_m": "N/m", "supports.m_kg": "kg"},
+            "next": "get_checklist (category Bearings), get_calculation_steps (module bearings)"}
+
+
 def browse(r: Any, toks: list, a: dict) -> dict:
     """The value at a path of a result, short and paged, with the units of its keys."""
     v, real = resolve(r, toks)
@@ -1242,7 +1279,7 @@ HANDLERS = {
     "project_summary": project_summary, "list_input_groups": list_input_groups, "get_inputs": get_inputs, "set_inputs": set_inputs,
     "list_examples": list_examples, "get_theory": get_theory, "run": run, "get_results_summary": get_results_summary,
     "get_checklist": get_checklist, "list_calculations": list_calculations, "get_calculation_steps": get_calculation_steps,
-    "get_results": get_results, "what_if": what_if, "list_cases": list_cases, "get_case": get_case, "add_case": add_case,
+    "get_results": get_results, "get_bearings": get_bearings, "what_if": what_if, "list_cases": list_cases, "get_case": get_case, "add_case": add_case,
     "set_case": set_case, "delete_case": delete_case, "set_vendor_data": set_vendor_data, "get_construction": get_construction,
     "set_construction": set_construction, "compare_with_vendor": compare_with_vendor, "set_scope": set_scope,
     "new_project": new_project, "open_project": open_project, "save_project": save_project, "save_project_as": save_project_as,

@@ -46,5 +46,5 @@ The first forward mode is solved with the bearings alone ($\delta_b$), then with
 
 ## Limits
 - Seal coefficients are screening estimates; vendor seal data should replace them for design.
-- Supports are rigid unless a support stiffness is entered; casing and foundation modes are not modelled.
+- Each bearing support (pedestal) is a mass-spring-damper in series with the oil film, reduced at the running speed: stated, or estimated as $k_s = 0.05\,E\,D_j$ with the housing ring around the bearing as its mass, or rigid when chosen; casing and foundation modes are not modelled. Impeller masses and inertias are stated (impeller data, rotor mass table) or estimated from the impeller geometry; the Rotor & bearings tab shows which.
 - The region A/B boundary is an approximation of the screening chart.

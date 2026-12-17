@@ -58,6 +58,9 @@ def _steps(rec, rows, impellers, stages, d, m_dot, total, th, fa, T, d_cpl, ctyp
              {"F_r": (th["residual_n"], "N"), "F_{sw}": (th["design_swing_n"], "N"), "F_a": (fa[1], "N")}, load / 1e3, "kN", "F_L", ui="Bearing load / rating")
     if rating_n:
         rec.step("Thrust bearing rating", "F_R = F_{R,user}", {}, rating / 1e3, "kN", "F_R", note="Set by the user")
+    elif th.get("_film_cap"):
+        rec.step("Thrust bearing rating", r"F_R = W_{cap}", {}, rating / 1e3, "kN", "F_R",
+                 note="Load capacity of the active face from the film analysis (minimum film / babbitt temperature limit)")
     else:
         rec.step("Thrust bearing rating", r"F_R = A_p \cdot 4.8\ \mathrm{MPa}", {"A_p": (th["pad_area_m2"], "m²")}, rating / 1e3, "kN", "F_R",
                  note="Pad area sized for the design load at half the rating")
@@ -69,13 +72,22 @@ def _steps(rec, rows, impellers, stages, d, m_dot, total, th, fa, T, d_cpl, ctyp
 
 
 def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], speeds: dict, m_dot: float,
-                    coupling_type: str = "disc", rating_n: float | None = None) -> dict:
+                    coupling_type: str = "disc", rating_n: float | None = None, design=None, criteria=None) -> dict:
+    """Thrust balance and thrust-bearing checks. With the bearing design and criteria (0.7.10) the tilting-pad thrust bearing is
+    analysed (bearings.thrust_film): film, pad temperatures, load capacity of both faces, loss and oil flow; the capacity of the
+    active face is the rating the load is checked against."""
     rec = record("mechanical.thrust", "Axial thrust: impellers, balance piston, coupling friction, thrust bearing",
                  [rotor["thrust"], coupling_type],
                  assumptions=["Impeller thrust: stage pressure rise on the eye-seal annulus plus inlet momentum",
                               "Gear coupling locks under torque: friction thrust mu 0.15-0.30; disc/diaphragm couplings ~0",
-                              "Thrust-bearing rating = pad area x allowable unit load"],
-                 references=["Hanlon, Compressor Handbook (2001) ch. 3, thrust balance and couplings", "API 617 8th ed., thrust bearings"])
+                              "Thrust-bearing rating = load capacity of the active face from the tilting-pad film analysis (minimum film or "
+                              "75/75 babbitt temperature limit), else pad area x twice the allowable unit load",
+                              "Thrust pads pitch about their pivot line (roll not modelled); laminar adiabatic film, hot-oil carry-over as the journal "
+                              "pads; the two faces share the axial float",
+                              "Reverse (surge / start-up) load: the swing allowance plus the coupling friction against the residual thrust"],
+                 references=["Hanlon, Compressor Handbook (2001) ch. 3, thrust balance and couplings", "API 617 8th ed., thrust bearings",
+                             "Khonsari & Booser, Applied Tribology, 3rd ed. (2017): tilting-pad thrust film and temperature",
+                             "API 670 5th ed.: thrust pad temperature sensors at the 75/75 location"])
     d = rotor["shaft_diameter_impellers_m"]
     rows, total = [], 0.0
     for imp, st in zip(impellers, stages):
@@ -90,13 +102,40 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
     fa = coupling_friction_thrust(T, 1.6 * d_cpl) if coupling_type == "gear" else (0.0, 0.0)
     th = rotor["thrust"]
     residual = th["residual_n"]
-    rating = rating_n or th["pad_area_m2"] * 2.4e6 * 2  # pad area sized for the design load at 50 %
     load = abs(residual) + th["design_swing_n"] + fa[1]
+    reverse = max(th["design_swing_n"] + fa[1] - abs(residual), 0.0)
+    film = None
+    if design is not None and criteria is not None:
+        from compsuite.bearings.thrust_film import thrust_bearing
+        film = thrust_bearing(th, rotor["journal_diameter_m"], design, criteria, speeds["mcs_rpm"] * math.pi / 30, load, reverse)
+    cap = film["active"]["capacity_kn"] * 1e3 if film and film["active"]["capacity_kn"] and math.isfinite(film["active"]["capacity_kn"]) else None
+    rating = rating_n or cap or th["pad_area_m2"] * 2.4e6 * 2  # user rating, else the film capacity, else pad area at twice 2.4 MPa
+    frac = criteria.thrust_load_fraction_max if criteria is not None else 0.5
     collar_speed = math.pi * th["collar_diameter_m"] * speeds["mcs_rpm"] / 60
-    checks = [{"check": "Thrust bearing load / rating", "criterion": "<= 0.50", "value": load / rating, "status": "pass" if load / rating <= 0.5 else "fail"},
+    checks = [{"check": "Thrust bearing load / rating", "criterion": f"<= {frac:.2f}", "value": load / rating, "status": "pass" if load / rating <= frac else "fail",
+               "reference": "API 617 8th ed. bearings clause: thrust bearing at most 50 % of the ultimate load rating"},
               {"check": "Thrust collar peripheral speed", "criterion": "<= 190 m/s", "value": collar_speed,
                "status": "pass" if collar_speed <= 190 else "fail"}]
-    _steps(rec, rows, impellers, stages, d, m_dot, total, th, fa, T, d_cpl, coupling_type, load, rating, rating_n, collar_speed, speeds["mcs_rpm"])
+    if film:
+        a, r = film["active"], film["reverse"]
+        lim = film["limits"]
+        if a.get("h_min_um") is not None:
+            checks.append({"check": "Thrust minimum film (active face)", "criterion": f">= {lim['min_film_um']:g} um", "value": a["h_min_um"],
+                           "status": "pass" if a["h_min_um"] >= lim["min_film_um"] else "fail", "reference": "Khonsari & Booser (thrust film limits) / vendor practice"})
+            checks.append({"check": "Thrust pad babbitt temperature 75/75 (active face)", "criterion": f"<= {lim['babbitt_c']:g} degC",
+                           "value": a["babbitt_75_75_c"], "status": "pass" if a["babbitt_75_75_c"] <= lim["babbitt_c"] else "fail",
+                           "reference": "API 670 5th ed. (RTD at 75/75) / API 617 8th ed. bearing temperature"})
+        if r["load_kn"] > 0 and r.get("load_fraction") is not None:
+            checks.append({"check": "Reverse thrust load / capacity (inactive face)", "criterion": f"<= {frac:.2f}", "value": r["load_fraction"],
+                           "status": "pass" if r["load_fraction"] <= frac else "fail",
+                           "reference": "API 617 8th ed. bearings clause: thrust bearing rated for both directions"})
+    _steps(rec, rows, impellers, stages, d, m_dot, total, th | {"_film_cap": bool(cap and not rating_n)}, fa, T, d_cpl, coupling_type, load, rating, rating_n,
+           collar_speed, speeds["mcs_rpm"])
+    if film:
+        rec.step("Reverse thrust load", r"F_{rev} = \max(F_{sw} + F_{a,max} - |F_r|,\ 0)", {"F_{sw}": (th["design_swing_n"], "N"), "F_{a,max}": (fa[1], "N"),
+                 "F_r": (residual, "N")}, reverse / 1e3, "kN", "F_{rev}", note="Surge / start-up: the swing allowance acting against the residual thrust "
+                 "loads the inactive face", ui="Reverse load kN")
+        film.pop("_doc")(rec)
     for c in checks:
         if c["status"] == "fail":
             rec.warn(f"{c['check']}: {c['value']:.2f} ({c['criterion']})")
@@ -104,4 +143,5 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
             "balance_piston_kn": th["balance_piston_n"] / 1e3, "residual_kn": residual / 1e3, "swing_kn": th["design_swing_n"] / 1e3,
             "coupling_type": coupling_type, "coupling_friction_kn": [fa[0] / 1e3, fa[1] / 1e3], "bearing_load_kn": load / 1e3,
             "bearing_rating_kn": rating / 1e3, "load_ratio": load / rating, "collar_speed_m_s": collar_speed,
-            "max_diaphragm_dp_bar": max(r["diaphragm_dp_bar"] for r in rows), "checks": checks, "trace": rec}
+            "max_diaphragm_dp_bar": max(r["diaphragm_dp_bar"] for r in rows), "checks": checks, "trace": rec,
+            "reverse_load_kn": reverse / 1e3, "film": film, **({"loss_kw": film["loss_kw"], "oil_flow_lpm": film["oil_flow_lpm"], "oil_out_c": film["oil_out_c"]} if film else {})}

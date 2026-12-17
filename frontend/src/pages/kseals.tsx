@@ -10,7 +10,7 @@ import { CheckBar, ChartFrame, EmptyState, Field, Fold, foldMeta, InputsPanel, K
 import { SchemaFields } from "../kit/schema";
 import { show } from "../kit/units";
 import { TargetFields } from "./kbasis";
-import { HowTab } from "./kc2";
+import { HowTab, pc, vline } from "./kc2";
 
 export type Seal = {
   id: string; name: string; type: string; part?: string; d?: number; teeth?: number; cDesign?: number; cMin?: number; cCold?: number;
@@ -18,6 +18,10 @@ export type Seal = {
   leakText?: string; temp?: number;
 };
 
+/** 0.7.10 seal types (SealDesign.balance_piston_seal / interstage_seal / labyrinth_type). */
+const STYPE: Record<string, string> = { labyrinth: "Labyrinth", hole_pattern: "Hole-pattern damper seal", honeycomb: "Honeycomb damper seal", pocket_damper: "Pocket damper seal" };
+const LABY: Record<string, string> = { teeth_on_stator: "stator teeth", teeth_on_rotor: "rotor teeth", abradable: "abradable stator" };
+const ROLE: Record<string, string> = { separate_piston: "separate piston at the rotor end", centre_drum: "centre drum (division wall)" };
 const END: Record<string, string> = { dry_gas_tandem: "Tandem dry gas seal", dry_gas_double: "Double dry gas seal", oil_film: "Oil film seal", labyrinth: "Labyrinth" };
 
 /** Every seal of the casing: the seal module's numbers joined with the geometry model's clearance rows (by part name). */
@@ -35,9 +39,11 @@ export function sealList(r: Json, k: Json): Seal[] {
   const out: Seal[] = [];
   const add = (s: Omit<Seal, "id">) => out.push({ ...s, id: `S${out.length + 1}` });
   const geo = (loc: string) => { const g = row(loc); return g ? { cDesign: g.design_mm, cMin: g.minimum_mm, cCold: g.cold_mm, status: g.status, part: part(loc), d: g.diameter_mm } : { part: part(loc) }; };
+  const lt = LABY[se.seal_types?.labyrinth ?? "teeth_on_stator"] ?? "stator teeth";
+  const typeOf = (t: string | undefined, fallback: string) => (!t || t === "labyrinth" ? fallback : STYPE[t] ?? t);
   se.labyrinths.forEach((l: Json) => {
     const n = l.stage;
-    add({ name: `Eye seal ${n}`, type: "Labyrinth, stator teeth", teeth: l.teeth, d: l.eye_diameter_mm, cDesign: l.eye_clearance_mm, ...geo(`Eye labyrinth ${n}`),
+    add({ name: `Eye seal ${n}`, type: `Labyrinth, ${lt}`, teeth: l.teeth, d: l.eye_diameter_mm, cDesign: l.eye_clearance_mm, ...geo(`Eye labyrinth ${n}`),
       pUp: l.eye_p_up_bara, pDown: l.eye_p_down_bara, leak: l.eye_leakage_kg_s, share: 100 * l.eye_leakage_kg_s / m,
       goes: l.eye_reversed ? "Eye into the cover cavity (reversed)" : "Recirculates in the stage", path: "eye", temp: l.gas_temperature_c });
   });
@@ -45,19 +51,19 @@ export function sealList(r: Json, k: Json): Seal[] {
   // overhung or integrally geared wheels. Its gas usually runs from the next eye back into the disc cavity (reversed).
   se.labyrinths.filter((l: Json) => l.interstage_leakage_kg_s != null).forEach((l: Json) => {
     const n = l.stage;
-    add({ name: `Interstage ${n}`, type: "Shaft labyrinth", teeth: l.teeth, d: l.interstage_diameter_mm, cDesign: l.interstage_clearance_mm, ...geo(`Interstage labyrinth ${n}`),
+    add({ name: `Interstage ${n}`, type: typeOf(l.interstage_seal_type, `Shaft labyrinth, ${lt}`), teeth: l.teeth, d: l.interstage_diameter_mm, cDesign: l.interstage_clearance_mm, ...geo(`Interstage labyrinth ${n}`),
       pUp: l.interstage_p_up_bara, pDown: l.interstage_p_down_bara, leak: l.interstage_leakage_kg_s, share: 100 * l.interstage_leakage_kg_s / m,
       goes: l.interstage_reversed ? `From eye ${l.next_stage} round diffuser ${n} (reversed)` : `Bypasses the stator of stage ${n}`, path: "inter",
       temp: l.interstage_reversed ? undefined : l.gas_temperature_c });
   });
   (se.section_seals ?? []).forEach((x: Json) => {
-    add({ name: x.name, type: x.geometry_name ? "Labyrinth, between sections" : "Labyrinth, between sections (not drawn in the geometry model)", teeth: x.teeth, d: x.diameter_mm,
+    add({ name: x.name, type: typeOf(x.seal_type, "Labyrinth, between sections") + (x.role === "centre_drum" ? " · balance piston (centre drum)" : "") + (x.geometry_name ? "" : " (not drawn in the geometry model)"), teeth: x.teeth, d: x.diameter_mm,
       cDesign: x.clearance_mm, ...(x.geometry_name ? geo(x.geometry_name) : {}), pUp: x.p_up_bara, pDown: x.p_down_bara, leak: x.leakage_kg_s, share: x.leakage_pct,
       goes: x.goes, path: "sec", temp: x.gas_temperature_c });
   });
   const bp = se.balance_piston;
   if (bp.present !== false)
-    add({ name: "Balance piston", type: `Labyrinth, ${bp.teeth ?? ""} teeth`.replace(", teeth", ""), teeth: bp.teeth, d: bp.diameter_mm, cDesign: bp.clearance_mm, ...geo("Balance piston labyrinth"),
+    add({ name: "Balance piston", type: typeOf(bp.seal_type, `Labyrinth, ${bp.teeth ?? ""} teeth`.replace(", teeth", "")), teeth: bp.teeth, d: bp.diameter_mm, cDesign: bp.clearance_mm, ...geo("Balance piston labyrinth"),
       pUp: bp.p_up_bara, pDown: bp.p_down_bara, leak: bp.mass_flow_kg_s, share: bp.leakage_pct, goes: "Back to suction", path: "bp", temp: bp.gas_temperature_c });
   const e = se.end_seals ?? {};
   // End seals as the geometry model has them: DE and NDE between bearings, DE only overhung, left / right on a pinion.
@@ -129,6 +135,7 @@ export function SealsPage(c: Ctx) {
   const [tab, setTab] = usePageTab("seals", tabs);
   const seals = useMemo(() => (r && k?.seals ? sealList(r, k) : []), [r, k]);
   const [sel, setSel] = useState("S1");
+  const [coefSeal, setCoefSeal] = useState(0);
   const s = seals.find((x) => x.id === sel) ?? seals[0];
   const geoChecks: Json[] = seals.filter((x) => x.status).map((x) => ({ category: "Seals", check: `Clearance ${x.id} ${x.name}`, module: "geometry.fit",
     criterion: `design ${fmt(x.cDesign, 3)} mm, ≥ ${fmt(x.cMin, 3)} mm`, value: `${fmt(x.cCold, 3)} mm`, status: x.status, reference: "Geometry model, rotor–stator fit (0.7.1)", sealId: x.id }));
@@ -158,7 +165,7 @@ export function SealsPage(c: Ctx) {
   const clrTable = <ResultTable testid="seal-clearances" title="Clearances" sub={`${casings[c.casing]?.label ?? "Casing 1"} · eye, interstage, balance piston, shaft ends · cold, assembled`}
     rows={seals} cols={cols} mark={sealMark} sel={(x) => x.id === s?.id} onRow={(x) => setSel(x.id)} csvName="seal_clearances"
     foot={<><span>c measured on the geometry model (distance stator – rotor land); c min = half the design rule (labyrinths) or half the design value.</span>
-      <span>Leakage by Martin with Hodkinson carry-over, flow coefficient 0.71; ṁ = {show(m, "kg/s", sys, 2).join(" ")}.</span></>} />;
+      <span>Labyrinth leakage tooth by tooth (Neumann carry-over, Chaplygin contraction, last tooth may choke); damper seals by an isothermal bulk-flow model; cavity pressures with through-flow core rotation; ṁ = {show(m, "kg/s", sys, 2).join(" ")}.</span></>} />;
 
   const paths = [
     { n: "Eye seals", ids: seals.filter((x) => x.path === "eye"), goes: "Recirculates in the stage" },
@@ -202,6 +209,18 @@ export function SealsPage(c: Ctx) {
           only={["labyrinth_teeth", "labyrinth_clearance_mm", "labyrinth_pitch_mm", "labyrinth_tooth_height_mm", "labyrinth_clearance_tolerance_mm", "balance_piston_teeth",
             "pre_swirl_ratio", "swirl_brakes", "balance_piston_swirl_brake"]} />
       </Fold>
+      <Fold id="stype" title="Seal types and damper seals" help="k-seal" meta={<span>{STYPE[sd.balance_piston_seal ?? "labyrinth"]} piston</span>}>
+        <SchemaFields schema={c.schema} def="SealDesign" value={sd} onChange={setSd}
+          only={["labyrinth_type", "balance_piston_seal", "interstage_seal", "balance_piston_role"]} />
+        {(sd.balance_piston_seal && sd.balance_piston_seal !== "labyrinth") || (sd.interstage_seal && sd.interstage_seal !== "labyrinth") ? <>
+          <div className="kfsub">Damper seal geometry</div>
+          <SchemaFields schema={c.schema} def="SealDesign" value={sd} onChange={setSd}
+            only={sd.balance_piston_seal === "pocket_damper" ? ["damper_clearance_mm", "damper_length_mm", "pocket_count", "pocket_clearance_ratio", "pocket_depth_mm",
+              ...(sd.interstage_seal !== "labyrinth" ? ["damper_cell_depth_mm", "damper_hole_area_ratio", "damper_taper_ratio"] : [])]
+              : ["damper_clearance_mm", "damper_length_mm", "damper_cell_depth_mm", "damper_hole_area_ratio", "damper_taper_ratio"]} /></> : null}
+        <Field label="Vendor's balance piston is" value={ROLE[se.piston_role] ?? se.piston_role ?? "–"} kind="text" calc wide
+          hint={sd.balance_piston_role === "auto" || !sd.balance_piston_role ? "auto: back-to-back → centre drum, in-line → separate piston" : "set in the construction"} />
+      </Fold>
       <Fold id="dgs" title="Dry gas seals" open={false} meta={<span>{END[sd.shaft_end_seal] ?? sd.shaft_end_seal}</span>}>
         <SchemaFields schema={c.schema} def="SealDesign" value={sd} onChange={setSd}
           only={["shaft_end_seal", "seal_vent_pressure_bara", "dgs_reference_leakage_nm3_h", "dgs_reference_pressure_bara", "seal_gas_superheat_margin_c"]} />
@@ -231,21 +250,54 @@ export function SealsPage(c: Ctx) {
         <div className="ksec" data-testid="seal-section"><Section r={r} seals={seals} sel={s?.id ?? ""} onSel={setSel} /></div></Panel></Keep>
       <div className="krow" style={{ flex: "none" }}><div style={{ display: "flex", flexDirection: "column", gap: 12, flex: "0 1 46%" }}>{kpis}</div>{leakPanel}</div>
     </>} />;
-    if (tab === "leak") return <div className="kscroll"><Keep>{kpis}</Keep><Keep>{leakPanel}</Keep>
+    const vp = se.vendor_piston;
+    const vendorPanel = vp ? <Keep><ResultTable testid="seal-vendor-piston" title="Balance piston as the datasheet states it" sub={`seals.balance_piston_role = ${sd.balance_piston_role ?? "auto"} → ${ROLE[vp.role] ?? vp.role}`}
+      rows={[vp]} cols={[{ key: "s", label: "Seal compared", get: (x) => x.seal, text: true }, { key: "m", label: "ṁ", sym: "normal", get: (x) => x.kg_s * 3600, unit: "kg/h", nd: 0 },
+        { key: "m2", label: "ṁ", sym: "2× clearance", get: (x) => (x.kg_s_2x != null ? x.kg_s_2x * 3600 : "–"), unit: "kg/h", nd: 0 }]}
+      foot={<span>A back-to-back rotor's "balance piston" is read by default as the centre drum (division wall): the stated piston clearance goes to that seal, and its flow is compared with the stated leakage. Set the role to "separate piston" to read it as the seal at the rotor end.</span>} /></Keep> : null;
+    if (tab === "leak") return <div className="kscroll"><Keep>{kpis}</Keep><Keep>{leakPanel}</Keep>{vendorPanel}
       <Keep><ResultTable title="Leakage per stage" sub="Eye and interstage labyrinths" rows={se.labyrinths} cols={[
         { key: "s", label: "Stage", get: (l) => String(l.stage), text: true }, { key: "ed", label: "Eye seal", sym: "D", get: (l) => l.eye_diameter_mm, unit: "mm", nd: 1 },
         { key: "ec", label: "Eye", sym: "c", get: (l) => l.eye_clearance_mm, unit: "mm", nd: 3, calc: "Clearance mm" }, { key: "el", label: "Eye leakage", get: (l) => l.eye_leakage_kg_s, unit: "kg/s", nd: 3 },
         { key: "ep", label: "Eye", get: (l) => l.eye_leakage_pct, unit: "%", nd: 2, calc: "Eye leak %" }, { key: "id", label: "Interstage", sym: "D", get: (l) => l.interstage_diameter_mm, unit: "mm", nd: 1 },
         { key: "ic", label: "Interstage", sym: "c", get: (l) => l.interstage_clearance_mm, unit: "mm", nd: 3 }, { key: "il", label: "Interstage leakage", get: (l) => l.interstage_leakage_kg_s, unit: "kg/s", nd: 3, calc: "Interstage kg/s" },
-        { key: "ip", label: "Interstage", get: (l) => l.interstage_leakage_pct, unit: "%", nd: 2 }]}
-        foot={<span>Side cavities turn at K = {fmt(lk?.core_rotation ?? 0.5, 2)} ω: pressure falls inward from the impeller-exit static pressure. Eye seal: cover cavity at the seal radius to the eye static pressure.
+        { key: "ip", label: "Interstage", get: (l) => l.interstage_leakage_pct, unit: "%", nd: 2 },
+        { key: "ke", label: "Core", sym: "K eye", get: (l) => l.core_rotation_eye ?? "–", unit: "-", nd: 3 }, { key: "kb", label: "Core", sym: "K back", get: (l) => l.core_rotation_back ?? "–", unit: "-", nd: 3 }]}
+        foot={<span>Side cavities turn at K ω, K from the through-flow ({lk?.core_rotation_basis ?? "fixed"}; K = {fmt(lk?.core_rotation ?? 0.5, 3)} without flow, more with inward leakage): pressure falls inward from the impeller-exit static pressure. Eye seal: cover cavity at the seal radius to the eye static pressure.
           Interstage: disc cavity at the hub land to the next eye{lk?.reversed?.length ? ` — reversed (next eye higher) at ${lk.reversed.join(", ")}` : ""}. The last impeller of a section has no interstage seal.</span>} /></Keep>
       <Keep><ChartFrame title="Leakage by stage" sub="Share of the compressor mass flow" height={260}
         legend={[{ label: "Eye seal", color: "#0072B2", kind: "point" }, { label: "Interstage", color: "#D55E00", kind: "point" }]}
         data={[{ x: se.labyrinths.map((l: Json) => l.stage), y: se.labyrinths.map((l: Json) => l.eye_leakage_pct), name: "Eye seal", mode: "lines+markers", line: { color: "#0072B2" } },
           { x: se.labyrinths.map((l: Json) => l.stage), y: se.labyrinths.map((l: Json) => l.interstage_leakage_pct), name: "Interstage", mode: "lines+markers", line: { color: "#D55E00" } }]}
         layout={{ xaxis: { title: "Stage [–]" }, yaxis: { title: "Leakage share [% of ṁ]" } }} /></Keep></div>;
+    const coefs: Json[] = se.coefficients ?? [];
+    const cs = coefs[Math.min(coefSeal, Math.max(0, coefs.length - 1))];
+    const crows: Json[] = cs?.rows ?? [];
+    const negK = crows.filter((q) => q.K < 0);
+    const coefPanel = cs ? <>
+      <Keep><ChartFrame testid="seal-coef-chart" title={`Stiffness and damping against whirl frequency · ${cs.label}`}
+        sub={`${STYPE[cs.seal_type] ?? cs.seal_type} · rated speed ${fmt(cs.running_hz, 1)} Hz · nominal clearance${negK.length ? ` · NEGATIVE direct stiffness below ${fmt(Math.max(...negK.map((q) => q.f_hz)), 0)} Hz` : ""}`}
+        height={300} tools={coefs.length > 1 ? <Seg value={String(coefs.indexOf(cs))} items={coefs.map((q, i) => [String(i), q.label] as [string, string])} onChange={(v) => setCoefSeal(Number(v))} label="Seal" /> : undefined}
+        legend={[{ label: "K direct stiffness", color: pc(0) }, { label: "k cross-coupled", color: pc(1), kind: "dash" }, { label: "C direct damping (right)", color: pc(2) },
+          { label: "C_eff = C − k/Ω (right)", color: pc(3), kind: "dash" }]}
+        data={[{ x: crows.map((q) => q.f_hz), y: crows.map((q) => q.K / 1e6), name: "K", mode: "lines+markers", line: { color: pc(0) } },
+          { x: crows.map((q) => q.f_hz), y: crows.map((q) => q.k / 1e6), name: "k", mode: "lines", line: { color: pc(1), dash: "dash" } },
+          { x: crows.map((q) => q.f_hz), y: crows.map((q) => q.C / 1e3), name: "C (right axis)", mode: "lines+markers", yaxis: "y2", line: { color: pc(2) } },
+          { x: crows.map((q) => q.f_hz), y: crows.map((q) => q.C_eff / 1e3), name: "C_eff (right axis)", mode: "lines", yaxis: "y2", line: { color: pc(3), dash: "dash" } }]}
+        layout={{ xaxis: { title: "Whirl frequency f [Hz]" }, yaxis: { title: "Stiffness K, k [MN/m]", zeroline: true }, yaxis2: { overlaying: "y", side: "right", title: "Damping C, C_eff [kN·s/m]" },
+          shapes: [vline(cs.running_hz)] }} /></Keep>
+      <Keep><ResultTable testid="seal-coef-table" title={`Coefficients · ${cs.label}`} sub="Forward whirl Ω = ratio × running speed" rows={crows} csvName="seal_coefficients"
+        mark={(q) => (q.K < 0 ? "att" : undefined)} cols={[
+          { key: "r", label: "Ω/ω", get: (q) => q.ratio, unit: "-", nd: 2 }, { key: "f", label: "f", get: (q) => q.f_hz, unit: "Hz", nd: 1 },
+          { key: "K", label: "K", get: (q) => q.K / 1e6, unit: "MN/m", nd: 3 }, { key: "k", label: "k", get: (q) => q.k / 1e6, unit: "MN/m", nd: 3 },
+          { key: "C", label: "C", get: (q) => q.C / 1e3, unit: "kN·s/m", nd: 3 }, { key: "c", label: "c", get: (q) => q.c / 1e3, unit: "kN·s/m", nd: 3 },
+          { key: "ce", label: "C", sym: "eff", get: (q) => q.C_eff / 1e3, unit: "kN·s/m", nd: 3 }]}
+        foot={<span>{cs.seal_type === "labyrinth" ? "Labyrinth: one-control-volume bulk flow per cavity (Childs & Scharrer), frequency-independent K, k, C."
+          : cs.seal_type === "pocket_damper" ? "Pocket damper seal: partitioned pockets, gas stored isothermally in each pocket; damping from the diverging blade clearances, cross-coupling neglected."
+            : "Hole-pattern / honeycomb: isothermal bulk flow with the cell volume added to the continuity equation (Kleynhans & Childs; Ha & Childs), Hirs friction; K and C depend on the whirl frequency, and K can be negative at low frequency."}
+          {" "}The Level II stability on Lateral evaluates these at the first forward mode's frequency.</span>} /></Keep></> : null;
     if (tab === "rd") return <div className="kscroll">
+      {coefPanel}
       <Keep><ResultTable title="Aerodynamic cross-coupling per stage" sub="Modified Wachel, Bc = 3 (API 617 Level I)" rows={se.labyrinths} cols={[
         { key: "s", label: "Stage", get: (l) => String(l.stage), text: true }, { key: "q", label: "Cross-coupled stiffness", sym: "q", get: (l) => l.wachel_q_n_m / 1e6, unit: "MN/m", nd: 3, calc: "Wachel q MN/m" }]}
         foot={<span>Total Qa = Σq + user seal cross-coupling ({fmt(sd.seal_cross_coupling_n_m / 1e6, 2)} MN/m) = {fmt(se.total_wachel_q_n_m / 1e6, 2)} MN/m; it feeds the Level I stability on Lateral.</span>} /></Keep>

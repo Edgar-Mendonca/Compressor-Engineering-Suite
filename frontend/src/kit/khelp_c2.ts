@@ -20,7 +20,7 @@ export const C2_HELP: Record<string, Topic> = {
     how: ["Train inputs are on the left; vendor station tables can be entered in the project file (train section).", "The short-circuit torque terms are edited on the Train model tab."] },
   "c2-dynamics": { t: "Transients (dynamics & anti-surge)", what: "Time-domain simulation of the compressor system: ESD and driver trip, anti-surge control, blocked discharge, start-up, normal stop and settle-out. The P&ID is built from the design.",
     how: ["Pick a study and press Run study (a few seconds); Play animates the P&ID, the map and the trends.", "Edit the P&ID, the driver and the events on the Model & events tab; Reset P&ID rebuilds it from the design."] },
-  "c2-aux": { t: "Lube oil & piping", what: "Oil flow from the bearing losses, pump, cooler and reservoir sizing (API 614 considerations); suction and discharge line sizing, compressible pressure drop, recycle valve (IEC 60534) and flow meter (ISO 5167); system curve." },
+  "c2-aux": { t: "Lube oil & piping", what: "API 614 lube oil console (tab Lube oil system): oil flow and heat of every consumer (bearings, gearbox, driver, gear couplings, seal oil), pumps, relief and control valves, twin coolers and filters, reservoir and heater, coast-down with the rundown tank or accumulator, alarm and trip set points, schematic; suction and discharge line sizing, compressible pressure drop, recycle valve (IEC 60534) and flow meter (ISO 5167); system curve." },
   // ---------------------------------------------------------------- panels
   "c2-ma-crit": { t: "Corrosion acceptance criteria", what: "The maximum corrosion rate and total loss over the design life per component class; impellers by blade thickness.",
     how: ["Each component's corrosion rate and loss over life are checked against its class; above them the component fails."] },
@@ -51,7 +51,7 @@ export const C2_HELP: Record<string, Topic> = {
   "c2-dyn-item": { t: "Selected item", what: "The vessel, valve, compressor or controller picked on the P&ID, with its parameters. Valve flow coefficient Cv is in US units; openings in %." },
   "c2-dyn-driver": { t: "Driver and train", what: "Driver type, rated power, train inertia, speed set-point and ramp, the speed controller and the torque limit." },
   "c2-dyn-events": { t: "Events", what: "Timed actions of the study: driver trip, valve opening (0–1, overrides its controller), release to the controller, controller on / off and the speed set-point (fraction of rated)." },
-  "c2-aux-lube": { t: "Lube oil system", what: "Oil grade, supply temperature and pressure, temperature rise, cooler and reservoir settings (API 614 considerations)." },
+  "c2-aux-lube": { t: "Lube oil system", what: "API 614 console inputs: pump margin, type, drive and pressures; pressure budget (cooler, filter, TCV, piping); water or air cooler with fouling; filter rating and pressure drops; reservoir retention, working time, free surface, hold-up; cold start (lowest site temperature, start viscosity, heat-up time); coast-down supply (rundown tank, accumulator); gearbox, driver, coupling and seal oil consumers. Oil grade, supply temperature and rise are the bearing inputs." },
   "c2-aux-pipe": { t: "Process piping", what: "Suction and discharge line lengths, schedule and fittings, the recycle valve and the flow meter." },
 };
 
