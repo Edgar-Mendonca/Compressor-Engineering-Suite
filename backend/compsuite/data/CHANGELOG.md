@@ -3,6 +3,14 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.9 - 2026-12-17
+- **Impeller FEA on Datum Mesh**: Impeller FEA › Solver: CentriForge, Datum Mesh or Both; CentriForge builds the whole wheel as a Datum Mesh model (10-node tetrahedra, material at temperature, bore restraints, spin load, shrink fit, gas pressure) and runs Datum Mesh in the background with a progress bar
+- **Solver comparison** tab: 24 quantities side by side with stated tolerances, the model assumptions and load checks; acceptance shows both solvers and which one judges
+- **Without Datum Mesh**: our solver as before, Open in Datum Mesh saves the model to open by hand; Options › Datum Mesh solver sets the program path
+- **Our solver corrected**: the brick element was too stiff in bending (now with incompatible modes); fit pressure and bore growth averaged along the bore; rotating-disc hand check now within 1 %. Peak stresses move a few per cent, tip growth rises and the lowest mode drops about 7 %; no acceptance status changes
+- **CalculiX export**: sectors now joined into one body
+- **AI Link**: impeller_fea takes the solver choice and returns the comparison
+
 ## 0.7.8 - 2026-12-17
 - **AI Link**: your own AI assistant (Claude Desktop or Claude Code) works on the open project – Tools › AI Link: switch it on, Add to Claude Desktop (or the command line for Claude Code); "AI Link is on" in the status bar
 - **Every command has a tool** (56): read and set any input (checked like the pages, ranges reported), run by level, stage or case, results, checks, calculation steps, cases and case book, datasheet import with its review, construction data, vendor comparison, performance datasheet, impeller 3D FEA, shop tests, running test, PTC 10, transients, parametric and sensitivity studies and the optimiser, charts (edit and export), views, save, print to PDF, exports and the Datum hand-offs; the list is in docs/AI-TOOLS.md

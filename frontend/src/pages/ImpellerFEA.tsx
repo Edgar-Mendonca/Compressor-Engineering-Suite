@@ -4,7 +4,7 @@ import { Register } from "../components/Calc";
 import { MODULES } from "../modules";
 import { checksFor } from "./common";
 import { FeaExplorer, Viewer, type View } from "../components/Fea3D";
-import { safeName, saveBlob, saveFrom } from "../files";
+import { safeName, saveBlob, saveFrom, toast } from "../files";
 import { CheckBar, EmptyState, Field, Fold, foldMeta, InputsPanel, KitPage, KpiStrip, markOf, PageHeader, Panel, ResultTable, Seg, Skeleton, SplitLayout,
   usePageTab, type KItem } from "../kit/kit";
 import type { Ctx } from "./common";
@@ -26,6 +26,21 @@ const fz = (v: number, nd = 1) => nz(fmt(v, nd));
 const MODULE = MODULES.find((m) => m.id === "impfea")!;
 /** Results of solved impellers, kept while the app is open so a revisit does not solve again. */
 const CACHE = new Map<string, Json>();
+/** Datum Mesh results (0.7.9), kept like CACHE. */
+const MCACHE = new Map<string, Json>();
+type Solver = "centriforge" | "datum_mesh" | "both";
+const SOLVERS: [Solver, string][] = [["centriforge", "CentriForge"], ["datum_mesh", "Datum Mesh"], ["both", "Both"]];
+const SOLVER_NAME: Record<Solver, string> = { centriforge: "CentriForge", datum_mesh: "Datum Mesh", both: "both solvers" };
+/** The acceptance rows judged by the chosen solver (as mesh_link.with_solver on the server): Datum Mesh's value where it
+ * gives one (ours elsewhere), or both (a row passes only when every solver with a value passes it). */
+export function judged(rows: Json[], solver: Solver): Json[] {
+  return rows.map((a) => {
+    const sm = a.status_datum_mesh;
+    if (solver === "datum_mesh" && sm) return { ...a, status: sm, judged_by: "Datum Mesh" };
+    if (solver === "both" && sm) return { ...a, status: sm === "pass" && a.status_centriforge === "pass" ? "pass" : "fail", judged_by: "both" };
+    return { ...a, status: a.status_centriforge ?? a.status, judged_by: "CentriForge" };
+  });
+}
 const Note = ({ children }: { children: React.ReactNode }) => <p className="muted" style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45 }}>{children}</p>;
 
 /** Meridional projection of the FE nodes with the restraints and loads drawn on. */
@@ -67,10 +82,23 @@ export function ImpellerFEAPage(c: Ctx) {
   const [rows, setRows] = useState<Json[]>([]);
   const [prog, setProg] = useState<[number, number] | null>(null);
   const req = useRef(0);
+  // 0.7.9: Datum Mesh as a second solver (status of datum-mesh-cli, the chosen solver, its job and result)
+  const [ms, setMs] = useState<Json>(null);
+  const [solver, setSolver] = useState<Solver | null>(null);
+  const [mres, setMres] = useState<Json>(null);
+  const [mjob, setMjob] = useState<Json>(null);
+  const [merr, setMerr] = useState("");
+  const [opening, setOpening] = useState(false);
+  const mreq = useRef(0);
+  useEffect(() => { fetch("/api/datum/mesh").then((x) => (x.ok ? x.json() : null)).then(setMs).catch(() => setMs(null)); }, []);
+  const sol: Solver = solver ?? (ms?.available ? "both" : "centriforge");
+  const meshOn = sol !== "centriforge" && !!ms?.available;
   const checks = checksFor(c.results, MODULE.checks);
-  const acc: Json[] = r?.acceptance ?? [];
+  const mOk = !!mres?.available && meshOn;
+  const acc: Json[] = mOk ? judged(mres.acceptance, sol) : r?.acceptance ?? [];
   const fail = acc.filter((a) => a.status !== "pass").length;
   const tabs = [{ id: "results", label: "Results" }, { id: "model", label: "Model & validation" }, { id: "explorer", label: "Detailed explorer" },
+    { id: "solver", label: "Solver comparison", n: mOk ? (mres.agree ? "agree" : `${mres.n_rows - mres.n_agree} differ`) : "" },
     { id: "all", label: "All impellers", n: rows.length || "" }, { id: "data", label: "Data used" },
     { id: "checks", label: "Checks", n: r ? (fail ? `${fail} fail` : acc.length) : checks.length || "" }, { id: "how", label: "How it is calculated" }, { id: "export", label: "Export" }];
   const [tab, setTab] = usePageTab("impfea", tabs);
@@ -92,6 +120,39 @@ export function ImpellerFEAPage(c: Ctx) {
     try { const x = await post("/api/fea3d", body); CACHE.set(key, x); if (id === req.current) setR(x); }
     catch (e) { if (id === req.current) setErr((e as Error).message); }
     finally { if (id === req.current) setBusy(false); }
+  };
+  const runMesh = async () => {
+    const id = ++mreq.current;
+    const key = JSON.stringify(body);
+    const hit = MCACHE.get(key);
+    if (hit) { setMres(hit); setMerr(""); return; }
+    setMres(null); setMerr(""); setMjob({ state: "running", step: 0, steps: 0, message: "building the Datum Mesh models", elapsed: 0 });
+    try {
+      const { job } = await post("/api/fea3d/mesh", body);
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 1000));
+        if (id !== mreq.current) return;
+        const res = await fetch(`/api/fea3d/mesh/${job}`);
+        const g = await res.json();
+        if (!res.ok) throw new Error(g.detail ?? res.statusText);
+        if (id !== mreq.current) return;
+        if (g.state === "done") { MCACHE.set(key, g.result); setMres(g.result); break; }
+        if (g.state === "error") throw new Error(g.error);
+        setMjob(g);
+      }
+    } catch (e) { if (id === mreq.current) setMerr((e as Error).message); }
+    finally { if (id === mreq.current) setMjob(null); }
+  };
+  // Datum Mesh solves after ours, for the same impeller and options, when it is chosen and installed.
+  useEffect(() => { mreq.current++; setMres(null); setMjob(null); setMerr(""); if (r && meshOn) void runMesh(); }, [r, meshOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openMesh = async () => {
+    setOpening(true);
+    try {
+      const x = await post("/api/fea3d/mesh/open", body);
+      const file = String(x.path ?? "").split(/[\\/]/).pop();
+      toast(x.opened ? { text: "Opened in Datum Mesh", path: x.path } : { text: `Saved ${file} – open it in Datum Mesh`, path: x.path });
+    } catch (e) { toast({ text: `Datum Mesh: ${(e as Error).message}`, error: true }); }
+    finally { setOpening(false); }
   };
   // Solve on open (and after a new analysis or another impeller), so the page is never empty.
   useEffect(() => { setR(null); setRows([]); if (k) void run(); }, [c.results, c.casing, imp]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -115,6 +176,9 @@ export function ImpellerFEAPage(c: Ctx) {
     <Field label="Shrink fit" value={opts.interference_um_per_mm} unit="µm/mm" nd={2} hint="Per mm of bore · 0 = automatic" range={[0, 10]} onChange={(v) => setOpts({ ...opts, interference_um_per_mm: Number(v) })} />
     <Field label="Min radial interference" value={opts.min_radial_interference_mm} unit="mm" nd={3} hint="0 = vendor value or automatic" range={[0, 2]} onChange={(v) => setOpts({ ...opts, min_radial_interference_mm: Number(v) })} />
     <Field label="Diffuser vanes" value={opts.diffuser_vanes} kind="int" unit="-" hint="0 = vaneless" range={[0, 60]} onChange={(v) => setOpts({ ...opts, diffuser_vanes: Number(v) })} />
+    <Field label="Solver" value={sol} options={SOLVERS.map(([v, l]) => [v, v !== "centriforge" && !ms?.available ? `${l} (not installed)` : l] as [string, string])}
+      hint={ms?.available ? `Datum Mesh ${ms.version ?? ""}: acceptance judged by ${SOLVER_NAME[sol]}` : "Datum Mesh not found: CentriForge only"}
+      onChange={(v) => setSolver(v as Solver)} />
     <Field label="Starts per year" value={opts.starts_per_year} kind="int" unit="-" range={[0, 100000]} onChange={(v) => setOpts({ ...opts, starts_per_year: Number(v) })} />
     <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "8px 0 2px" }}>
       <button className="kbtn pri" disabled={busy || !!prog || !k} onClick={run} data-testid="fea-solve">{busy ? `SOLVING… ${secs} S` : "SOLVE 3D FEA"}</button>
@@ -161,6 +225,11 @@ export function ImpellerFEAPage(c: Ctx) {
         { label: "Contact length at MCS", value: s.contact_length_pct, unit: "%", nd: 0, state: st(s.contact_length_pct >= 50), sub: "limit ≥ 50 %" },
         { label: "Permanent bore growth", value: s.permanent_bore_growth_um, unit: "µm", nd: 1, sub: "after the 115 % overspeed test" },
         { label: "FE mass", value: s.fe_mass_kg, unit: "kg", nd: 2, sub: `impeller ${r.impeller}` }]} />
+      {meshOn && (mjob || mOk || merr) && <div style={{ margin: "6px 0" }}>{mbar}
+        {mOk && <Note><b>Datum Mesh:</b> {mres.agree ? `agrees with CentriForge on all ${mres.n_rows} compared quantities` : `${mres.n_rows - mres.n_agree} of ${mres.n_rows} compared quantities differ by more than the tolerance`};
+          peak σvm at MCS {fmt(mres.cases.datum_mesh["MCS mechanical (centrifugal, fit, gas)"].vm_max_mpa, 0)} MPa against {fmt(mres.cases.centriforge["MCS mechanical (centrifugal, fit, gas)"].vm_max_mpa, 0)} MPa
+          (mechanical loads) · <a href="#" onClick={(e) => { e.preventDefault(); setTab("solver"); }}>solver comparison</a></Note>}
+        {merr && <Note><span style={{ color: "var(--err-fg)" }}>Datum Mesh did not solve: {merr}</span></Note>}</div>}
       <Panel title="Results per load case" sub="Click a view to probe; drag to rotate"
         tools={<><Seg value={caseName} items={Object.keys(r.cases).map((q) => [q, q] as [string, string])} onChange={setCaseName} label="Load case" />
           <Seg value={field} items={[["von_mises_mpa", "von Mises"], ["hoop_mpa", "Hoop"]]} onChange={setField} label="Result" /></>}>
@@ -221,7 +290,7 @@ export function ImpellerFEAPage(c: Ctx) {
   </div>;
 
   const model = () => <div className="kscroll">
-    <KpiStrip items={[{ label: "Element", value: "8-node hexahedron" }, { label: "Sector elements / nodes", value: `${r.model.elements} / ${r.model.nodes}` },
+    <KpiStrip items={[{ label: "Element", value: "8-node hexahedron, incompatible modes" }, { label: "Sector elements / nodes", value: `${r.model.elements} / ${r.model.nodes}` },
       { label: "Full wheel elements", value: String(r.model.elements_full) }, { label: "DOF (sector)", value: String(r.model.dof) }, { label: "Sector angle", value: r.model.sector_deg, unit: "°", nd: 2 },
       { label: "Thickness factors", value: Array.isArray(r.model.thickness_factor) ? r.model.thickness_factor.map((x: number) => fmt(x, 2)).join(" / ") : fmt(r.model.thickness_factor, 2) }]} />
     <div className="krow">
@@ -243,6 +312,12 @@ export function ImpellerFEAPage(c: Ctx) {
           s: pf(Math.abs(r.validation.disc.ur_error_pct) <= 5) },
         ...(r.validation.axi_vs_3d ? [{ c: "2D axisymmetric vs 3D: peak σvm at MCS", v: `${fmt(r.validation.axi_vs_3d.vm_mcs_2d_mpa, 0)} / ${fmt(r.validation.axi_vs_3d.vm_mcs_3d_mpa, 0)} MPa`, l: "information", s: "review" },
           { c: "2D vs 3D: tip growth (centrifugal)", v: `${fmt(r.validation.axi_vs_3d.tip_growth_2d_um, 0)} / ${fmt(r.validation.axi_vs_3d.tip_growth_3d_um, 0)} µm`, l: "information", s: "review" }] : []),
+        ...(mOk && mres.disc?.datum_mesh ? [
+          { c: "Rotating disc in Datum Mesh: bore hoop FE / exact", v: `${fmt(mres.disc.datum_mesh.hoop_bore_mpa, 0)} / ${fmt(mres.disc.exact.hoop_bore_mpa, 0)} MPa (${fmt(mres.disc.error_pct.datum_mesh.hoop_bore_mpa, 1)} %)`,
+            l: "± 5 %", s: pf(Math.abs(mres.disc.error_pct.datum_mesh.hoop_bore_mpa) <= 5) },
+          { c: "Rotating disc in Datum Mesh: bore growth FE / exact", v: `${fmt(mres.disc.datum_mesh.ur_bore_um, 1)} / ${fmt(mres.disc.exact.ur_bore_um, 1)} µm (${fmt(mres.disc.error_pct.datum_mesh.ur_bore_um, 1)} %)`,
+            l: "± 5 %", s: pf(Math.abs(mres.disc.error_pct.datum_mesh.ur_bore_um) <= 5) },
+          { c: "Impeller: CentriForge against Datum Mesh", v: `${mres.n_agree} of ${mres.n_rows} quantities agree`, l: "within tolerance", s: pf(mres.agree) }] : []),
         ...(s.convergence_error_pct != null ? [{ c: "Mesh convergence (average hoop, medium vs fine)", v: `${fmt(s.convergence_error_pct, 2)} %`, l: "≤ 5 %", s: pf(s.convergence_error_pct <= 5) }] : [])]}
         cols={[tcol("c", "Check", (x) => x.c, { cls: () => "wrap" }), { key: "v", label: "Result", get: (x) => x.v, text: false }, tcol("l", "Limit", (x) => x.l), tcol("s", "Status", (x) => (x.s === "review" ? "info" : x.s))]} />
       {r.convergence.length > 0 && <Chart title="Mesh convergence" sub="Centrifugal, MCS" height={280} data={[
@@ -254,10 +329,74 @@ export function ImpellerFEAPage(c: Ctx) {
       <div className="content-06" style={{ padding: "0 12px 12px" }}><ImpellerFEA fea={k.impeller_fea} /></div></details>}
   </div>;
 
+  const mbar = mjob && <div style={{ display: "flex", gap: 8, alignItems: "center" }} data-testid="mesh-progress">
+    <div style={{ flex: "0 1 360px", height: 8, background: "var(--panel2)", border: "1px solid var(--line)" }}>
+      <div style={{ width: `${mjob.steps ? (mjob.step / mjob.steps) * 100 : 3}%`, height: "100%", background: "var(--blue)" }} /></div>
+    <span className="muted" style={{ fontSize: 11.5 }}>Datum Mesh {mjob.steps ? `step ${mjob.step} of ${mjob.steps}` : ""} · {mjob.message} · {Math.round(mjob.elapsed ?? 0)} s</span></div>;
+  const openBtn = <button className="kbtn" data-testid="open-mesh" disabled={opening || !r} onClick={openMesh}
+    title="The impeller as a Datum Mesh model (.dmesh, 10-node tetrahedra, full wheel, loads and restraints); written to the hand-off folder when Datum Mesh is not installed">
+    {opening ? "WRITING…" : "OPEN IN DATUM MESH"}</button>;
+  const pct = (x: number) => `${x >= 0 ? "+" : ""}${fmt(x, 1)}`;
+  const solverTab = () => <div className="kscroll">
+    {!ms?.available ? <Panel title="Datum Mesh is not installed" sub="The results on this page are CentriForge's own">
+      <Note>Datum Mesh (datum-mesh-cli) was not found{ms?.error ? ` (${ms.error})` : ""} in File › Options, in the Windows installs or on the PATH. With it, the impeller is also solved
+        as a full 360° wheel of 10-node tetrahedra and compared with CentriForge's cyclic sector of 8-node bricks, quantity by quantity.</Note>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>{openBtn}
+        <a className="kbtn" href={ms?.download ?? "https://github.com/Edgar-Mendonca/Datum-Mesh/releases/latest"} target="_blank" rel="noreferrer">DOWNLOAD DATUM MESH</a></div>
+    </Panel>
+      : sol === "centriforge" ? <Panel title="Datum Mesh" sub={`datum-mesh-cli ${ms.version ?? ""} found (${ms.found_in ?? ""})`}>
+        <Note>The solver is set to CentriForge only. Choose Datum Mesh or Both in the FEA settings to solve this impeller in Datum Mesh as well.</Note>
+        <div style={{ display: "flex", gap: 8, marginTop: 8 }}><button className="kbtn pri" onClick={() => setSolver("both")}>SOLVE WITH BOTH</button>{openBtn}</div></Panel>
+        : <>
+          {mjob && <Panel title="Solving in Datum Mesh" sub="Full wheel, about a minute">{mbar}</Panel>}
+          {merr && <Panel title="Datum Mesh did not solve"><p style={{ margin: 0, color: "var(--err-fg)" }}>{merr}</p>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}><button className="kbtn" onClick={() => void runMesh()}>TRY AGAIN</button>{openBtn}</div></Panel>}
+          {mres && !mres.available && <Panel title="Datum Mesh is not available"><Note>{mres.message}</Note></Panel>}
+          {mOk && <>
+            <KpiStrip items={[
+              { label: "Agreement", value: mres.agree ? "Agree" : "Differ", state: mres.agree ? "ok" : "fail", sub: `${mres.n_agree} of ${mres.n_rows} quantities within tolerance` },
+              { label: "Acceptance judged by", value: SOLVER_NAME[sol] },
+              { label: "Datum Mesh model", value: `${mres.model.elements} / ${mres.model.nodes}`, sub: "10-node tetrahedra / nodes, full wheel" },
+              { label: "Datum Mesh solve", value: mres.seconds, unit: "s", nd: 0, sub: `datum-mesh-cli ${mres.solver.version ?? ""}` },
+              { label: "Mass of the Datum Mesh model", value: mres.loads_check.mass_kg, unit: "kg", nd: 2, sub: `ours ${fmt(s.fe_mass_kg, 2)} kg` }]} />
+            <ResultTable title="CentriForge against Datum Mesh" sub="Same impeller, material, restraints and loads; CentriForge: cyclic sector of 8-node bricks, Datum Mesh: full wheel of 10-node tetrahedra"
+              rows={mres.rows} mark={(x) => (x.agree ? "ok" : "fail")} testid="mesh-compare"
+              cols={[tcol("c", "Load case", (x) => x.case, { cls: () => "wrap" }), tcol("q", "Quantity", (x) => x.quantity, { cls: () => "wrap" }),
+                tcol("u", "Unit", (x) => x.unit, { cls: () => "mut" }), { key: "a", label: "CentriForge", get: (x) => x.centriforge, nd: 2 },
+                { key: "b", label: "Datum Mesh", get: (x) => x.datum_mesh, nd: 2 }, tcol("d", "Difference", (x) => pct(x.diff_pct), { unit: "%" }),
+                tcol("t", "Tolerance", (x) => `± ${fmt(x.tolerance_pct, 0)}`, { unit: "%" }), tcol("s", "Agree", (x) => (x.agree ? "yes" : "no"))]}
+              foot={<span>Difference = (Datum Mesh − CentriForge) / larger. A value near zero (below 10 % of the case's largest) is judged on that largest value. Peak stresses sit at re-entrant
+                corners (blade roots) and depend on the mesh, hence the wider tolerance.</span>} />
+            <div className="krow">
+              <Panel title="Datum Mesh model" sub={mres.model.native_centrifugal ? "Native centrifugal load" : "Centrifugal load by superposition of three gravity solves"}>
+                <ul style={{ margin: "2px 0", paddingLeft: 18, fontSize: 11.5 }}>{mres.assumptions.map((x: string) => <li key={x}>{x}</li>)}</ul>
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>{openBtn}</div>
+              </Panel>
+              <ResultTable title="Load check" sub="Equivalent nodal body forces against m ω² r_cg" rows={[
+                { c: "Mass (Datum Mesh model)", v: `${fmt(mres.loads_check.mass_kg, 3)} kg` },
+                { c: "m ω² r_cg (should be ≈ 0, balanced wheel)", v: `${fmt(Math.hypot(...mres.loads_check.m_w2_rcg_N), 3)} N` },
+                { c: "Resultant force of the consistent centrifugal load", v: `${fmt(Math.hypot(...mres.loads_check.consistent.slice(0, 3)), 3)} N` },
+                { c: "Resultant moment of the consistent centrifugal load", v: `${fmt(Math.hypot(...mres.loads_check.consistent.slice(3)), 3)} N m` },
+                { c: "Resultant force applied in Datum Mesh (all parts)", v: `${fmt(Math.hypot(...mres.loads_check.applied.slice(0, 3)), 3)} N` },
+                { c: "Sum of the radial body forces", v: `${fmt(mres.loads_check.radial_sum_N / 1e3, 1)} kN` },
+                ...Object.entries(mres.parts as Json).map(([k, v]: [string, Json]) => ({ c: `Part ${k}: imbalance / residual`, v: `${Number(v.imbalance).toExponential(1)} N / ${Number(v.residual).toExponential(1)}` }))]}
+                cols={[tcol("c", "Check", (x) => x.c, { cls: () => "wrap" }), { key: "v", label: "Value", get: (x) => x.v, text: false }]} />
+            </div>
+          </>}
+        </>}
+  </div>;
+
   const checksTab = <div className="kscroll">
-    {r ? <ResultTable title={`Acceptance criteria, impeller ${r.impeller}`} sub="This 3D run" rows={[...acc].sort((a, b) => (a.status === "pass" ? 1 : 0) - (b.status === "pass" ? 1 : 0))}
-      mark={(a) => markOf(a.status)} cols={[tcol("c", "Criterion", (a) => a.criterion, { cls: () => "wrap" }), { key: "v", label: "Value", get: (a) => a.value, nd: 2 },
-        { key: "l", label: "Limit", get: (a) => a.limit, nd: 2 }, tcol("u", "Unit", (a) => a.unit, { cls: () => "mut" }), tcol("s", "Result", (a) => a.status)]} /> : busy ? solving : null}
+    {mbar}
+    {r ? <ResultTable title={`Acceptance criteria, impeller ${r.impeller}`} sub={mOk ? `This 3D run · judged by ${SOLVER_NAME[sol]}` : "This 3D run"}
+      rows={[...acc].sort((a, b) => (a.status === "pass" ? 1 : 0) - (b.status === "pass" ? 1 : 0))} testid="acceptance"
+      mark={(a) => markOf(a.status)} cols={mOk ? [tcol("c", "Criterion", (a) => a.criterion, { cls: () => "wrap" }), { key: "v", label: "CentriForge", get: (a) => a.centriforge, nd: 2 },
+        { key: "m", label: "Datum Mesh", get: (a) => a.datum_mesh ?? "–", nd: 2 }, { key: "l", label: "Limit", get: (a) => a.limit, nd: 2 }, tcol("u", "Unit", (a) => a.unit, { cls: () => "mut" }),
+        tcol("s", "Result", (a) => a.status), tcol("j", "Judged by", (a) => a.judged_by, { cls: () => "mut" })]
+        : [tcol("c", "Criterion", (a) => a.criterion, { cls: () => "wrap" }), { key: "v", label: "Value", get: (a) => a.value, nd: 2 },
+          { key: "l", label: "Limit", get: (a) => a.limit, nd: 2 }, tcol("u", "Unit", (a) => a.unit, { cls: () => "mut" }), tcol("s", "Result", (a) => a.status)]}
+      foot={mOk ? <span>Datum Mesh gives the peak stress at MCS and its scaled overspeed (mechanical loads: no thermal stress in its model), the bore contact length and the lift-off;
+        the elastic-plastic overspeed, permanent growth, SAFE and fatigue are CentriForge's only.</span> : undefined} /> : busy ? solving : null}
     <ChecksTable items={checks} title="Project checklist" sub="From the analysis run" />
   </div>;
 
@@ -294,7 +433,7 @@ export function ImpellerFEAPage(c: Ctx) {
       <CheckBar items={checks} onShow={() => { setTab("checks"); return true; }} />
       {tab === "results" ? <SplitLayout page="impfea" left={inputs} right={results()} />
         : tab === "model" ? need(model) : tab === "explorer" ? need(() => <div className="kscroll content-06"><FeaExplorer r={r} body={body} name={name} /></div>)
-          : tab === "all" ? all : tab === "data" ? need(data) : tab === "checks" ? checksTab
+          : tab === "solver" ? need(solverTab) : tab === "all" ? all : tab === "data" ? need(data) : tab === "checks" ? checksTab
             : tab === "how" ? need(() => <HowTab traces={[r.trace]} />) : need(exp)}
     </KitPage>
   );

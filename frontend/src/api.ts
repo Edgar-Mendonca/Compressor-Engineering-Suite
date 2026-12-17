@@ -74,6 +74,8 @@ export const api = {
   drawingTemplateDelete: (id: string) => req("DELETE", `/api/drawings/templates/${encodeURIComponent(id)}`),
   dwgStatus: () => req("GET", "/api/drawings/dwg"),
   dwgSetPath: (path: string) => req("POST", "/api/drawings/dwg", { path }),
+  meshStatus: () => req("GET", "/api/datum/mesh"),
+  meshSetPath: (path: string) => req("POST", "/api/datum/mesh", { path }),
   // 3D model of the machine (0.6.7): parts and a triangle mesh for the viewer
   model3d: (project: Json, signal?: AbortSignal) => req("POST", "/api/model3d", { project, level: "fast" }, signal),
 };

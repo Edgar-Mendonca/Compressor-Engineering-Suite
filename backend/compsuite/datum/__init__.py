@@ -1,7 +1,7 @@
 """Hand-off to the Datum apps (0.7.7): CentriForge writes a document in the app's own file format and asks the operating
 system to open it. One-way copy (Datum family rule): nothing comes back, and the file is never fetched from a network.
 
-Each app has its own writer module (plot.py, calc.py, schema.py). This module only places and opens the files."""
+Each app has its own writer module (plot.py, calc.py, schema.py, mesh.py). This module only places and opens the files."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from compsuite.core.paths import data_dir
 
-APPS = {"plot": ("Datum Plot", ".dplot"), "calc": ("Datum Calc", ".dcalc"), "schema": ("Datum Schema", ".dschema")}
+APPS = {"plot": ("Datum Plot", ".dplot"), "calc": ("Datum Calc", ".dcalc"), "schema": ("Datum Schema", ".dschema"), "mesh": ("Datum Mesh", ".dmesh")}
 
 
 def handoff_dir() -> Path:

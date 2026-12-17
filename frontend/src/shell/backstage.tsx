@@ -108,8 +108,8 @@ const Home = () => {
             <button class="rcard open" onClick={() => fileOpen()}><div class="pic opn"><Icon n="open" /></div><b>Open a project file…</b><span class="muted">.cfproj or .json</span></button>
           </div></section>
         <section class="hsec"><div class="hhead"><h2>Roadmap</h2></div>
-          <div class="rmtile"><div class="next"><span class="rmv">0.7.9</span><b>FEA on Datum Mesh</b><span>Impeller and disc stress solved by Datum Mesh, our solver as a cross-check.</span></div>
-            <div><span class="rmv">0.7.10</span><b>Bearings, seals and lube</b><span>Bearing film temperature, damper seals, thrust film, API 614 systems.</span></div></div></section>
+          <div class="rmtile"><div class="next"><span class="rmv">0.7.10</span><b>Bearings, seals and lube</b><span>Bearing film temperature, damper seals, thrust film, API 614 systems.</span></div>
+            <div><span class="rmv">0.8.0</span><b>Reciprocating compressors</b><span>API 618 cylinders, valves, rod load, packing, pulsation.</span></div></div></section>
       </div>
       <UpdateCard />
     </div>
@@ -163,6 +163,8 @@ const Import = () => {
 const Options = () => {
   const [dwg, { refetch }] = createResource(() => api.dwgStatus().catch(() => null));
   const [path, setPath] = createSignal("");
+  const [mesh, mesh_] = createResource(() => api.meshStatus().catch(() => null));
+  const [mpath, setMpath] = createSignal("");
   const row = (l: string, hint: string, c: JSX.Element) => <div class="orow"><div><b>{l}</b><span class="muted small">{hint}</span></div><div>{c}</div></div>;
   return (
     <div class="bspage opts" data-testid="options">
@@ -181,6 +183,12 @@ const Options = () => {
         {row("DWG converter", dwg()?.available ? `ODA File Converter found: ${dwg()?.path ?? ""}` : "DWG export needs the free ODA File Converter. Give the path of ODAFileConverter.exe.",
           <span class="inline"><input aria-label="ODA File Converter path" placeholder={dwg()?.path ?? "C:\\Program Files\\ODA\\…\\ODAFileConverter.exe"} value={path()} onInput={(e) => setPath(e.currentTarget.value)} />
             <button class="fb sm" disabled={!path()} onClick={async () => { try { await api.dwgSetPath(path()); setPath(""); refetch(); } catch (e) { store.set({ error: (e as Error).message }); } }}>Set</button></span>)}
+      </section>
+      <section class="hsec"><div class="hhead"><h2>Datum Mesh</h2></div>
+        {row("Datum Mesh solver", mesh()?.available ? `datum-mesh-cli ${mesh()?.version ?? ""} found (${mesh()?.found_in ?? ""}): ${mesh()?.path ?? ""}`
+          : "Impeller FEA can also be solved with Datum Mesh (10-node tetrahedra, full wheel). Give the path of datum-mesh-cli, or install Datum Mesh.",
+          <span class="inline"><input aria-label="datum-mesh-cli path" placeholder={mesh()?.path ?? "C:\\Program Files\\Datum Mesh\\datum-mesh-cli.exe"} value={mpath()} onInput={(e) => setMpath(e.currentTarget.value)} />
+            <button class="fb sm" disabled={!mpath()} onClick={async () => { try { await api.meshSetPath(mpath()); setMpath(""); mesh_.refetch(); } catch (e) { store.set({ error: (e as Error).message }); } }}>Set</button></span>)}
       </section>
       <section class="hsec"><div class="hhead"><h2>Support</h2></div>
         {row("Diagnostics", "Version, platform and paths, for a bug report.", <button class="fb sm" onClick={copyDiagnostics}>Copy diagnostics</button>)}

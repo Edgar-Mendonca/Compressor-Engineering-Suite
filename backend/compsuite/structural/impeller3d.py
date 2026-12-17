@@ -40,9 +40,13 @@ FACES = {"zmin": [0, 3, 2, 1], "zmax": [4, 5, 6, 7], "ymin": [0, 1, 5, 4], "ymax
 
 
 # ---------------------------------------------------------------- mesh
-def build_mesh(imp: dict, bore_d: float | None = None, level: int = 2, blade_t: float | None = None, thick=1.0) -> dict:
+def build_mesh(imp: dict, bore_d: float | None = None, level: int = 2, blade_t: float | None = None, thick=1.0, density: float | None = None,
+               back_layer: float | None = None) -> dict:
     """Structured sector mesh. Indices: i radial station, j tangential (camber-following), k axial layer.
-    thick: factor on the hub, back-plate and shroud thickness, or (hub factor, back-plate / shroud factor)."""
+    thick: factor on the hub, back-plate and shroud thickness, or (hub factor, back-plate / shroud factor).
+    density: mesh density factor (divisions = round(n * density)); default from the level (coarse 0.6, medium 1.0, fine 1.6).
+    back_layer: thickness (m) of an extra thin layer of elements at the back face (the second solver's axial restraint of
+    the bore edge sits on its bore face)."""
     fh, fo = (thick, thick) if np.isscalar(thick) else thick
     D2 = imp["D2_mm"] / 1e3
     r2, r1 = D2 / 2, imp["D1_eye_mm"] / 2e3
@@ -52,9 +56,10 @@ def build_mesh(imp: dict, bore_d: float | None = None, level: int = 2, blade_t: 
     beta = math.radians(imp.get("backsweep_deg", 40.0))
     tb = blade_t or max(0.003, 0.014 * D2)
     t_hub, t_back, t_sh = fh * 0.20 * D2, fo * (0.035 * D2 + 0.004), fo * (0.022 * D2 + 0.003)
-    s = {1: 0.6, 2: 1.0, 3: 1.6}.get(level, 1.0)
+    s = density or {1: 0.6, 2: 1.0, 3: 1.6}.get(level, 1.0)
     nri, nro = max(3, round(5 * s)), max(6, round(14 * s))
     nb, npz, ns, nside = max(2, round(3 * s)), max(2, round(3 * s)), 2, max(2, round(3 * s))
+    nb += bool(back_layer)
     nblade = 2
     rs = np.concatenate([np.linspace(rb, r1, nri + 1), np.linspace(r1, r2, nro + 1)[1:]])
     alpha = 2 * math.pi / Z
@@ -75,7 +80,9 @@ def build_mesh(imp: dict, bore_d: float | None = None, level: int = 2, blade_t: 
         d = tb / (2 * max(r, r1))
         th = np.concatenate([np.linspace(-alpha / 2, -d, nside + 1), np.linspace(-d, d, nblade + 1)[1:], np.linspace(d, alpha / 2, nside + 1)[1:]])
         h, b = back(r), bw(r)
-        zs = np.concatenate([np.linspace(0, h, nb + 1), np.linspace(h, h + b, npz + 1)[1:], np.linspace(h + b, h + b + t_sh, ns + 1)[1:]])
+        zs = np.concatenate([np.linspace(0, h, nb + 1 - bool(back_layer)), np.linspace(h, h + b, npz + 1)[1:], np.linspace(h + b, h + b + t_sh, ns + 1)[1:]])
+        if back_layer:
+            zs = np.insert(zs, 1, back_layer)
         ang = th + camber(r)
         X[i, :, :, 0] = r * np.cos(ang)[:, None]
         X[i, :, :, 1] = r * np.sin(ang)[:, None]
@@ -120,7 +127,8 @@ def disk_mesh(ri: float, ro: float, t: float, Z: int = 24, nr: int = 12, nt: int
     els = [[gid[i, j, k], gid[i + 1, j, k], gid[i + 1, j + 1, k], gid[i, j + 1, k], gid[i, j, k + 1], gid[i + 1, j, k + 1],
             gid[i + 1, j + 1, k + 1], gid[i, j + 1, k + 1]] for i in range(nr) for j in range(nt) for k in range(nz)]
     pairs = [(gid[i, 0, k], gid[i, nt, k]) for i in range(nr + 1) for k in range(nz + 1)]
-    return {"nodes": nodes, "elements": np.array(els), "gid": gid, "alpha": alpha, "Z": Z, "pairs": np.array(pairs), "rs": rs}
+    ijk = [(i, j, k) for i in range(nr) for j in range(nt) for k in range(nz)]
+    return {"nodes": nodes, "elements": np.array(els), "gid": gid, "alpha": alpha, "Z": Z, "pairs": np.array(pairs), "rs": rs, "ijk": np.array(ijk)}
 
 
 def fe_mass_properties(m: dict, rho: float) -> dict:
@@ -250,8 +258,30 @@ def _assemble(els, Ke, ndof, scale=None):
 
 
 # ---------------------------------------------------------------- model
+def _incompatible(Xe, detJ):
+    """Strain-displacement matrices (ne, g, 6, 9) of the three incompatible bending modes 1 - xi_m^2 of the 8-node brick
+    (Wilson et al. 1973, with the Taylor, Beresford & Wilson 1976 correction: derivatives through the centre Jacobian J0 and
+    scaled by det J0 / det J, so that their volume integral vanishes and the element passes the constant-strain patch test)."""
+    J0 = np.einsum("ak,eaj->ekj", _dN(np.zeros(3)), Xe)            # (ne, 3, 3): dX_j/dxi_k at the centre
+    iJ0, dJ0 = np.linalg.inv(J0), np.linalg.det(J0)
+    dP = np.zeros((len(GPTS), 3, 3))                                 # d(1 - xi_m^2)/dxi_k = -2 xi_m delta_mk
+    for m_ in range(3):
+        dP[:, m_, m_] = -2 * GPTS[:, m_]
+    dPx = np.einsum("ejk,gmk->egmj", iJ0, dP) * (dJ0[:, None] / detJ)[..., None, None]
+    B = np.zeros(detJ.shape + (6, 9))
+    for a in range(3):
+        dx, dy, dz = dPx[..., a, 0], dPx[..., a, 1], dPx[..., a, 2]
+        B[..., 0, 3 * a] = dx
+        B[..., 1, 3 * a + 1] = dy
+        B[..., 2, 3 * a + 2] = dz
+        B[..., 3, 3 * a], B[..., 3, 3 * a + 1] = dy, dx
+        B[..., 4, 3 * a + 1], B[..., 4, 3 * a + 2] = dz, dy
+        B[..., 5, 3 * a], B[..., 5, 3 * a + 2] = dz, dx
+    return B
+
+
 class Sector:
-    def __init__(self, m: dict, E: float, nu: float, rho: float, alpha_th: float):
+    def __init__(self, m: dict, E: float, nu: float, rho: float, alpha_th: float, incompatible: bool = True):
         self.m, self.E, self.nu, self.rho, self.alpha_th = m, E, nu, rho, alpha_th
         self.nodes, self.els = m["nodes"], m["elements"]
         self.n = len(self.nodes)
@@ -263,6 +293,18 @@ class Sector:
         ne, ng = self.detJ.shape
         DB = np.matmul(self.D1, self.B) * self.detJ[:, :, None, None]
         self.Ke1 = np.matmul(self.B.reshape(ne, ng * 6, 24).transpose(0, 2, 1), DB.reshape(ne, ng * 6, 24))
+        # 0.7.9: incompatible modes (brick with bending modes, statically condensed per element). The plain fully integrated
+        # brick locks in bending (parasitic shear): with two bricks through the blade and the shroud it was 15-30 % too stiff
+        # for the shroud and blade deflections against Datum Mesh's 10-node tetrahedra (structural/mesh_link.py).
+        self.Ba = None
+        if incompatible:
+            Ba = _incompatible(self.Xe, self.detJ)
+            DBa = np.matmul(self.D1, Ba) * self.detJ[:, :, None, None]
+            Kua = np.matmul(self.B.reshape(ne, ng * 6, 24).transpose(0, 2, 1), DBa.reshape(ne, ng * 6, 9))
+            Kaa = np.matmul(Ba.reshape(ne, ng * 6, 9).transpose(0, 2, 1), DBa.reshape(ne, ng * 6, 9))
+            self.Ba, self.iKaa = Ba, np.linalg.inv(Kaa)
+            self.Calpha = -np.matmul(self.iKaa, Kua.transpose(0, 2, 1))          # alpha = Calpha u_e (+ iKaa f_a)
+            self.Ke1 = self.Ke1 + np.matmul(Kua, self.Calpha)                     # Kuu - Kua Kaa^-1 Kau
         Me = np.einsum("ga,gb,eg->eab", NN, NN, self.detJ) * rho
         self.Me = np.einsum("eab,ij->eaibj", Me, np.eye(3)).reshape(-1, 24, 24)
         self.K0 = _assemble(self.els, self.Ke1, self.ndof) * E
@@ -322,7 +364,13 @@ class Sector:
         eps0 = np.zeros((len(self.els), 8, 6))
         eps0[..., :3] = (self.alpha_th * dTg.T)[..., None]
         fe = np.einsum("egik,ij,egj,eg->ek", self.B, self.D1 * E, eps0, self.detJ)
+        if self.Ba is not None:                              # condensed: f_u - Kua Kaa^-1 f_a
+            fe = fe + np.einsum("eak,ea->ek", self.Calpha, self._f_alpha(eps0) * E)
         return self._scatter(fe), eps0
+
+    def _f_alpha(self, eps0):
+        """Per unit E: the incompatible modes' share of an initial-strain load, f_a = sum_g Ba^T D1 eps0 det J (ne, 9)."""
+        return np.einsum("egik,ij,egj,eg->ek", self.Ba, self.D1, eps0, self.detJ)
 
     def f_faces(self, faces, pfun):
         """Pressure on element faces [(element, face_name)]; pfun(points (n,3)) -> Pa, acting into the solid."""
@@ -363,12 +411,18 @@ class Sector:
         Kr = (T.T @ (K + self._penalty(0)) @ T).tocsr()
         return T @ spla.spsolve(Kr.tocsc(), T.T @ f)
 
-    def strains(self, u):
+    def strains(self, u, eps0=None):
         ue = u[self.dofs]                                     # (ne, 24)
-        return np.einsum("egij,ej->egi", self.B, ue)        # (ne, g, 6) engineering
+        eps = np.einsum("egij,ej->egi", self.B, ue)          # (ne, g, 6) engineering
+        if self.Ba is not None:                                # the condensed incompatible modes of each element
+            alpha = np.einsum("eaj,ej->ea", self.Calpha, ue)
+            if eps0 is not None:
+                alpha = alpha + np.einsum("eab,eb->ea", self.iKaa, self._f_alpha(eps0))
+            eps = eps + np.einsum("egia,ea->egi", self.Ba, alpha)
+        return eps
 
     def stresses(self, u, Escale=None, eps0=None):
-        eps = self.strains(u)
+        eps = self.strains(u, eps0)
         if eps0 is not None:
             eps = eps - eps0
         E = self.E * (np.ones(len(self.els)) if Escale is None else Escale)
@@ -565,7 +619,7 @@ def analyse(imp: dict, stage: dict, mat: dict, speeds: dict, opts: dict | None =
     igv_vanes, return_vanes, alt_fraction, kt, starts_per_year, life_years, n_modes, max_nd, convergence."""
     o = {"level": 2, "interference_um_per_mm": 0.0, "diffuser_vanes": 0, "igv_vanes": 0, "return_vanes": 0, "alt_fraction": 0.03,
          "kt": 1.6, "starts_per_year": 300, "life_years": 25, "n_modes": 3, "max_nd": 8, "convergence": True, **(opts or {})}
-    rec = record("structural.impeller3d", "3D cyclic-sector FEA (hex8): static, plastic overspeed, modes with stress stiffening, fatigue, fit",
+    rec = record("structural.impeller3d", "3D cyclic-sector FEA (hex8 with incompatible modes): static, plastic overspeed, modes with stress stiffening, fatigue, fit",
                  [imp, o], assumptions=["Parametric impeller from the stage design (hub disk, one blade with constant blade angle, shroud)",
                                         "Bilinear stress-strain curve (yield, UTS at 12 % strain); deformation-theory plasticity",
                                         "Fit pressure from interference and Lamé solid-shaft compliance; lift-off where it reaches zero; auto interference = lift-off at 1.2 x MCS",
@@ -609,8 +663,9 @@ def analyse(imp: dict, stage: dict, mat: dict, speeds: dict, opts: dict | None =
     bb = m["b2"] + 1.6 * m["b2"] * (r2 - rr) / (r2 - r1)
     dp_blade = torque / (m["Z"] * np.sum(0.5 * (rr[1:] * bb[1:] + rr[:-1] * bb[:-1]) * np.diff(rr)))
     f_p = np.zeros(sec.ndof)
-    for t, fun in (("passage_hub", pg), ("passage_shroud", pg), ("back", cav), ("shroud_front", cav), ("tip", lambda P: np.full(len(P), p2)),
-                   ("blade_ps", lambda P: pg(P) + dp_blade / 2), ("blade_ss", lambda P: pg(P) - dp_blade / 2)):
+    gas = (("passage_hub", pg), ("passage_shroud", pg), ("back", cav), ("shroud_front", cav), ("tip", lambda P: np.full(len(P), p2)),
+           ("blade_ps", lambda P: pg(P) + dp_blade / 2), ("blade_ss", lambda P: pg(P) - dp_blade / 2))
+    for t, fun in gas:
         if t in tags:
             f_p += sec.f_faces(tags[t], fun)
     # temperature: gas outlet temperature at the rim, 20 K lower at the bore
@@ -621,10 +676,18 @@ def analyse(imp: dict, stage: dict, mat: dict, speeds: dict, opts: dict | None =
     f_fit1 = sec.f_faces(tags["bore"], lambda P: np.full(len(P), 1e6))
     bore_nodes = np.unique(m["elements"][[e for e, _ in tags["bore"]]][:, FACES["xmin"]].ravel())
 
+    zb = X[bore_nodes, 2]
+    zl = np.unique(zb.round(9))
+
     def ur_bore(u):
+        # 0.7.9: the mean along the bore, ring means integrated over z (trapezoidal), so the fit compliance and growth do
+        # not depend on the number of node rings (the plain node mean weighted the two bore ends like the inside and moved
+        # the fit pressure by up to 9 % between the medium and fine meshes)
         U = u.reshape(-1, 3)
         th = np.arctan2(X[bore_nodes, 1], X[bore_nodes, 0])
-        return float(np.mean(U[bore_nodes, 0] * np.cos(th) + U[bore_nodes, 1] * np.sin(th)))
+        ur = U[bore_nodes, 0] * np.cos(th) + U[bore_nodes, 1] * np.sin(th)
+        fm = np.array([ur[np.abs(zb - q) < 1e-9].mean() for q in zl])
+        return float(np.trapezoid(fm, zl) / (zl[-1] - zl[0])) if len(zl) > 1 else float(fm.mean())
 
     f_c1 = sec.f_centrifugal(1.0)
     u_c1 = sec.solve(f_c1)                     # per unit omega^2
@@ -877,7 +940,7 @@ def analyse(imp: dict, stage: dict, mat: dict, speeds: dict, opts: dict | None =
                      "source": "vendor" if mo else "database (derated to temperature)"}}
     for b_ in inputs["basic"]:
         b_["diff_pct"] = (b_["value"] - b_["vendor"]) / b_["vendor"] * 100 if b_.get("vendor") else None
-    model = {"element": "8-node hexahedron (hex8, 2x2x2 Gauss)", "elements": len(m["elements"]), "nodes": len(X), "dof": sec.ndof,
+    model = {"element": "8-node hexahedron with incompatible modes (2x2x2 Gauss)", "elements": len(m["elements"]), "nodes": len(X), "dof": sec.ndof,
              "elements_full": len(m["elements"]) * m["Z"], "nodes_full": len(X) * m["Z"], "sector_deg": 360 / m["Z"], "thickness_factor": thick,
              "restraints": ["Cyclic symmetry on both sector faces (u_slave = R(alpha) u_master)", "Axial restraint of the bore ring at the back face",
                             "One tangential restraint (rigid-body rotation) for the static cases", "Shrink fit as bore contact pressure (Lame shaft compliance)"],
@@ -908,6 +971,11 @@ def analyse(imp: dict, stage: dict, mat: dict, speeds: dict, opts: dict | None =
         "material": {"name": mat.get("key"), "yield_mpa": Sy / 1e6, "uts_mpa": Su / 1e6, "E_gpa": E / 1e9},
         "speeds": {"mcs_rpm": n_mcs, "trip_rpm": n_trip, "overspeed_rpm": os_f * n_mcs, "min_rpm": n_min},
         "trace": rec, "_faces": faces,
+        # unit solutions and load definitions, for the second solver (structural/mesh_link.py)
+        "_units": {"u_c1": u_c1, "u_fit1": u_fit1, "u_p": u_p, "w": w, "p_fit_mcs": p_fit(w), "p_fit_0": p_fit(0.0), "delta": delta,
+                   "g_shaft": g_shaft, "c_shaft": c_shaft, "g_imp": g_imp, "c_imp": c_imp, "bore_nodes": bore_nodes, "gas": gas, "tags": tags,
+                   "E": E, "nu": nu, "rho": rho, "a_th": a_th, "Sy": Sy, "Su": Su, "imp": imp, "bore_d": bore_d, "blade_t": bt, "thick": thick,
+                   "T_out_c": float(T_out), "os_f": os_f, "ring_k": ring_k, "d_ref": d_ref, "ur_sh": ur_sh},
         "_sector": sec, "_u": {c: f["_u"] for c, f in out_cases.items()}, "_fields": out_cases,
     }
 
@@ -941,7 +1009,7 @@ def _steps(rec, v: dict) -> None:
              note="Static equilibrium of one blade sector; cyclic symmetry ties the two cut faces, solved directly with a sparse solver (no iteration)")
     rec.sym(**{"K_{pen}": ("Penalty restraints (axial bore ring, one tangential)", "N/m"), "u_r": ("Reduced (master) displacements", "m")})
     rec.step("Sector mesh size", r"n_e,\; n_n", {"Z": v["Z"]}, s["elements"], "elements", "n_e",
-             note=f"8-node hexahedra with 2x2x2 Gauss points; {s['nodes']} nodes; full wheel = sector × Z", ui="Sector elements / nodes")
+             note=f"8-node hexahedra with 2x2x2 Gauss points and three incompatible bending modes per element, condensed out element by element (Wilson, Taylor, Doherty & Ghaboussi 1973; Taylor, Beresford & Wilson 1976), so thin hub and blade walls bend without shear locking; {s['nodes']} nodes; full wheel = sector × Z", ui="Sector elements / nodes")
     rec.step("Degrees of freedom", r"n_{dof} = 3\,n_n", {"n_n": s["nodes"]}, s["dof"], "", "n_{dof}", ui="DOF (sector)")
     rec.step("Sector angle", r"\alpha_s = 360 / Z", {"Z": v["Z"]}, 360 / v["Z"], "°", r"\alpha_s")
     tf = v["thick"] if np.isscalar(v["thick"]) else v["thick"][0]
@@ -987,7 +1055,7 @@ def _steps(rec, v: dict) -> None:
     rec.step("Fit pressure", r"p_{fit}(\omega) = \frac{\delta - (g_i - g_s)\,\omega^2}{c_i + c_s}",
              {r"\delta": (v["delta"] * 1e3, "mm"), "g_i": (v["g_imp"], "m s²"), "g_s": (v["g_shaft"], "m s²"), "c_i": (v["c_imp"], "m/Pa"), "c_s": (v["c_shaft"], "m/Pa"),
               r"\omega": (v["w"], "rad/s")}, s["fit_pressure_mcs_mpa"], "MPa", "p_{fit}",
-             note=f"g_i and c_i from unit FE load cases; shaft as a solid cylinder. At standstill {s['fit_pressure_standstill_mpa']:.1f} MPa")
+             note=f"g_i and c_i from unit FE load cases (the bore radial movement averaged along the bore: ring means integrated over its length); shaft as a solid cylinder. At standstill {s['fit_pressure_standstill_mpa']:.1f} MPa")
     rec.step("Fit lift-off speed", r"N_{lift} = N_{mcs}\,\frac{1}{\omega}\sqrt{\frac{\delta}{g_i - g_s}}",
              {r"\delta": (v["delta"] * 1e3, "mm"), "g_i": (v["g_imp"], "m s²"), "g_s": (v["g_shaft"], "m s²"), r"\omega": (v["w"], "rad/s"), "N_{mcs}": (v["n_mcs"], "rpm")},
              s["lift_off_rpm"], "rpm", "N_{lift}", note=f"Ratio to MCS {s['lift_off_ratio']:.3f}", ui="Lift-off speed / MCS (≥ 1.15)")
@@ -1064,29 +1132,40 @@ def to_vtu(res: dict, full: bool = True) -> str:
 
 
 def to_calculix(res: dict, mat: dict, rpm: float) -> str:
-    """CalculiX deck of the full 360 impeller (C3D8, centrifugal load) for an independent check."""
+    """CalculiX deck of the full 360 impeller (C3D8I: bricks with incompatible modes, as ours; centrifugal load) for an independent check."""
     sec: Sector = res["_sector"]
     m = sec.m
     X, E_ = sec.nodes, sec.els
-    lines = ["** CentriForge 3D impeller (full 360, C3D8) - centrifugal load at the given speed", "*NODE, NSET=NALL"]
-    n = len(X)
-    for s in range(m["Z"]):
+    lines = ["** CentriForge 3D impeller (full 360, C3D8I) - centrifugal load at the given speed", "*NODE, NSET=NALL"]
+    # 0.7.9: the sectors are joined - a slave (cyclic-face) node of sector s is the master node of sector s + 1. The decks
+    # before wrote every sector's nodes apart, so the sectors were not connected.
+    n, Z = len(X), int(m["Z"])
+    pairs = np.asarray(m["pairs"], int).reshape(-1, 2)
+    master = -np.ones(n, int)
+    master[pairs[:, 1]] = pairs[:, 0]
+    keep = np.flatnonzero(master < 0)
+    kidx = -np.ones(n, int)
+    kidx[keep] = np.arange(len(keep))
+    nk = len(keep)
+    gid = np.array([np.where(master < 0, s * nk + kidx, ((s + 1) % Z) * nk + kidx[np.maximum(master, 0)]) for s in range(Z)])
+    for s in range(Z):
         a = s * m["alpha"]
         R = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
-        for i, p in enumerate(X @ R.T):
-            lines.append(f"{s * n + i + 1}, {p[0]:.7e}, {p[1]:.7e}, {p[2]:.7e}")
-    lines.append("*ELEMENT, TYPE=C3D8, ELSET=EALL")
+        for i, p in zip(keep, X[keep] @ R.T):
+            lines.append(f"{s * nk + kidx[i] + 1}, {p[0]:.7e}, {p[1]:.7e}, {p[2]:.7e}")
+    lines.append("*ELEMENT, TYPE=C3D8I, ELSET=EALL")
     k = 1
-    for s in range(m["Z"]):
+    for s in range(Z):
         for el in E_:
-            lines.append(f"{k}, " + ", ".join(str(s * n + q + 1) for q in el))
+            lines.append(f"{k}, " + ", ".join(str(gid[s][q] + 1) for q in el))
             k += 1
     ring = [int(m["gid"][0, j, 0]) for j in range(m["gid"].shape[1]) if m["gid"][0, j, 0] >= 0]
-    lines += ["*NSET, NSET=FIX", ", ".join(str(s * n + q + 1) for s in range(m["Z"]) for q in ring),
+    fix = sorted({int(gid[s][q]) + 1 for s in range(Z) for q in ring})
+    lines += ["*NSET, NSET=FIX", ", ".join(map(str, fix)),
               "*MATERIAL, NAME=MAT", "*ELASTIC", f"{mat['E_pa']:.6e}, {mat['poisson']}", "*DENSITY", f"{mat['density_kg_m3']}",
               "*SOLID SECTION, ELSET=EALL, MATERIAL=MAT"]
     # rigid body: axial at the bore ring, node A fixed in-plane, node B (opposite) fixed normal to AB
-    A, B = ring[0], (m["Z"] // 2) * n + ring[0]
+    A, B = int(gid[0][ring[0]]), int(gid[m["Z"] // 2][ring[0]])
     pa = X[ring[0]]
     Rb = np.array([[math.cos((m["Z"] // 2) * m["alpha"]), -math.sin((m["Z"] // 2) * m["alpha"])], [math.sin((m["Z"] // 2) * m["alpha"]), math.cos((m["Z"] // 2) * m["alpha"])]])
     pb = Rb @ pa[:2]

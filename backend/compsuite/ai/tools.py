@@ -251,13 +251,18 @@ _T: list[tuple[str, str, dict, str]] = [
      "lift-off, Goodman HCF, LCF, the SAFE diagram and the modes), or the summary table of every impeller of a casing "
      "(impeller 'all'). Returns the acceptance criteria (value, limit, unit, status), the checks and the headline numbers; part "
      "gives one part in full (modes, safe, bore_path, fit, convergence, inputs, model, validation, overspeed_frames, steps). "
-     "A few seconds per impeller (fine mesh: longer). Reports and models: export_file impeller-fea.*.",
+     "A few seconds per impeller (fine mesh: longer). solver: centriforge (ours), datum_mesh or both (default both when Datum "
+     "Mesh is installed): Datum Mesh solves the same impeller as a full wheel of 10-node tetrahedra (about a minute) and returns "
+     "the comparison with ours (each quantity, difference, tolerance, agree), its rotating-disc hand check and the acceptance "
+     "judged by the chosen solver; when it is not installed the result says so and is ours. Reports and models: export_file impeller-fea.*.",
      _obj({"casing": CASING, "impeller": _s("Impeller number from 1 (default 1), or 'all' for the table of every impeller"),
            "mesh": _s("Mesh: coarse, medium (default) or fine", enum=["coarse", "medium", "fine"]),
            "shrink_fit_um_per_mm": {"type": "number", "minimum": 0, "maximum": 10, "description": "Shrink fit per mm of bore, µm/mm (0 = automatic, default)"},
            "min_radial_interference_mm": {"type": "number", "minimum": 0, "maximum": 2, "description": "Minimum radial interference, mm (0 = vendor value or automatic)"},
            "diffuser_vanes": _i("Diffuser vanes (0 = vaneless, default)", minimum=0, maximum=60),
            "starts_per_year": _i("Starts per year for the LCF life (default 300)", minimum=0, maximum=100000),
+           "solver": _s("Solver whose results judge the acceptance: centriforge, datum_mesh or both (one impeller only)",
+                        enum=["centriforge", "datum_mesh", "both"]),
            "part": PART, **PAGE}), "both"),
     ("shop_tests", "Mechanical › Shop tests: the API 617 balancing limits (each impeller and the rotor planes), the rotor class, "
      "the thrust, the running-test plan with the predicted response and, with readings, their evaluation: the residual "

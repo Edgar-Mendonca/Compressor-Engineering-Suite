@@ -55,7 +55,7 @@ Claude Desktop ──stdio (MCP, one JSON-RPC message per line)──▶ CentriF
 | Aero › Studies | Thermo | ✅ `get_results` (`gas`, `case_gas`); the property chart: `list_charts`, `send_chart_to_datum_plot` |
 | Aero › Performance report | Word, PDF, Excel | ✅ `export_file` (`casebook.docx` / `.pdf` / `.xlsx`) |
 | Mechanical › Impellers | Impeller design, CFD-lite | ✅ `get_results` (`casings.0.impellers`, CFD-lite in the full run), `get_calculation_steps` |
-| Mechanical › Impellers | Impeller FEA (3D) | ✅ `impeller_fea` (one impeller: acceptance, checks, modes, SAFE, fit, convergence, steps; or every impeller of a casing), `export_file` (`impeller-fea.pdf`, `.vtu`, `.inp`) |
+| Mechanical › Impellers | Impeller FEA (3D) | ✅ `impeller_fea` (one impeller: acceptance, checks, modes, SAFE, fit, convergence, steps; or every impeller of a casing; `solver` centriforge, datum_mesh or both: the Datum Mesh comparison and the acceptance judged by the chosen solver), `export_file` (`impeller-fea.pdf`, `.vtu`, `.inp`) |
 | Mechanical › Impellers | CFD-lite report and files | ✅ `export_file` (`impeller-cfd.pdf`, `impeller-cfd.zip`) |
 | Mechanical › Rotor | Rotor & thrust, Bearings & seals | ✅ `get_results` (`casings.0.rotor`, `…bearing_rated`, `…seals`), `get_inputs`/`set_inputs` (`shaft`, `bearings`, `seals`) |
 | Mechanical › Materials & tests | Materials | ✅ `get_results` (`materials`, `material_assessment`, `sour_service`), `export_file` (`material-selection.pdf`) |

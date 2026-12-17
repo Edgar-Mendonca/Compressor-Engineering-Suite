@@ -326,7 +326,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.7.6** ✅ | Open items | Stepped shaft, balance piston from its area, critical speeds in the quick run, train power like the vendor's, data warnings, numeric version order |
 | **0.7.7** ✅ | Links to Datum apps | Graphs to Datum Plot, data to Datum Schema, hand checks to Datum Calc |
 | **0.7.8** ✅ | AI Link | Claude reads and changes the open project (MCP) |
-| 0.7.9 | FEA on Datum Mesh | Impeller and disc stress solved by Datum Mesh; our solver kept as a cross-check |
+| **0.7.9** ✅ | FEA on Datum Mesh | Impeller stress solved by Datum Mesh beside our own solver, with a comparison; our brick element corrected |
 | 0.7.10 | Bearings, seals and lube detail | Thermo-hydrodynamic bearings, damper seals, thrust bearing film, API 614 systems |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |

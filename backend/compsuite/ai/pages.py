@@ -344,7 +344,51 @@ def impeller_fea(doc: Doc, a: dict) -> dict:
             "acceptance": _rows(r.get("acceptance")), "checks": _rows(r.get("checks")), "material": r.get("material"), "speeds": _rows([r.get("speeds")])[0],
             "safe_hits_in_range": sum(1 for h in (r.get("safe") or {}).get("hits") or [] if h.get("in_range")),
             "validation": compact(r.get("validation"), 1, 6, 3)}
+    mesh = _datum_mesh(a, A.FEARequest(project=m, casing=cas, impeller=i, opts=o))
+    if mesh is not None:
+        head.update(mesh["head"])
+        if mesh.get("page"):
+            r = {**r, "datum_mesh": mesh["page"]}
     return _view(r, a, head)
+
+
+def _datum_mesh(a: dict, req) -> Optional[dict]:
+    """0.7.9: the solver choice of impeller_fea. 'centriforge' is ours alone; 'datum_mesh' or 'both' also solve the impeller
+    in Datum Mesh (full wheel of 10-node tetrahedra, about a minute) and judge the acceptance by that choice. Default: both
+    when Datum Mesh is installed, else ours."""
+    from compsuite.api import datum_mesh as AM
+    from compsuite.datum import mesh as DM
+    from compsuite.structural import mesh_link as L
+    solver = str(a.get("solver") or "").strip().lower()
+    if solver and solver not in ("centriforge", "datum_mesh", "both"):
+        raise ToolError("solver is centriforge, datum_mesh or both")
+    st = DM.status()
+    if not solver:
+        solver = "both" if st["available"] else "centriforge"
+    if str(a.get("part") or "") not in ("", "datum_mesh", "acceptance") and st["available"] and solver != "centriforge":
+        page = AM.solve(req) if AM.cached(req) else None      # reading another part: no new Datum Mesh solve
+        return {"head": {"solver": solver}, "page": page} if page else {"head": {"solver": solver}}
+    if solver == "centriforge":
+        return {"head": {"solver": "centriforge", "datum_mesh": {"installed": st["available"], "version": st.get("version"),
+                                                                  "how": "solver 'both' also solves this impeller in Datum Mesh" if st["available"]
+                                                                  else f"Datum Mesh is not installed (download: {DM.DOWNLOAD})"}}}
+    page = AM.solve(req)
+    if not page.get("available"):
+        return {"head": {"solver": "centriforge", "datum_mesh": {"installed": False, "message": page.get("message"), "download": page.get("download")}}}
+    acc = L.with_solver(page["acceptance"], solver)
+    rows = [{"case": x["case"], "quantity": x["quantity"], "unit": x["unit"], "centriforge": _num(x["centriforge"]), "datum_mesh": _num(x["datum_mesh"]),
+             "diff_pct": _num(x["diff_pct"]), "tolerance_pct": x["tolerance_pct"], "agree": x["agree"]} for x in page["rows"]]
+    d = page.get("disc") or {}
+    head = {"solver": solver, "qualified": all(x["status"] == "pass" for x in acc),
+            "acceptance": [{k: _num(x.get(k)) for k in ("criterion", "centriforge", "datum_mesh", "limit", "unit", "status_centriforge",
+                                                         "status_datum_mesh", "status", "judged_by")} for x in acc],
+            "datum_mesh": {"installed": True, "version": page["solver"].get("version"), "agree": page["agree"],
+                           "agreeing": f"{page['n_agree']} of {page['n_rows']}", "comparison": rows,
+                           "model": {k: _num(v) for k, v in page["model"].items()}, "seconds": _num(page.get("seconds")),
+                           "disc_hand_check_error_pct": {k: {q: _num(v) for q, v in e.items()} for k, e in (d.get("error_pct") or {}).items()},
+                           "not_in_its_model": "temperature, plasticity, modes and fatigue (CentriForge only)",
+                           "more": "part 'datum_mesh' for the full result (cases, fit, load checks, assumptions)"}}
+    return {"head": head, "page": page}
 
 
 # ---------------------------------------------------------------- shop tests
