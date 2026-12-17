@@ -3,6 +3,11 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.11 - 2026-12-17
+- **Centre drum on back-to-back rotors**: with the balance-piston role centre drum (the default on back-to-back machines) the rotor has no separate end piston; the drum between the two sections balances the thrust (drum annulus over the hubs with each side's back-cavity pressure), from the stated diameter or area, else the division-wall land. Rotor mass, span, seal list, stability, recirculation, drawings and reports follow. Choose separate piston to keep an end piston
+- **Drum leakage limit**: its own criterion, 5 % of the flow of the section it passes again (Criteria › centre drum leakage), instead of the 3 % piston limit; the check names the section
+- **Pages**: centre drum on Seals, Rotor (drum diameter, drum force in the thrust table) and Shop tests; AI Link get_seals gives the thrust balance
+
 ## 0.7.10 - 2026-12-17
 - **Tilting-pad journal bearings, thermo-hydrodynamic**: finite-length film on every pad with pad tilt, pad-by-pad heat balance with hot-oil carry-over, babbitt temperature at the 75/75 sensor and the peak, loss, oil flow and drain temperature, 8 coefficients reduced at running speed; per-pad table and film plots on Bearings. The old short-bearing model was about twice too stiff at short pads
 - **Thrust bearing film**: tilting-pad thrust faces with load capacity (film and temperature limits), minimum film, pad temperature, loss and oil flow for normal and reverse thrust; collar sized so the film carries the load

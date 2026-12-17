@@ -56,7 +56,8 @@ def datasheet(project, res: dict) -> list[tuple[str, list[tuple[str, str, str]]]
                    ("Bearing span", _f(rot["bearing_span_m"] * 1e3, 0), "mm"),
                    ("Shaft diameter at impellers", _f(rot["shaft_diameter_impellers_m"] * 1e3, 0), "mm"),
                    ("Journal diameter", _f(rot["journal_diameter_m"] * 1e3, 0), "mm"),
-                   ("Balance piston diameter", _f(rot["balance_piston_diameter_m"] * 1e3, 0), "mm"),
+                   (("Centre drum diameter", _f(rot["centre_drum"]["diameter_m"] * 1e3, 0), "mm") if rot.get("centre_drum") else
+                    ("Balance piston diameter", _f((rot.get("balance_piston_diameter_m") or 0.0) * 1e3, 0), "mm")),
                    ("Residual thrust", _f(rot["thrust"]["residual_n"] / 1e3, 1), "kN"),
                    ("Shaft material", project.shaft.material, ""), ("Impeller material", project.shaft.impeller_material, ""),
                    ("Casing material", project.casing_material, "")]),

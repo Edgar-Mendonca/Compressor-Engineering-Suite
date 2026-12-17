@@ -135,7 +135,7 @@ export function ShopTestsPage(c: Ctx) {
     </div>
     {th && <div className="krow">
       <KvTable title="Balance and thrust bearing" rows={[
-        ["Gross impeller thrust, simple", th.gross_simple_kn, "kN", 1], ["Gross impeller thrust, model", th.gross_model_kn, "kN", 1], ["Balance piston", th.balance_piston_kn, "kN", 1],
+        ["Gross impeller thrust, simple", th.gross_simple_kn, "kN", 1], ["Gross impeller thrust, model", th.gross_model_kn, "kN", 1], th.balance_element === "centre_drum" ? ["Centre drum", th.centre_drum_kn, "kN", 1] : ["Balance piston", th.balance_piston_kn, "kN", 1],
         ["Residual", th.residual_kn, "kN", 1], ["Design swing", th.swing_kn, "kN", 1],
         [`Coupling friction (${th.coupling_type})`, `${kfmt(th.coupling_friction_kn[0], 1)} – ${kfmt(th.coupling_friction_kn[1], 1)}`, "kN"],
         ["Bearing load", th.bearing_load_kn, "kN", 1], ["Bearing rating", th.bearing_rating_kn, "kN", 1], ["Collar speed", th.collar_speed_m_s, "m/s", 0],

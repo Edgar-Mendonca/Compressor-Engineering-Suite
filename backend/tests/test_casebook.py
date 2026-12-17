@@ -326,6 +326,7 @@ def test_stated_balance_piston_sets_the_thrust():
     r = extract(read(pdf(), "sheet.pdf"))
     p, _ = apply(Project(case_book=r.book), 1, 0)
     p.shaft.balance_piston_diameter_mm = 260.0
+    p.seals.balance_piston_role = "separate_piston"    # 0.7.11: back-to-back, so the end piston only when stated as one
     rot = run_project(p, "fast")["casings"][0]["rotor"]
     th = rot["thrust"]
     assert rot["balance_piston_diameter_m"] == pytest.approx(0.260)

@@ -1,4 +1,5 @@
-"""Rotor axial thrust: impellers, balance piston, coupling friction and thrust-bearing checks.
+"""Rotor axial thrust: impellers, balance piston (or the centre drum of a back-to-back rotor), coupling friction and
+thrust-bearing checks.
 
 Impeller thrust (simple method): stage pressure rise acting on the annulus between
 the eye seal and the shaft, plus the inlet momentum, F = dp * pi/4 (D_eye^2 - d^2) + m c1.
@@ -44,11 +45,22 @@ def _steps(rec, rows, impellers, stages, d, m_dot, total, th, fa, T, d_cpl, ctyp
                   "c_1": (imp.get("inlet_cm_m_s", 0.0), "m/s")}, r["thrust_kn"], "kN", "F_i", row=i, ui="Thrust kN")
     rec.step("Gross impeller thrust", r"F_g = \sum F_i", {}, total / 1e3, "kN", "F_g",
              note=f"Simple sum of the impeller table; the rotor layout uses {th['gross_impeller_n'] / 1e3:.1f} kN from the impeller design", ui="Gross impeller thrust (simple / model)")
-    rec.step("Balance piston force", r"F_{bp} = \Delta p\,\frac{\pi}{4}\,(d_{bp}^2 - d_s^2)", {}, th["balance_piston_n"] / 1e3, "kN", "F_{bp}",
-             note="From the rotor layout (discharge minus suction pressure on the piston annulus)", ui="Balance piston")
-    rec.step("Residual thrust", r"F_r = F_g - F_{bp},\quad F_{sw} = 0.3\,|F_g|",
-             {"F_g": (th["gross_impeller_n"], "N"), "F_{bp}": (th["balance_piston_n"], "N")}, th["residual_n"] / 1e3, "kN", "F_r",
-             note=f"Design swing {th['design_swing_n'] / 1e3:.1f} kN", ui="Residual / design swing")
+    if th.get("balance_element") == "centre_drum":
+        # 0.7.11: back-to-back rotor whose balance piston is the centre drum: no separate piston, the drum between the two section
+        # discharges takes its annulus off the two back faces next to it (mechanical.rotor.centre_drum)
+        rec.sym(**{"F_{cd}": ("Centre drum force (positive toward the coupling)", "N")})
+        rec.step("Centre drum force", r"F_{cd} = -(s_a\,\bar p_a + s_b\,\bar p_b)\,\frac{\pi}{4}\,(d_{cd}^2 - d_h^2)", {}, th["centre_drum_n"] / 1e3, "kN",
+                 "F_{cd}", note="From the rotor layout: the two sections' back-cavity pressures at the centre drum on its annulus over the impeller "
+                                "hubs; no separate balance piston (seals.balance_piston_role = centre drum)", ui="Centre drum")
+        rec.step("Residual thrust", r"F_r = F_g + F_{cd},\quad F_{sw} = 0.3\,|F_g|",
+                 {"F_g": (th["gross_impeller_n"], "N"), "F_{cd}": (th["centre_drum_n"], "N")}, th["residual_n"] / 1e3, "kN", "F_r",
+                 note=f"Design swing {th['design_swing_n'] / 1e3:.1f} kN", ui="Residual / design swing")
+    else:
+        rec.step("Balance piston force", r"F_{bp} = \Delta p\,\frac{\pi}{4}\,(d_{bp}^2 - d_s^2)", {}, th["balance_piston_n"] / 1e3, "kN", "F_{bp}",
+                 note="From the rotor layout (discharge minus suction pressure on the piston annulus)", ui="Balance piston")
+        rec.step("Residual thrust", r"F_r = F_g - F_{bp},\quad F_{sw} = 0.3\,|F_g|",
+                 {"F_g": (th["gross_impeller_n"], "N"), "F_{bp}": (th["balance_piston_n"], "N")}, th["residual_n"] / 1e3, "kN", "F_r",
+                 note=f"Design swing {th['design_swing_n'] / 1e3:.1f} kN", ui="Residual / design swing")
     if ctype == "gear":
         rec.step("Coupling friction thrust", r"F_a = \mu\,\frac{2\,T}{D_p},\quad D_p = 1.6\,d_c,\quad \mu = 0.15 \ldots 0.30",
                  {"T": (T, "N·m"), "d_c": (d_cpl, "m")}, fa[1] / 1e3, "kN", "F_a", note=f"Range {fa[0] / 1e3:.1f} to {fa[1] / 1e3:.1f} kN; upper value used", ui="Coupling friction")
@@ -140,7 +152,8 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
         if c["status"] == "fail":
             rec.warn(f"{c['check']}: {c['value']:.2f} ({c['criterion']})")
     return {"impellers": rows, "gross_simple_kn": total / 1e3, "gross_model_kn": th["gross_impeller_n"] / 1e3,
-            "balance_piston_kn": th["balance_piston_n"] / 1e3, "residual_kn": residual / 1e3, "swing_kn": th["design_swing_n"] / 1e3,
+            "balance_piston_kn": th["balance_piston_n"] / 1e3, "centre_drum_kn": th.get("centre_drum_n", 0.0) / 1e3,
+            "balance_element": th.get("balance_element", "balance_piston"), "residual_kn": residual / 1e3, "swing_kn": th["design_swing_n"] / 1e3,
             "coupling_type": coupling_type, "coupling_friction_kn": [fa[0] / 1e3, fa[1] / 1e3], "bearing_load_kn": load / 1e3,
             "bearing_rating_kn": rating / 1e3, "load_ratio": load / rating, "collar_speed_m_s": collar_speed,
             "max_diaphragm_dp_bar": max(r["diaphragm_dp_bar"] for r in rows), "checks": checks, "trace": rec,

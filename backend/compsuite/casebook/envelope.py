@@ -64,7 +64,7 @@ def envelope(full: dict, sets: list[dict]) -> dict | None:
 
 def worst_seals(seal_analysis, gas, sub: dict, impellers: list[dict], project, rotor: dict, sets: list[dict]) -> dict | None:
     """Labyrinth and balance-piston leakage of every case on the bundle machine; returns the worst (highest eye + interstage
-    leakage share of a stage, and highest balance-piston share) with the case each comes from."""
+    leakage share of a stage, highest balance-piston share and highest centre drum share) with the case each comes from."""
     worst = None
     impellers = [{k: v for k, v in i.items() if k != "static"} for i in impellers]   # static pressures are per case: recomputed
     for s in sets:
@@ -77,13 +77,16 @@ def worst_seals(seal_analysis, gas, sub: dict, impellers: list[dict], project, r
         except Exception:  # noqa: BLE001 - a case the seal model cannot evaluate is left out of the envelope
             continue
         lk, bp = r["leakage"], r["balance_piston"].get("leakage_pct") or 0.0
+        cd = max((x["leakage_pct"] for x in r.get("section_seals") or [] if x["kind"] == "division_wall"), default=None)
         if worst is None:
             worst = {"eye_interstage_pct": lk["eye_interstage_pct"], "eye_case": s["case"], "worst_stage": lk["worst_stage"],
-                     "balance_piston_pct": bp, "bp_case": s["case"], "cases": 0}
+                     "balance_piston_pct": bp, "bp_case": s["case"], "centre_drum_pct": cd, "drum_case": s["case"], "cases": 0}
         if lk["eye_interstage_pct"] > worst["eye_interstage_pct"]:
             worst.update(eye_interstage_pct=lk["eye_interstage_pct"], eye_case=s["case"], worst_stage=lk["worst_stage"])
         if bp > worst["balance_piston_pct"]:
             worst.update(balance_piston_pct=bp, bp_case=s["case"])
+        if cd is not None and (worst["centre_drum_pct"] is None or cd > worst["centre_drum_pct"]):
+            worst.update(centre_drum_pct=cd, drum_case=s["case"])      # 0.7.11: the centre drum (division wall) share of its section flow
         worst["cases"] += 1
     return worst
 

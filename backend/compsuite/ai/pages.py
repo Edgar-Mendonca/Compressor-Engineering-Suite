@@ -444,7 +444,7 @@ def shop_tests(doc: Doc, a: dict) -> dict:
     head = {"casing": cas + 1, "speeds": _rows([out["speeds"]])[0], "rotor_class": out["rotor_class"],
             "component_balance": _rows(out["component_balance"], ("component", "mass_kg", "governing_g_mm", "eccentricity_um")),
             "rotor_balance": _rows(out["rotor_balance"], ("plane", "static_load_kg", "governing_g_mm", "eccentricity_um")),
-            "thrust": {k: _num(th.get(k)) for k in ("residual_kn", "swing_kn", "bearing_load_kn", "bearing_rating_kn", "load_ratio", "balance_piston_kn")},
+            "thrust": {k: _num(th.get(k)) for k in ("residual_kn", "swing_kn", "bearing_load_kn", "bearing_rating_kn", "load_ratio", "balance_piston_kn", "centre_drum_kn")},
             "thrust_checks": _rows(th.get("checks")), "running_test": {"limit_um": _num(out["running_test"]["limit_um"]), "status": out["running_test"]["status"],
                                                                       "readings_evaluated": len(out["running_test"].get("evaluation") or [])},
             "overspeed": {"status": out["overspeed"]["status"], "rows": _rows(out["overspeed"]["rows"]), "allowable_um": out["overspeed"]["allowable_um"],
@@ -781,6 +781,23 @@ def page_export(project: dict, kind: str, o: dict) -> Optional[tuple[bytes, str]
 
 
 # ---------------------------------------------------------------- seals (0.7.10)
+def _thrust_balance(cas: dict) -> dict:
+    """What balances the impeller thrust (0.7.11): the separate balance piston or, back-to-back with the piston read as the centre
+    drum, the drum between the two sections."""
+    ro = cas.get("rotor") or {}
+    th = ro.get("thrust") or {}
+    cd = ro.get("centre_drum")
+    out = {"element": th.get("balance_element", "balance_piston"), "gross_kn": _num(th.get("gross_impeller_n", math.nan) / 1e3),
+           "residual_kn": _num(th.get("residual_n", math.nan) / 1e3), "units": {"force": "kN", "diameter": "mm", "area": "m²"}}
+    if cd:
+        out["centre_drum"] = {"diameter_mm": _num(cd["diameter_m"] * 1e3), "area_m2": _num(cd["area_m2"]), "hub_diameter_mm": _num(cd["hub_diameter_m"] * 1e3),
+                              "force_kn": _num(cd["force_n"] / 1e3), "dp_bar": _num(cd["dp_pa"] / 1e5), "source": cd["source"],
+                              "high_pressure_section": cd["high_section"]}
+    elif ro.get("balance_piston_diameter_m"):
+        out["balance_piston"] = {"diameter_mm": _num(ro["balance_piston_diameter_m"] * 1e3), "force_kn": _num(th.get("balance_piston_n", math.nan) / 1e3)}
+    return out
+
+
 def get_seals(doc: Doc, a: dict) -> dict:
     """Mechanical › Seals of one casing from the last run: every seal with its type, clearance, pressures and leakage, the
     balance-piston reading the vendor data are compared with, and the stiffness and damping against whirl frequency."""
@@ -810,7 +827,9 @@ def get_seals(doc: Doc, a: dict) -> dict:
         rows.append({"seal": x["name"], "type": x.get("seal_type", "labyrinth"), "role": x.get("role"), "clearance_mm": _num(x.get("clearance_mm")),
                      "p_up_bara": _num(x.get("p_up_bara")), "p_down_bara": _num(x.get("p_down_bara")), "leakage_kg_s": _num(x.get("leakage_kg_s")),
                      "leakage_pct": _num(x.get("leakage_pct")), "pct_of_kg_s": _num(x.get("leakage_basis_kg_s")),
-                     "leakage_2x_clearance_kg_s": _num(x.get("mass_flow_2x_clearance_kg_s")), "choked": bool(x.get("choked")), "goes": x.get("goes")})
+                     "leakage_2x_clearance_kg_s": _num(x.get("mass_flow_2x_clearance_kg_s")), "choked": bool(x.get("choked")), "goes": x.get("goes"),
+                     **({"limit_pct": _num(x["limit_pct"]), "basis": x.get("basis"), "balances_thrust": bool(x.get("balances_thrust"))}
+                        if x.get("limit_pct") is not None else {})})
     bp = se.get("balance_piston") or {}
     if bp.get("present", True):
         rows.append({"seal": "Balance piston", "type": bp.get("seal_type", "labyrinth"), "role": bp.get("role"), "clearance_mm": _num(bp.get("clearance_mm")),
@@ -830,9 +849,12 @@ def get_seals(doc: Doc, a: dict) -> dict:
                  "eye_interstage": {"worst_stage": lk.get("worst_stage"), "worst_pct": _num(lk.get("eye_interstage_pct")),
                                     "all_stages_pct": _num(lk.get("total_pct")), "limit_pct": _num(lk.get("limit_pct")), "status": lk.get("status")},
                  "internal_recirculation_kg_s": _num(se.get("internal_recirculation_kg_s")),
+                 "thrust_balance": _thrust_balance(cas[ci]),
                  "note": "Labyrinths: Neumann carry-over with Chaplygin contraction tooth by tooth (last tooth may choke); damper seals "
                          "(hole-pattern, honeycomb): isothermal bulk flow with cell storage; pocket damper: partitioned pockets. Leakage % "
-                         "is of the compressor flow, the division wall's of the section it passes again. Coefficients at rated speed, "
+                         "is of the compressor flow, the division wall's (centre drum) of the section it passes again, held to its own limit "
+                         "(criteria.seal_centre_drum_leakage_max_pct). A back-to-back rotor whose balance piston is the centre drum has no "
+                         "separate piston: thrust_balance gives the drum's diameter, area and force. Coefficients at rated speed, "
                          "nominal clearance, forward whirl; C_eff = C - k/Omega. The Level II stability (get_results "
                          "casings.N.lateral.stability_api617) takes damper seals at the first forward mode's frequency."}
     if want == "coefficients":

@@ -65,7 +65,9 @@ export function RotorPage(c: Ctx) {
         <Field label="Span / diameter" sym="L/D" value={rot.span_to_diameter} unit="-" nd={2} calc />
         <Field label="Shaft at impellers" sym="d" value={rot.shaft_diameter_impellers_m * 1e3} unit="mm" nd={0} calc />
         <Field label="Journal diameter" sym={<>D<sub>j</sub></>} value={rot.journal_diameter_m * 1e3} unit="mm" nd={0} calc />
-        <Field label="Balance piston" sym={<>D<sub>bp</sub></>} value={rot.balance_piston_diameter_m * 1e3} unit="mm" nd={0} calc />
+        {rot.centre_drum
+          ? <Field label="Centre drum" sym={<>D<sub>cd</sub></>} value={rot.centre_drum.diameter_m * 1e3} unit="mm" nd={0} calc hint="Back-to-back: no end piston, the drum balances the thrust" />
+          : <Field label="Balance piston" sym={<>D<sub>bp</sub></>} value={rot.balance_piston_diameter_m * 1e3} unit="mm" nd={0} calc />}
         <Field label="Casing torque" sym="T" value={rot.casing_torque_nm} unit="N·m" nd={0} calc />
       </Fold>
       {shaftFold}
@@ -235,9 +237,9 @@ export function BearingsSealsPage(c: Ctx) {
       tools={<Seg value={prof} items={[["t_c", "T"], ["p_mpa", "p"], ["h_um", "h"]]} onChange={(v) => setProf(v as typeof prof)} label="Quantity" />}
       data={rb.film_profiles.map((p: Json, j: number) => ({ x: p.angle_deg, y: p[prof], name: `Pad ${p.pad}`, mode: "lines", line: { color: pc(j) } }))}
       layout={{ xaxis: { title: "Angle θ [°]" }, yaxis: { title: `${PROF[prof][0]} [${PROF[prof][1]}]` } }} />}
-    <ResultTable title="Thrust bearing" rows={[k.rotor.thrust]} cols={colsOf([["Gross kN", (t) => t.gross_impeller_n / 1e3, 1], ["Piston kN", (t) => t.balance_piston_n / 1e3, 1],
+    <ResultTable title="Thrust bearing" rows={[k.rotor.thrust]} cols={colsOf([["Gross kN", (t) => t.gross_impeller_n / 1e3, 1], [k.rotor.centre_drum ? "Drum kN" : "Piston kN", (t) => (k.rotor.centre_drum ? t.centre_drum_n : t.balance_piston_n) / 1e3, 1],
       ["Residual kN", (t) => t.residual_n / 1e3, 1], ["Design load kN", (t) => t.thrust_bearing_load_n / 1e3, 1], ["Collar mm", (t) => t.collar_diameter_m * 1e3, 0]])}
-      foot={<span>Gross impeller thrust, balance piston force, residual thrust, thrust bearing design load and collar diameter.</span>} />
+      foot={<span>Gross impeller thrust, {k.rotor.centre_drum ? "centre drum force (back-to-back: the drum between the sections balances the thrust, no end piston; positive toward the coupling)" : "balance piston force"}, residual thrust, thrust bearing design load and collar diameter.</span>} />
     {thr && <ResultTable title="Thrust bearing film (tilting pads, THD)" sub={`${thr.geometry.pads_active} + ${thr.geometry.pads_inactive} pads · ${f(thr.geometry.inner_diameter_mm, 0)} / ${f(thr.geometry.outer_diameter_mm, 0)} mm · pivot ${f(thr.geometry.pivot_offset, 2)} · float ${f(thr.geometry.axial_float_mm, 2)} mm`}
       rows={[thr.active, thr.reverse]} mark={(r) => (r.load_fraction != null && r.load_fraction > thr.limits.load_fraction_max ? "fail" : "ok")}
       cols={colsOf([["Load case", (r) => (r.case === "active" ? "Normal (active face)" : "Reverse / surge (inactive)")], ["Load kN", (r) => r.load_kn, 1],

@@ -436,7 +436,15 @@ class Criteria(BaseModel):
     thrust_load_fraction_max: float = Field(0.5, description="Thrust load / load capacity (API 617: at most 50 % of the ultimate rating)")
     surge_margin_min: float = Field(0.10, description="Minimum surge margin at each operating case (flow fraction)")
     impeller_burst_margin_min: float = 1.3
-    seal_balance_piston_leakage_max_pct: float = 3.0
+    seal_balance_piston_leakage_max_pct: float = Field(3.0, description="Separate balance piston: leakage as a share of the compressor flow "
+                                                                         "(it returns to the first suction and passes every stage again)")
+    # 0.7.11: the centre drum of a back-to-back rotor leaks from the high-pressure section discharge into the low-pressure one and
+    # passes only the high-pressure section again, so its share is of that section's flow. The loss of a recirculating leak is
+    # about its share times the power of the impellers it passes again: 3 % of the casing flow through every stage (the piston
+    # limit) costs about 3 % of the casing power; the same loss through a high-pressure section taking 50-60 % of the casing
+    # power is 5-6 % of that section's flow. 5 % is the lower end, and equals the per-stage eye + interstage leakage target.
+    seal_centre_drum_leakage_max_pct: float = Field(5.0, description="Centre drum (division wall) of a back-to-back rotor: leakage as a share "
+                                                                      "of the flow of the section it passes again (the high-pressure section)")
 
 
 class MaterialRecord(BaseModel):

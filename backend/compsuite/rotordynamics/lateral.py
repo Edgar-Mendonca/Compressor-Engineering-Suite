@@ -554,6 +554,8 @@ def clearance_stations(model, rotor: dict, seals: dict | None, project, bc: dict
         rc_mm = eye.get(c["label"])
         if c["label"].startswith("Balance") and seals:
             rc_mm = seals["balance_piston"]["clearance_mm"]
+        if c["label"] == "Division wall" and seals:       # 0.7.11: the centre drum, listed when it balances the thrust
+            rc_mm = next((s_["clearance_mm"] for s_ in seals.get("section_seals") or [] if s_["kind"] == "division_wall"), None)
         if rc_mm is None:
             rc_mm = sd.labyrinth_clearance_mm or labyrinth_clearance(c["diameter_m"]) * 1e3
         out.append({"label": c["label"], "z_m": c["z_m"], "diametral_clearance_um": 2 * rc_mm * 1e3})

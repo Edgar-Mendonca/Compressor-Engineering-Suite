@@ -200,8 +200,9 @@ def test_back_to_back_stated_piston_is_the_centre_drum_by_default(btb_runs):
     sa, sb = ra["casings"][0]["seals"], rb["casings"][0]["seals"]
     (dwa,), (dwb,) = sa["section_seals"], sb["section_seals"]
     c_stated = pa.seals.balance_piston_clearance_mm
-    # centre drum: the stated clearance goes to the division wall; the end piston takes the clearance rule - and vice versa
-    assert dwa["clearance_mm"] == pytest.approx(c_stated) and sa["balance_piston"]["clearance_mm"] != pytest.approx(c_stated)
+    # centre drum: the stated clearance goes to the division wall, and (0.7.11) there is no end piston; separate piston: the
+    # stated clearance goes to the end piston and the division wall takes the clearance rule
+    assert dwa["clearance_mm"] == pytest.approx(c_stated) and sa["balance_piston"]["present"] is False
     assert sb["balance_piston"]["clearance_mm"] == pytest.approx(c_stated) and dwb["clearance_mm"] != pytest.approx(c_stated)
     assert sa["vendor_piston"]["seal"] == "Division wall" and sa["vendor_piston"]["kg_s"] == pytest.approx(dwa["leakage_kg_s"])
     assert sb["vendor_piston"]["seal"] == "Balance piston" and sb["vendor_piston"]["kg_s"] == pytest.approx(sb["balance_piston"]["mass_flow_kg_s"])

@@ -189,6 +189,9 @@ def test_back_to_back_piston_thrust_and_leakage_use_the_same_pressures():
     from compsuite.core.workflow import run_project
     p = Project()
     p.case_book = extract(read(pdf(), "sample.pdf"), {}).book
+    # 0.7.11: a back-to-back rotor has a separate piston at its end only when the datasheet's balance piston is stated as one
+    # (by default it is the centre drum, and there is no end piston: test_centre_drum_0711)
+    p.case_book.bundles[0].construction_detail.balance_piston_role = "separate_piston"
     r = run_project(apply(p, 0, 1)[0], "quick")
     st = r["sizing"]["stages"]
     cas = r["casings"][0]

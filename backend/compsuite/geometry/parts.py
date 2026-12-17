@@ -602,12 +602,21 @@ def between_bearing(project, res: dict, geo: dict) -> dict:
         rs = dw["od"] / 2
         k4 = next((k for k in range(nst) if last[k]), 0)
         R = max(S[k4]["rh"], rs + max(SLEEVE_T * dw["od"], 6.0))
-        slv = Part("dw-sleeve", "Division wall sleeve", "rotating", box(dw["z0"], rs, dw["z1"], R), "AISI 410", features={"fit": fit(dw["od"])},
-                   views=("section", "rotor", "assembly"))
+        # 0.7.11: a centre drum that balances the thrust (back-to-back, balance piston read as the drum) is drawn with the seal
+        # module's land and clearance (a stated piston diameter / clearance is the drum's)
+        dw_s = next((x for x in (cas.get("seals") or {}).get("section_seals") or [] if x["kind"] == "division_wall"), None) if ro.get("centre_drum") else None
+        if dw_s:
+            R = max(dw_s["diameter_mm"] / 2, rs + max(SLEEVE_T * dw["od"], 6.0))
+            if dw_s["diameter_mm"] / 2 < rs + max(SLEEVE_T * dw["od"], 6.0) - 0.25:
+                checks.append({"item": "Centre drum", "status": "attention",
+                               "text": f"Centre drum diameter {dw_s['diameter_mm']:.0f} mm leaves no sleeve wall on the {dw['od']:.0f} mm shaft: drawn {2 * R:.0f} mm"})
+        slv = Part("dw-sleeve", "Centre drum (division wall sleeve)" if dw_s else "Division wall sleeve", "rotating", box(dw["z0"], rs, dw["z1"], R),
+                   "AISI 410", features={"fit": fit(dw["od"]), "d": 2 * R}, views=("section", "rotor", "assembly"))
         rot.append(slv)
         items.append((dw["z0"], dw["z1"], R))
-        c_dw = sd.labyrinth_clearance_mm or lab_clearance(2 * R)
-        lab = _place_lab("Division wall labyrinth", "dw", dw["z0"] + 2, dw["z1"] - 2, R, c_dw, sd.balance_piston_teeth, pitch, h, slv, "seal module rule")
+        c_dw = (dw_s["clearance_mm"] if dw_s else None) or sd.labyrinth_clearance_mm or lab_clearance(2 * R)
+        lab = _place_lab("Division wall labyrinth", "dw", dw["z0"] + 2, dw["z1"] - 2, R, c_dw, sd.balance_piston_teeth, pitch, h, slv,
+                         "seal module, centre drum" if dw_s else "seal module rule")
         sta.append(lab)
         env.append(_lab_env(lab))
     # --- section limits along z (inlet at one end, collector at the other) ------------------------------------------------

@@ -159,7 +159,9 @@ _T: list[tuple[str, str, dict, str]] = [
            "level": _s("fast (default) or full", enum=["fast", "full"])}, ["path", "values"]), "both"),
     ("get_seals", "Mechanical › Seals of one casing from the last run: every seal (eye, interstage, division wall, balance "
      "piston) with its type (labyrinth, hole-pattern, honeycomb, pocket damper), clearance, pressures, leakage and its % basis, "
-     "the 2x-clearance flow; which seal the vendor's 'balance piston' is read as (seals.balance_piston_role) and its flow; with "
+     "the 2x-clearance flow; which seal the vendor's 'balance piston' is read as (seals.balance_piston_role) and its flow; what "
+     "balances the thrust (thrust_balance: the separate piston, or on a back-to-back rotor the centre drum with its diameter, area "
+     "and force - then there is no end piston); the centre drum's leakage limit (share of the section it passes again); with "
      "show 'coefficients', the stiffness K, k and damping C, c, C_eff against whirl frequency of the piston / division wall "
      "(negative K at low frequency on damper seals). Seal inputs: get_inputs / set_inputs on 'seals'.",
      _obj({"casing": CASING, "show": _s("seals (default) or coefficients", enum=["seals", "coefficients"]), **PAGE}), "both"),

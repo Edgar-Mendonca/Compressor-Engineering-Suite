@@ -57,7 +57,7 @@ export function sealList(r: Json, k: Json): Seal[] {
       temp: l.interstage_reversed ? undefined : l.gas_temperature_c });
   });
   (se.section_seals ?? []).forEach((x: Json) => {
-    add({ name: x.name, type: typeOf(x.seal_type, "Labyrinth, between sections") + (x.role === "centre_drum" ? " · balance piston (centre drum)" : "") + (x.geometry_name ? "" : " (not drawn in the geometry model)"), teeth: x.teeth, d: x.diameter_mm,
+    add({ name: x.name, type: typeOf(x.seal_type, "Labyrinth, between sections") + (x.role === "centre_drum" ? (x.balances_thrust ? " · centre drum (balances the thrust, no end piston)" : " · balance piston (centre drum)") : "") + (x.geometry_name ? "" : " (not drawn in the geometry model)"), teeth: x.teeth, d: x.diameter_mm,
       cDesign: x.clearance_mm, ...(x.geometry_name ? geo(x.geometry_name) : {}), pUp: x.p_up_bara, pDown: x.p_down_bara, leak: x.leakage_kg_s, share: x.leakage_pct,
       goes: x.goes, path: "sec", temp: x.gas_temperature_c });
   });
@@ -191,7 +191,7 @@ export function SealsPage(c: Ctx) {
       {s && <Fold id="sel" title={`Selected seal · ${s.id} ${s.name}`} help="k-seal" meta={foldMeta(sealMark(s) === "ok" ? 1 : 0, sealMark(s) === "att" ? 1 : 0, sealMark(s) === "fail" ? 1 : 0)}>
         <Field label="Seal" value={s.id} options={seals.map((x) => [x.id, `${x.id} · ${x.name}`])} onChange={(v) => setSel(String(v))} />
         <Field label="Type" value={s.type} kind="text" calc wide />
-        <Field label="Seal diameter" sym="D" value={s.d ?? null} unit="mm" nd={1} calc hint={s.path === "eye" ? "1.05 × impeller eye" : s.path === "inter" ? "Impeller hub land" : s.path === "sec" ? "Sleeve / hub land, as drawn" : "Geometry model"} />
+        <Field label="Seal diameter" sym="D" value={s.d ?? null} unit="mm" nd={1} calc hint={s.path === "eye" ? "1.05 × impeller eye" : s.path === "inter" ? "Impeller hub land" : s.path === "sec" ? (s.type.includes("balances the thrust") ? "Centre drum, as the rotor's thrust balance has it" : "Sleeve / hub land, as drawn") : "Geometry model"} />
         {s.teeth != null && <Field label="Teeth" sym="z" value={s.teeth} unit="-" nd={0} calc hint="Seals group below" />}
         <Field label="Radial clearance" sym="c" value={s.cDesign ?? null} unit="mm" nd={3} calc hint={sd.labyrinth_clearance_mm ? "Set in the Seals group" : "Design rule (0.0025 D + 0.1 mm) / 2"}
           state={sealMark(s) === "fail" ? "error" : undefined} msg={sealMark(s) === "fail" ? "Measured clearance differs from the design value or is below the minimum." : undefined} />
@@ -237,7 +237,11 @@ export function SealsPage(c: Ctx) {
   const kpis = <KpiStrip items={[
     { label: "Eye + interstage leakage", value: lk?.eye_interstage_kg_s, unit: "kg/s", nd: 2, state: leakMark === "ok" ? undefined : leakMark === "att" ? "att" : "fail" },
     { label: "Worst stage, share of flow", value: lk?.eye_interstage_pct, unit: "%", nd: 2, state: leakMark === "ok" ? "ok" : leakMark === "att" ? "att" : "fail", sub: `limit ${fmt(limit, 1)} %` },
-    ...(se.balance_piston.present !== false ? [{ label: "Balance piston", value: se.balance_piston.leakage_pct, unit: "%", nd: 2, sub: `limit ${fmt(c.project.criteria?.seal_balance_piston_leakage_max_pct ?? 3, 1)} %` }] : []),
+    ...(se.balance_piston.present !== false ? [{ label: "Balance piston", value: se.balance_piston.leakage_pct, unit: "%", nd: 2, sub: `limit ${fmt(c.project.criteria?.seal_balance_piston_leakage_max_pct ?? 3, 1)} % of ṁ` }] : []),
+    // 0.7.11: the centre drum (division wall) has its own limit, a share of the flow of the section it passes again
+    ...(se.section_seals ?? []).filter((x: Json) => x.kind === "division_wall").map((x: Json) => ({ label: x.balances_thrust ? "Centre drum" : "Division wall", value: x.leakage_pct, unit: "%", nd: 2,
+      state: x.limit_pct != null && x.leakage_pct > x.limit_pct ? "fail" as const : undefined,
+      sub: `limit ${fmt(x.limit_pct ?? c.project.criteria?.seal_centre_drum_leakage_max_pct ?? 5, 1)} % of section ${x.basis_section ?? ""} flow` })),
     { label: "Internal recirculation", value: se.internal_recirculation_kg_s, unit: "kg/s", nd: 2 },
     { label: "Cross-coupling Qa", value: se.total_wachel_q_n_m / 1e6, unit: "MN/m", nd: 2, calc: "Total Qa" }]} />;
 
@@ -254,7 +258,7 @@ export function SealsPage(c: Ctx) {
     const vendorPanel = vp ? <Keep><ResultTable testid="seal-vendor-piston" title="Balance piston as the datasheet states it" sub={`seals.balance_piston_role = ${sd.balance_piston_role ?? "auto"} → ${ROLE[vp.role] ?? vp.role}`}
       rows={[vp]} cols={[{ key: "s", label: "Seal compared", get: (x) => x.seal, text: true }, { key: "m", label: "ṁ", sym: "normal", get: (x) => x.kg_s * 3600, unit: "kg/h", nd: 0 },
         { key: "m2", label: "ṁ", sym: "2× clearance", get: (x) => (x.kg_s_2x != null ? x.kg_s_2x * 3600 : "–"), unit: "kg/h", nd: 0 }]}
-      foot={<span>A back-to-back rotor's "balance piston" is read by default as the centre drum (division wall): the stated piston clearance goes to that seal, and its flow is compared with the stated leakage. Set the role to "separate piston" to read it as the seal at the rotor end.</span>} /></Keep> : null;
+      foot={<span>A back-to-back rotor's "balance piston" is read by default as the centre drum (division wall): the rotor then has no separate piston at its end, the drum balances the thrust, the stated piston diameter / area and clearance are the drum's, and its flow is compared with the stated leakage (held to the centre drum limit, a share of the section it passes again). Set the role to "separate piston" to keep a piston at the rotor end.</span>} /></Keep> : null;
     if (tab === "leak") return <div className="kscroll"><Keep>{kpis}</Keep><Keep>{leakPanel}</Keep>{vendorPanel}
       <Keep><ResultTable title="Leakage per stage" sub="Eye and interstage labyrinths" rows={se.labyrinths} cols={[
         { key: "s", label: "Stage", get: (l) => String(l.stage), text: true }, { key: "ed", label: "Eye seal", sym: "D", get: (l) => l.eye_diameter_mm, unit: "mm", nd: 1 },

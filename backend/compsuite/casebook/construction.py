@@ -624,19 +624,27 @@ def construction_use(project, bi: int) -> list[dict]:
         role = d.balance_piston_role or ("centre_drum" if btb else "separate_piston")
         row("detail.balance_piston_role", "Balance piston is", d.balance_piston_role or f"not stated ({'back-to-back' if btb else 'in-line'} bundle)",
             "seals.balance_piston_role", role,
-            ("the centre drum (division wall between the sections): the stated clearance is that seal's, the stated leakage is compared with its flow"
-             if role == "centre_drum" else "a separate piston at the rotor end, to the balance line")
+            ("the centre drum (division wall between the sections): the rotor has no separate piston at its end, the drum balances the "
+             "thrust; the stated diameter / area, clearance and leakage are the drum's (leakage held to the centre drum limit, a share of "
+             "the section it passes again)"
+             if role == "centre_drum" else "a separate piston at the rotor end, to the balance line"
+             + ("; the centre drum (division wall) is then a seal only, held to the centre drum limit" if btb else ""))
             + ("" if d.balance_piston_role else "; from the arrangement - set it on the construction when the datasheet says otherwise"))
     if d.balance_piston_area_m2:
         if c.balance_piston_diameter_mm:
             row("detail.balance_piston_area_m2", "Balance-piston area", d.balance_piston_area_m2, note="shown only: the stated piston diameter is used")
         else:
+            drum = b.layout() == "back_to_back" and (d.balance_piston_role or "centre_drum") == "centre_drum"
             row("detail.balance_piston_area_m2", "Balance-piston area", d.balance_piston_area_m2, "shaft.balance_piston_area_m2", d.balance_piston_area_m2,
+                "the centre drum's annulus over the impeller hubs (back-to-back, no end piston); the rotor model derives the drum diameter"
+                if drum else
                 "taken as the pressurised annulus between the piston land and the shaft-end seal sleeve; the rotor model derives the piston diameter")
     if d.coupling_hub_mass_kg:
         row("detail.coupling_hub_mass_kg", "Coupling hub mass", d.coupling_hub_mass_kg, note="shown only (the rotor model estimates the coupling half from the torque)")
     if c.balance_piston_diameter_mm:
-        row("balance_piston_diameter_mm", "Balance-piston diameter", c.balance_piston_diameter_mm, "shaft.balance_piston_diameter_mm", c.balance_piston_diameter_mm)
+        drum = b.layout() == "back_to_back" and (d.balance_piston_role or "centre_drum") == "centre_drum"
+        row("balance_piston_diameter_mm", "Balance-piston diameter", c.balance_piston_diameter_mm, "shaft.balance_piston_diameter_mm", c.balance_piston_diameter_mm,
+            "the centre drum's diameter (back-to-back: the drum between the sections balances the thrust, no end piston)" if drum else "")
     if c.end_seal_type:
         key = next((k for p, k in SEALS if re.search(p, c.end_seal_type)), None)
         row("end_seal_type", "Shaft end seal", c.end_seal_type, "seals.shaft_end_seal", key, "" if key else "type not recognised")

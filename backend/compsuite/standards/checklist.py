@@ -326,10 +326,19 @@ def build_checklist(project, res: dict) -> dict:
             items.append(_item("Seals", f"Balance piston leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
                                f"{bp_pct:.2f} %", bp_pct <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice", "seals", bp_note))
         for ss in seals.get("section_seals") or []:
-            if ss["kind"] == "division_wall":      # the centre seal of a back-to-back rotor is held to the balance-piston limit
-                items.append(_item("Seals", f"Division wall leakage - {tag}", f"<= {cr.seal_balance_piston_leakage_max_pct} %",
-                                   f"{ss['leakage_pct']:.2f} %", ss["leakage_pct"] <= cr.seal_balance_piston_leakage_max_pct, "Industrial practice",
-                                   "seals", f"{ss['p_up_bara']:.1f} to {ss['p_down_bara']:.1f} bara; {ss['goes']}"))
+            if ss["kind"] == "division_wall":
+                # 0.7.11: the centre drum of a back-to-back rotor has its own criterion, a share of the flow of the section it passes
+                # again (it does not return to the first suction like a separate piston); the worst case of a bundle governs.
+                lim = getattr(cr, "seal_centre_drum_leakage_max_pct", 5.0)
+                sec = ss.get("basis_section")
+                cd_pct, cd_note = ss["leakage_pct"], ""
+                if wc and wc.get("centre_drum_pct") is not None and wc["centre_drum_pct"] > cd_pct:
+                    cd_pct, cd_note = wc["centre_drum_pct"], f"Worst of {wc['cases']} cases: {wc['drum_case']} (design case {ss['leakage_pct']:.2f} %); "
+                items.append(_item("Seals", f"Division wall (centre drum) leakage - {tag}",
+                                   f"<= {lim:g} % of the flow of section {sec} (passes it again)" if sec else f"<= {lim:g} % of the section flow",
+                                   f"{cd_pct:.2f} %", cd_pct <= lim, "Industrial practice (centre drum: share of the high-pressure section flow)",
+                                   "seals", cd_note + f"{ss['p_up_bara']:.1f} to {ss['p_down_bara']:.1f} bara; {ss['goes']}"
+                                   + ("; balances the thrust (no separate piston)" if ss.get("balances_thrust") else "")))
         for co in seals.get("coefficients") or []:
             if co.get("seal_type", "labyrinth") == "labyrinth" or not co.get("rows"):
                 continue

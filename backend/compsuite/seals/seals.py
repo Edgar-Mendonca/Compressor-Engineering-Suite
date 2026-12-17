@@ -522,10 +522,12 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
                               "a reversed difference is computed and reported as reversed flow",
                               "Impeller exit static pressure from the Euler work and exit velocity on the stage polytropic path (impeller module)",
                               "Balance piston upstream = discharge (or the section inlet where an eye faces it, back-to-back), downstream = suction",
-                              "Back-to-back: the vendor's stated balance piston (clearance, leakage) is read as the centre drum (division wall) "
-                              "unless the construction says otherwise (seals.balance_piston_role)",
+                              "Back-to-back: the vendor's stated balance piston (clearance, leakage, diameter, area) is read as the centre drum "
+                              "(division wall) unless the construction says otherwise (seals.balance_piston_role); the rotor then has no "
+                              "separate piston at its end (0.7.11): the drum balances the thrust",
                               "Leakage shares: eye and interstage of the stage's own flow; a division wall of the flow of the section it "
-                              "passes again (the high-pressure section); the balance piston of the first section's flow",
+                              "passes again (the high-pressure section), held to the centre drum criterion; the balance piston of the "
+                              "first section's flow, held to the balance-piston criterion",
                               "Damper seals (hole-pattern, honeycomb, pocket damper) by the bulk-flow / pocket models of seals.damper",
                               "Wachel Bc = 3 (API 617 Level I)", "DGS leakage scaled ~ p^1.5 from the vendor reference point",
                               "Seal gas taken from compressor discharge and filtered",
@@ -649,6 +651,9 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
             od = next((x["od_m"] for x in rotor_geom.get("sections", []) if x["label"] == "Division wall"), rotor_geom["shaft_diameter_impellers_m"])
             k4 = next(k for k in range(n) if k == n - 1 or stages[k + 1]["section"] != stages[k]["section"])
             d = max(land_d(impellers[k4]), od + 2 * max(SLEEVE_T * od, 6e-3))
+            cd = rotor_geom.get("centre_drum") if role == "centre_drum" else None
+            if cd:      # 0.7.11: the centre drum as the rotor's thrust balance has it (a stated piston diameter / area is the drum's)
+                d = cd["diameter_m"]
             hi, lo = (kb, ka) if stages[kb]["P_out_bara"] >= stages[ka]["P_out_bara"] else (ka, kb)
             kind = p_type
             c_w = seal_c(kind, d, stated_bp if role == "centre_drum" else None)
@@ -672,6 +677,7 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
             if role == "centre_drum":
                 vendor = {"seal": name, "role": role, "kg_s": w["mass_flow_kg_s"], "kg_s_2x": w2["mass_flow_kg_s"]}
         else:
+            cd = None
             d = land_d(impellers[ka])
             kind = "labyrinth"
             c_w = clr(d)
@@ -691,9 +697,19 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
         pct = 100 * w["mass_flow_kg_s"] / m_basis
         if recirc:
             total_recirc += w["mass_flow_kg_s"]
+        lim_cd = None
+        if bd["kind"] == "division_wall":
+            # 0.7.11: the centre drum's own criterion, a share of the flow of the section it passes again (Criteria
+            # seal_centre_drum_leakage_max_pct), not the balance piston's share of the compressor flow
+            lim_cd = getattr(getattr(project, "criteria", None), "seal_centre_drum_leakage_max_pct", 5.0)
+            if pct > lim_cd:
+                rec.warn(f"Centre drum (division wall) leakage {pct:.1f} % of the flow of section {stages[a_]['section'] + 1} it passes again "
+                         f"(limit {lim_cd:g} %): consider more teeth, a tighter (abradable) seal or a damper seal")
         rec.step(f"{name} seal leakage", formula_up + _leak_tex(kind), {**_leak_given(w, gas, mw, nt, pitch), r"\dot m_c": (m_basis, "kg/s")}, pct, "%", r"\dot m",
                  note=f"{SEAL_TYPE_NAMES.get(kind, kind)}; {w['mass_flow_kg_s']:.4f} kg/s ({basis_txt}); {goes}; {cav_note}"
                       + ("; clearance stated for the balance piston (centre drum reading)" if (bd["kind"] == "division_wall" and role == "centre_drum" and stated_bp) else "")
+                      + (f"; land {d * 1e3:.1f} mm from the rotor's centre drum ({cd['source']})" if (bd["kind"] == "division_wall" and cd) else "")
+                      + (f"; centre drum criterion <= {lim_cd:g} % of the flow of the section it passes again" if lim_cd is not None else "")
                       + (" — REVERSED against the nominal direction" if w["reversed"] else ""))
         if geo is None:
             rec.warn(f"{name} seal between sections {stages[ka]['section'] + 1} and {stages[kb]['section'] + 1}: computed here, "
@@ -704,7 +720,10 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
                               "p_down_bara": w["p_down"] / 1e5, "reversed": w["reversed"], "gas_temperature_c": w["T_up"] - 273.15,
                               "leakage_kg_s": w["mass_flow_kg_s"], "leakage_pct": pct, "leakage_basis_kg_s": m_basis, "recirculates": recirc, "goes": goes,
                               "mass_flow_2x_clearance_kg_s": w2["mass_flow_kg_s"] if w2 else None, "choked": bool(w.get("last_tooth_choked")),
-                              "rt": w["p_up"] / gas.density(w["T_up"], w["p_up"]), "role": "centre_drum" if (bd["kind"] == "division_wall" and role == "centre_drum") else None})
+                              "rt": w["p_up"] / gas.density(w["T_up"], w["p_up"]), "role": "centre_drum" if (bd["kind"] == "division_wall" and role == "centre_drum") else None,
+                              "limit_pct": lim_cd, "basis": basis_txt,
+                              "basis_section": stages[a_]["section"] + 1 if bd["kind"] == "division_wall" else None,
+                              "balances_thrust": bool(bd["kind"] == "division_wall" and cd)})
 
     # Balance piston (between-bearing rotors that have one): discharge, or the section inlet where an eye faces it
     # (back-to-back: the NDE end carries the inlet of the second section), to the balance line at suction.
@@ -763,6 +782,10 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
                          f"inlet of section {stages[lay['piston_stage']]['section'] + 1} (its first impeller faces the piston) to suction")
                       + ("; the stated balance-piston clearance is read as the centre drum's (division wall), this end seal takes the "
                          "clearance rule" if role == "centre_drum" else ""))
+    if bp is None and role == "centre_drum" and any(b_["kind"] == "division_wall" for b_ in lay["boundaries"]):
+        rec.step("Balance piston", r"\text{none: the centre drum balances the thrust}", {}, "centre drum", "", "",
+                 note="Back-to-back rotor with the balance piston read as the centre drum (seals.balance_piston_role): no separate piston at the "
+                      "rotor end and no balance line; the NDE impeller's eye faces the shaft-end seal")
     if vendor is not None:
         rec.step("Seal the vendor's balance-piston data belong to", r"\text{role} = \text{" + role.replace("_", " ") + "}", {}, vendor["seal"], "", "",
                  note="seals.balance_piston_role (construction): 'auto' reads a back-to-back rotor's balance piston as the centre drum "
