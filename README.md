@@ -8,12 +8,15 @@
   <img src="https://img.shields.io/badge/python-3.10%2B-0b5cad" alt="Python 3.10+">
   <img src="https://img.shields.io/badge/frontend-SolidJS%20%2B%20TypeScript-0b5cad" alt="SolidJS + TypeScript">
   <img src="https://img.shields.io/badge/scope-API%20617%20centrifugal-22b8e6" alt="API 617 centrifugal">
+  <a href="https://edgar-mendonca.github.io/Compressor-Engineering-Suite/"><img src="https://img.shields.io/badge/3D%20explorer-open-0b5cad" alt="3D compressor explorer"></a>
 </p>
 
 **CentriForge** is an open-source compressor engineering suite, a Windows desktop app (or browser app) for the
 preliminary design, selection, simulation and technical evaluation of industrial centrifugal compressors. Every module works on one shared
 engineering model, so a change to the gas, an operating case, the shaft or a bearing propagates through
 thermodynamics, aerodynamics, mechanics, rotordynamics and verification in a single run.
+
+The **[3D compressor explorer](https://edgar-mendonca.github.io/Compressor-Engineering-Suite/)** shows how a compressor train and its auxiliaries are built: barrel compressor skid, lube oil console, seal gas system, vents and flare, control room, VSD and cooling. Its style rules are in [docs/SHOWCASE_DESIGN_RULES.md](docs/SHOWCASE_DESIGN_RULES.md).
 
 ```
 Process → Thermodynamics → Selection & aerodynamics → Impellers → Rotor & shaft → Bearings & seals
