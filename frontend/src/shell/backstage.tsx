@@ -51,7 +51,9 @@ const UpdateCard = (p: { wide?: boolean }) => {
   const t = setInterval(async () => { if (st() && ["downloading", "installing"].includes(st().phase)) { try { setSt(await api.updateStatus()); } catch { /* restarting */ } } }, 600);
   onCleanup(() => clearInterval(t));
   const install = async () => { try { setSt(await api.updateApply()); } catch (e) { setSt({ phase: "error", message: (e as Error).message }); } };
-  const pill = (): [string, string] => !upd() ? ["", "Checking…"] : upd().error ? ["warn", "Offline · update check failed"]
+  const failText: Record<string, string> = { offline: "Offline · no internet connection", limited: "Update check limited by GitHub",
+    blocked: "Update check blocked by the network" };
+  const pill = (): [string, string] => !upd() ? ["", "Checking…"] : upd().error ? ["warn", failText[upd().kind] ?? "Update check failed"]
     : upd().available ? ["warn", `Update available · ${upd().latest}`] : ["ok", "You have the latest version"];
   const latest = () => info()?.changelog?.[0];
   const gh = (path = "") => window.open(`https://github.com/${repo()}${path}`, "_blank", "noreferrer");
@@ -59,7 +61,8 @@ const UpdateCard = (p: { wide?: boolean }) => {
     <div class="bcard" classList={{ wide: p.wide }} data-testid="updates">
       <div class="brand"><img src="/favicon.svg" alt="" width="44" height="44" /><div><b>CentriForge</b>
         <span class="muted">{info() ? `Version ${info().version} · ${info().release_date}${info().installed ? "" : " · running from source"}` : "Loading…"}</span></div></div>
-      <span class={`fpill ${pill()[0]}`}>{pill()[1]}</span>
+      <span class={`fpill ${pill()[0]}`} title={upd()?.error ?? ""}>{pill()[1]}</span>
+      <Show when={upd()?.error}><span class="muted small" data-testid="update-reason">{upd().error}</span></Show>
       <Show when={upd()?.available && upd()?.can_install && !st()}><button class="fb pri wide" onClick={install}>Update to {upd().latest}{upd().size_mb ? ` · ${upd().size_mb} MB` : ""}</button></Show>
       <Show when={upd()?.available && !upd()?.can_install}><button class="fb pri wide" onClick={() => window.open(upd().url, "_blank", "noreferrer")}>Get {upd().latest} on GitHub ↗</button></Show>
       <Show when={!upd()?.available}><button class="fb wide" disabled={busy()} onClick={() => check(true)}>{busy() ? "Checking…" : "Check again"}</button></Show>

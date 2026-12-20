@@ -3,6 +3,10 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.12 - 2026-12-20
+- **Update check fixed**: when GitHub's API refuses (rate limit on shared networks, proxy) the check now reads the latest release from the GitHub releases page instead, so the launcher no longer shows "offline" while the internet works; trusted certificates from the system store plus certifi
+- **Clear reason**: when the check really fails the launcher says why — no internet, limited by GitHub, blocked by a proxy or firewall, or the connection not trusted — instead of only "offline"
+
 ## 0.7.11 - 2026-12-17
 - **Centre drum on back-to-back rotors**: with the balance-piston role centre drum (the default on back-to-back machines) the rotor has no separate end piston; the drum between the two sections balances the thrust (drum annulus over the hubs with each side's back-cavity pressure), from the stated diameter or area, else the division-wall land. Rotor mass, span, seal list, stability, recirculation, drawings and reports follow. Choose separate piston to keep an end piston
 - **Drum leakage limit**: its own criterion, 5 % of the flow of the section it passes again (Criteria › centre drum leakage), instead of the 3 % piston limit; the check names the section

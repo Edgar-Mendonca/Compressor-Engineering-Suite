@@ -332,6 +332,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.7.9** ✅ | FEA on Datum Mesh | Impeller stress solved by Datum Mesh beside our own solver, with a comparison; our brick element corrected |
 | **0.7.10** ✅ | Bearings, seals and lube detail | Thermo-hydrodynamic tilting-pad and thrust bearings, support stiffness, damper seals, Neumann labyrinth leakage, balance-piston role, API 614 lube console |
 | **0.7.11** ✅ | Centre drum | Back-to-back rotors balanced by the centre drum (no separate end piston), the drum's own leakage limit |
+| **0.7.12** ✅ | Update check fix | Falls back to the releases page when GitHub's API refuses; the launcher says why a check failed |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -60,10 +62,60 @@ def info():
             "database": str(database_path()), "changelog": changelog()}
 
 
+def _ssl_context():
+    """System trust store (the Windows certificate store when installed) plus certifi's bundle when available, so the
+    check works behind company networks that add their own root certificate and on machines with a stale store."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:
+        pass
+    return ctx
+
+
+def _open(url: str, timeout: float, method: str = "GET", accept: str | None = None):
+    headers = {"User-Agent": APP_NAME}
+    if accept:
+        headers["Accept"] = accept
+    req = urllib.request.Request(url, headers=headers, method=method)
+    return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
+
+
 def _get_json(url: str) -> dict:
-    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": APP_NAME})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with _open(url, 10, accept="application/vnd.github+json") as r:
         return json.load(r)
+
+
+def _reason(exc: Exception) -> tuple[str, str]:
+    """(kind, plain reason) of a failed check; kind is offline, limited, blocked or error."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in (403, 429):
+            return "limited", f"GitHub is limiting update checks from this network (HTTP {exc.code}); try again later"
+        if exc.code == 407:
+            return "blocked", "The network proxy asks for a sign-in (HTTP 407)"
+        return "error", f"GitHub answered HTTP {exc.code}"
+    inner = getattr(exc, "reason", exc)
+    if isinstance(inner, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(inner):
+        return "blocked", "The secure connection to GitHub was not trusted (a firewall or proxy may inspect HTTPS)"
+    if isinstance(inner, socket.gaierror):
+        return "offline", "No internet connection (GitHub could not be found)"
+    if isinstance(inner, (TimeoutError, socket.timeout)) or "timed out" in str(inner).lower():
+        return "offline", "GitHub did not answer in time"
+    if isinstance(inner, (ConnectionRefusedError, ConnectionResetError)):
+        return "blocked", "The connection to GitHub was refused or reset (firewall or proxy)"
+    return "error", f"Could not reach GitHub: {inner}"
+
+
+def _latest_from_web() -> str:
+    """Latest version from github.com/<repo>/releases/latest, which redirects to .../tag/vX.Y.Z. The web page is not
+    rate limited like the API, so it is the fallback when the API refuses or fails."""
+    with _open(f"https://github.com/{REPO}/releases/latest", 15, method="HEAD") as r:
+        final = r.geturl()
+    m = re.search(r"/tag/v?([\w.\-]+)$", final)
+    if not m:
+        raise ValueError(f"no release tag in {final}")
+    return m.group(1)
 
 
 @router.get("/update")
@@ -73,13 +125,24 @@ def check_update(force: bool = False):
         return c
     try:
         rel = _get_json(f"https://api.github.com/repos/{REPO}/releases/latest")
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:  # repository has no published release yet
+    except Exception as exc:  # offline, rate-limited, proxy, certificate, no release yet
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:  # repository has no published release yet
             return {"available": False, "current": __version__, "latest": None, "checked": time.time()}
-        return {"available": False, "current": __version__, "error": f"GitHub answered {exc.code}", "checked": time.time()}
-    except Exception as exc:  # offline, rate-limited, no release yet
-        return {"available": False, "current": __version__, "error": f"Could not reach GitHub: {exc}",
-                "checked": time.time()}
+        kind, why = _reason(exc)
+        try:
+            latest = _latest_from_web()
+        except Exception as exc2:
+            if kind == "limited":   # the API only refused; the page failing says more about the network
+                kind, why = _reason(exc2)
+            return {"available": False, "current": __version__, "error": why, "kind": kind, "checked": time.time()}
+        tag = f"v{latest}"
+        installer = f"https://github.com/{REPO}/releases/download/{tag}/{APP_NAME}-Setup-{latest}.exe"
+        _last_check.update(rel=None, asset={"browser_download_url": installer})
+        _last_check["resp"] = {"available": newer(latest, __version__), "current": __version__, "latest": latest,
+                               "url": f"https://github.com/{REPO}/releases/tag/{tag}", "installer": installer,
+                               "size_mb": None, "can_install": FROZEN and sys.platform == "win32",
+                               "checked": time.time(), "via": "web", "note": why}
+        return _last_check["resp"]
     latest = rel.get("tag_name", "").lstrip("v")
     asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
     _last_check.update(rel=rel, asset=asset)
@@ -95,8 +158,7 @@ def _download_and_install(url: str) -> None:
     try:
         _state.update(phase="downloading", progress=0.0, message="Downloading update")
         dest = Path(tempfile.gettempdir()) / f"{APP_NAME}-Setup.exe"
-        req = urllib.request.Request(url, headers={"User-Agent": APP_NAME})
-        with urllib.request.urlopen(req, timeout=30) as r, open(dest, "wb") as f:
+        with _open(url, 30) as r, open(dest, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             done = 0
             while chunk := r.read(1 << 20):
