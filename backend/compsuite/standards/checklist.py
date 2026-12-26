@@ -13,6 +13,7 @@ compliance with API 617, API 614, API 692, ISO 15156 or any other standard.
 """
 
 from __future__ import annotations
+import math
 
 
 def _item(cat, desc, criterion, value, ok, ref, module, note="", attention=False):
@@ -29,6 +30,63 @@ def _status_item(cat, desc, criterion, value, status, ref, module, note=""):
     """Item with an explicit status (pass / fail / attention / review)."""
     return {"category": cat, "check": desc, "criterion": criterion, "value": value, "status": status,
             "reference": ref, "module": module, "note": note}
+
+
+def bearing_case_items(lat: dict, tag: str, cr) -> list[dict]:
+    """0.7.13 (audit CF-001): checklist rows from the detailed lateral evaluation.
+
+    The detailed evaluation runs every bearing case (nominal, minimum and maximum clearance with the
+    oil inlet temperature range) with every unbalance distribution. Every failing critical speed and
+    every failing close-clearance station gets its own fail row; a distribution with no failure gets one
+    row naming its governing (least margin) critical and its worst station, so nothing that the module
+    found can be missing from the checklist. A critical whose amplification factor could not be
+    resolved is a review row, never a pass."""
+    out = []
+    if not lat.get("bearing_cases"):   # the fast level runs critical speeds only: say so, never count it as checked
+        return [_status_item("Lateral rotordynamics", f"Detailed lateral evaluation (bearing clearance / oil temperature cases) - {tag}",
+                             "Run at the full level", "not run", "review", "API 617 separation margin (detailed bearing cases)",
+                             "rotordynamics.lateral", "Fast run: separation margins and close-clearance responses of the "
+                             "minimum / nominal / maximum bearing cases are not evaluated. Run the full analysis before relying on the result.")]
+    sp = lat.get("speeds") or {}
+    for bc in lat.get("bearing_cases") or []:
+        for u in bc.get("unbalance") or []:
+            scope = f"{tag}, {bc['label']}, {u['label']} unbalance"
+            crit = u.get("criticals") or []
+            bad = [c for c in crit if not c["pass"]]
+            unres = [c for c in crit if c.get("af") is None]
+
+            def row(c, status=None):
+                req = c.get("sm_required_pct")
+                af = c.get("af")
+                return _status_item(
+                    "Lateral rotordynamics",
+                    f"Separation margin - {scope}: {c['location']} critical {c['speed_rpm']:.0f} rpm"
+                    + (f" (AF {af:.2f})" if af is not None else " (AF not resolved)"),
+                    "AF < 2.5 or SM >= required" if req is None else f"SM >= {req:.1f} %",
+                    f"{c['sm_actual_pct']:.1f} %",
+                    status or ("pass" if c["pass"] else "fail"), "API 617 separation margin (detailed bearing cases)",
+                    "rotordynamics.lateral",
+                    "" if c["pass"] else
+                    ("Critical speed inside the operating speed range "
+                     f"({sp.get('min_rpm', 0):.0f} - {sp.get('mcs_rpm', 0):.0f} rpm)"
+                     if sp.get("min_rpm", math.inf) <= c["speed_rpm"] <= sp.get("mcs_rpm", -math.inf) else
+                     f"Below the required margin by {req - c['sm_actual_pct']:.1f} percentage points"))
+
+            out += [row(c) for c in bad]
+            out += [row(c, "review") for c in unres if c["pass"]]
+            if not bad and crit:
+                ok = [c for c in crit if c.get("af") is not None]
+                if ok:   # governing = least surplus over the required margin (AF < 2.5 needs none)
+                    gov = min(ok, key=lambda c: c["sm_actual_pct"] - (c.get("sm_required_pct") or 0.0) if c.get("sm_required_pct") is not None else math.inf)
+                    out.append(row(gov))
+            clr = u.get("clearance") or []
+            failed = [s for s in clr if not s["qualified"]]
+            for s in failed or ([max(clr, key=lambda s: s["corrected_um"] / s["limit_um"] if s["limit_um"] else math.inf)] if clr else []):
+                out.append(_item("Lateral rotordynamics", f"Close-clearance response - {scope}: {s['label']}",
+                                 f"Scc x Ap <= {cr.clearance_ratio_limit:.0%} of diametral clearance ({s['limit_um']:.1f} um)",
+                                 f"{s['corrected_um']:.1f} um", s["qualified"], "API 617 clearance check (detailed bearing cases)",
+                                 "rotordynamics.lateral", f"Scc {u.get('scc', 1):.2f}, Ap {s['ap_um']:.1f} um"))
+    return out
 
 
 PHI_MIN, PHI_MAX = 0.01, 0.16     # usual range of process stages (Lüdtke), phi = Q / ((pi/4) D2^2 u2)
@@ -294,6 +352,7 @@ def build_checklist(project, res: dict) -> dict:
                 items.append(_item("Lateral rotordynamics", f"Close-clearance response - {tag} mode {case['mode']} ({worst['location']})",
                                    f"<= {cr.clearance_ratio_limit:.0%} of clearance", f"{worst['ratio']:.1%}", worst["pass"],
                                    "API 617 2.6.2.11", "rotordynamics.lateral"))
+        items.extend(bearing_case_items(lat, tag, cr))
         stab = lat["stability"]
         items.append(_item("Lateral rotordynamics", f"Level I stability log dec with Qa - {tag}", f">= {cr.lateral_logdec_min}",
                            f"{stab['logdec_with_qa']:.3f}", stab["level1_pass"], "API 617 2.6.5", "rotordynamics.lateral",

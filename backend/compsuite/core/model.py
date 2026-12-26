@@ -418,7 +418,7 @@ class Criteria(BaseModel):
     checked against the licensed edition named here before relying on them."""
     edition: str = "API 617 8th ed. (2014) - criteria to be verified by user"
     lateral_logdec_min: float = 0.1
-    lateral_logdec_level2_min: Optional[float] = Field(None, description="Level II log dec limit; 0.2 for Shell DEP, blank = API")
+    lateral_logdec_level2_min: Optional[float] = Field(None, description="Level II log dec limit when a purchaser specification sets one (e.g. 0.2), blank = API")
     unbalance_ua_over_ur: float = 2.0
     unbalance_g_mm_factor: float = Field(6350.0, description="Ub = factor x W / N (W kg, N rpm)")
     unbalance_multiplier: float = 4.0
