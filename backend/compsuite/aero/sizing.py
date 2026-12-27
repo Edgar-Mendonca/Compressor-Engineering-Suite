@@ -88,7 +88,7 @@ def size_compressor(gas, project) -> dict:
             sections.append({"T_in": T_in, "P_in": P_in, "P_out": P_out, "head": res["head"], "T_out": res["T2"]})
             T_in, P_in = c_to_k(db.intercooler_outlet_temperature_c), P_out - bar_to_pa(db.intercooler_pressure_drop_bar)
         total_head = sum(s["head"] for s in sections)
-        if db.stages_override:
+        if db.stages_override is not None:
             n_total = db.stages_override
             U2 = math.sqrt(total_head / (n_total * db.head_coefficient))
         else:
@@ -96,7 +96,7 @@ def size_compressor(gas, project) -> dict:
             U2 = math.sqrt(total_head / (n_total * db.head_coefficient))
         # Distribute impellers by section head.
         stages_per_section = _distribute(n_total, [s["head"] for s in sections])
-        if db.impeller_diameter_mm_override:
+        if db.impeller_diameter_mm_override is not None:
             D2 = db.impeller_diameter_mm_override / 1000.0
         else:
             D2 = math.sqrt(4 * Q1 / (math.pi * db.first_stage_flow_coefficient * U2))
@@ -198,7 +198,7 @@ def _steps(rec, db, o: dict, m: float, rho1: float, T1: float, P1: float, P2: fl
              {"U_{2,lim}": (db.max_tip_speed_m_s, "m/s"), "M_{u,max}": db.max_machine_mach, "a_1": (o["inlet_sound_speed_m_s"], "m/s")}, U2_max, "m/s", "U_{2,max}")
     rec.step("Polytropic head", r"H_p = \sum_{sec} \int v\,dP", {"P_1": (P1, "Pa"), "P_2": (P2, "Pa")}, H / 1e3, "kJ/kg", "H_p",
              note="Sum of the section heads on the real-gas model")
-    if db.stages_override:
+    if db.stages_override is not None:
         rec.step("Number of impellers", "z = z_{input}", {}, z, "", "z", note="Set by the user")
     else:
         rec.step("Number of impellers", r"z = \left\lceil \frac{H_p}{\psi\,U_{2,max}^2} \right\rceil",
@@ -207,7 +207,7 @@ def _steps(rec, db, o: dict, m: float, rho1: float, T1: float, P1: float, P2: fl
         rec.step("Tip speed", r"U_2 = \omega\,D_2/2", {r"\omega": (w, "rad/s"), "D_2": (D2, "m")}, U2, "m/s", "U_2", note="Speed set by the user")
     else:
         rec.step("Tip speed", r"U_2 = \sqrt{\frac{H_p}{z\,\psi}}", {"H_p": (H, "J/kg"), "z": z, r"\psi": db.head_coefficient}, U2, "m/s", "U_2")
-    if db.impeller_diameter_mm_override:
+    if db.impeller_diameter_mm_override is not None:
         rec.step("Impeller tip diameter", "D_2 = D_{2,input}", {}, D2 * 1e3, "mm", "D_2", note="Set by the user", ui="Impeller D2")
     else:
         rec.step("Impeller tip diameter", r"D_2 = \sqrt{\frac{4\,Q_1}{\pi\,\phi_1\,U_2}}", {"Q_1": (Q1, "m³/s"), r"\phi_1": db.first_stage_flow_coefficient,

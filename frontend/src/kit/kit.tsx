@@ -250,7 +250,8 @@ export function Field(f: FieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [bad, setBad] = useState<string>("");
   const rng = f.range && unit ? [toShown(f.range[0], unit, sys), toShown(f.range[1], unit, sys)] : f.range;
-  const rngText = rng ? `${kfmt(rng[0], rangeDigits(rng[0]))} – ${kfmt(rng[1], rangeDigits(rng[1]))}` : "";
+  const rngText = !rng ? "" : !Number.isFinite(rng[1]) ? `≥ ${kfmt(rng[0], rangeDigits(rng[0]))}` : !Number.isFinite(rng[0]) ? `≤ ${kfmt(rng[1], rangeDigits(rng[1]))}`
+    : `${kfmt(rng[0], rangeDigits(rng[0]))} – ${kfmt(rng[1], rangeDigits(rng[1]))}`;
   const commit = (t: string) => {
     if (kind === "text") { f.onChange?.(t); return; }
     if (t.trim() === "") { if (f.nullable) { setBad(""); f.onChange?.(null); } else setBad("A value is needed."); return; }

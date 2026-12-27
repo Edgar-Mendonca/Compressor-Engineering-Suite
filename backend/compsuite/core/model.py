@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 
 class Checked(BaseModel):
@@ -29,6 +29,58 @@ class Checked(BaseModel):
         if bad:
             raise ValueError("; ".join(bad))
         return self
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        """0.7.13 (audit CF-013): the limits go into the JSON schema (minimum / maximum), so the input forms show and enforce
+        the same range the server checks. A lower limit of 1e-6 means 'positive' and is published as exclusiveMinimum 0."""
+        js = handler(core_schema)
+        tgt = handler.resolve_ref_schema(js)
+        pa = cls.__private_attributes__.get("_LIMITS")
+        for k, (lo, hi, _what) in (getattr(pa, "default", None) or {}).items():
+            p = tgt.get("properties", {}).get(k)
+            if p is None:
+                continue
+            t = next((x for x in p.get("anyOf", []) if x.get("type") != "null"), p)
+            if lo == 1e-6:
+                t.setdefault("exclusiveMinimum", 0)
+            else:
+                t.setdefault("minimum", lo)
+            t.setdefault("maximum", hi)
+        return js
+
+
+def unknown_fields(data: Any, model: type[BaseModel], path: str = "") -> list[str]:
+    """0.7.13 (audit CF-012): the keys of an input dict that the model does not have (they would be dropped silently), as
+    dotted paths, recursing into nested models and lists of models."""
+    import typing
+    if not isinstance(data, dict):
+        return []
+    out = []
+    fields = model.model_fields
+    alias = {f.alias: k for k, f in fields.items() if f.alias}
+    for key, val in data.items():
+        name = alias.get(key, key)
+        if name not in fields:
+            out.append(f"{path}{key}")
+            continue
+        ann = fields[name].annotation
+        stack, models = [ann], []
+        while stack:      # unwrap Optional / list / dict to the model classes inside
+            a = stack.pop()
+            if isinstance(a, type) and issubclass(a, BaseModel):
+                models.append(a)
+            else:
+                stack.extend(typing.get_args(a))
+        if not models:
+            continue
+        sub = models[0]
+        if isinstance(val, dict) and typing.get_origin(ann) is not dict:
+            out += unknown_fields(val, sub, f"{path}{key}.")
+        elif isinstance(val, list):
+            for i, v in enumerate(val):
+                out += unknown_fields(v, sub, f"{path}{key}[{i}].")
+    return out
 
 
 FlowUnit = Literal["kg/s", "kg/h", "Am3/h", "Nm3/h", "Sm3/h", "MMSCFD"]
@@ -89,7 +141,8 @@ class DesignBasis(Checked):
     _LIMITS = {"max_tip_speed_m_s": (50, 600, "m/s"), "max_machine_mach": (0.2, 1.6, "-"), "head_coefficient": (0.2, 0.8, "psi"),
                 "first_stage_flow_coefficient": (0.005, 0.2, "phi"), "max_impellers_per_casing": (1, 12, "-"), "mechanical_loss_fraction": (0, 0.2, "fraction"),
                 "driver_rating_margin": (1.0, 2.0, "factor"), "min_operating_speed_pct": (10, 100, "%"), "max_continuous_speed_pct": (90, 130, "%"),
-                "trip_speed_pct": (95, 140, "%"), "speed_rpm_override": (100, 100000, "rpm"), "impeller_diameter_mm_override": (50, 3000, "mm")}
+                "trip_speed_pct": (95, 140, "%"), "speed_rpm_override": (100, 100000, "rpm"), "impeller_diameter_mm_override": (50, 3000, "mm"),
+                "stages_override": (1, 40, "impellers; blank = automatic"), "intercooler_pressure_drop_bar": (0, 50, "bar")}
 
     driver_type: Literal["vfd_motor", "fixed_speed_motor_gearbox", "steam_turbine", "gas_turbine"] = "vfd_motor"
     max_tip_speed_m_s: float = 300.0
@@ -112,21 +165,37 @@ class DesignBasis(Checked):
     stages_override: Optional[int] = None
     impeller_diameter_mm_override: Optional[float] = None
 
+    @model_validator(mode="after")
+    def _speed_order(self):
+        """0.7.13 (audit CF-010): minimum <= rated (100 %) <= maximum continuous < trip."""
+        mn, mc, tr = self.min_operating_speed_pct, self.max_continuous_speed_pct, self.trip_speed_pct
+        if not (mn <= 100.0 <= mc < tr):
+            raise ValueError(f"speeds must be ordered minimum <= 100 % (rated) <= maximum continuous < trip; "
+                             f"got minimum {mn:g} %, maximum continuous {mc:g} %, trip {tr:g} %")
+        return self
+
 
 class ShaftSection(BaseModel):
     label: str = ""
-    length_mm: float
-    od_mm: float
-    id_mm: float = 0.0
+    length_mm: float = Field(gt=0)
+    od_mm: float = Field(gt=0)
+    id_mm: float = Field(0.0, ge=0)
+
+    @model_validator(mode="after")
+    def _bore(self):
+        """0.7.13 (audit CF-008): a hollow section's bore is smaller than its outside diameter."""
+        if self.id_mm >= self.od_mm:
+            raise ValueError(f"shaft section {self.label or ''}: bore {self.id_mm:g} mm must be smaller than the outside diameter {self.od_mm:g} mm".replace("  ", " "))
+        return self
 
 
 class AttachedMass(BaseModel):
     label: str
     kind: Literal["impeller", "coupling", "thrust_collar", "balance_piston", "sleeve", "other"] = "other"
     position_mm: float
-    mass_kg: float
-    ip_kgm2: float
-    it_kgm2: float
+    mass_kg: float = Field(ge=0)
+    ip_kgm2: float = Field(ge=0)
+    it_kgm2: float = Field(ge=0)
 
 
 class ShaftDesign(BaseModel):
@@ -416,9 +485,19 @@ class PipingDesign(BaseModel):
     system_static_pressure_fraction: float = Field(0.6, description="Share of rated head that is static (no flow)")
 
 
-class Criteria(BaseModel):
+class Criteria(Checked):
     """Acceptance criteria. Values reflect common API 617 practice but MUST be
     checked against the licensed edition named here before relying on them."""
+    # 0.7.13 (audit CF-011): an impossible limit never enters an acceptance calculation
+    _LIMITS = {"lateral_logdec_min": (0.0, 1.0, "-"), "lateral_logdec_level2_min": (0.0, 1.0, "-"), "unbalance_ua_over_ur": (0.5, 10, "-"),
+               "unbalance_g_mm_factor": (1e-6, 1e6, "must be positive"), "unbalance_multiplier": (1e-6, 50, "must be positive"),
+               "amplitude_limit_um_cap": (1e-6, 1000, "um, must be positive"), "clearance_ratio_limit": (1e-6, 1.0, "fraction of the clearance"),
+               "torsional_separation_margin": (0.0, 0.5, "fraction"), "impeller_yield_fraction": (1e-6, 1.0, "fraction of yield"),
+               "shaft_fatigue_safety_min": (1.0, 10, "-"), "shaft_yield_safety_min": (1.0, 10, "-"), "bearing_min_film_um": (1e-6, 1000, "um"),
+               "bearing_max_babbitt_c": (40, 250, "degC"), "bearing_max_unit_load_mpa": (1e-6, 20, "MPa"), "thrust_min_film_um": (1e-6, 1000, "um"),
+               "thrust_max_babbitt_c": (40, 250, "degC"), "thrust_load_fraction_max": (1e-6, 1.0, "fraction"), "surge_margin_min": (0.0, 0.5, "flow fraction"),
+               "impeller_burst_margin_min": (1.0, 5.0, "-"), "seal_balance_piston_leakage_max_pct": (1e-6, 50, "%"),
+               "seal_centre_drum_leakage_max_pct": (1e-6, 50, "%")}
     edition: str = "API 617 8th ed. (2014) - criteria to be verified by user"
     lateral_logdec_min: float = 0.1
     lateral_logdec_level2_min: Optional[float] = Field(None, description="Level II log dec limit when a purchaser specification sets one (e.g. 0.2), blank = API")
@@ -893,6 +972,7 @@ class ReportInfo(BaseModel):
 
 
 class Project(BaseModel):
+    _unknown: list = PrivateAttr(default_factory=list)
     name: str = "Example export gas compressor"
     description: str = "Single-casing centrifugal compressor, preliminary study"
     revision: int = 0
@@ -930,6 +1010,33 @@ class Project(BaseModel):
         if self.case_book.bundles:
             from compsuite.casebook.convert import migrate
             migrate(self)
+        return self
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _collect_unknown(cls, data, handler):
+        """0.7.13 (audit CF-012): input keys the model does not know are kept as a list (shown in the checklist and returned by
+        the run) instead of disappearing without a word."""
+        obj = handler(data)
+        if isinstance(data, dict):
+            obj._unknown = unknown_fields(data, cls)
+        return obj
+
+    @model_validator(mode="after")
+    def _case_list(self):
+        """0.7.13 (audit CF-006 / CF-007): at least one case, at most one design case, unique case names (results are joined
+        by name). No design case = the first case is the design case."""
+        if not self.cases:
+            raise ValueError("cases: at least one operating case is needed")
+        d = [c.name for c in self.cases if c.is_design]
+        if len(d) > 1:
+            raise ValueError(f"cases: only one case can be the design case; {', '.join(d)} are all marked as design")
+        names = [c.name.strip() for c in self.cases]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"cases: case names must be unique; repeated: {', '.join(dup)}")
+        if any(not n for n in names):
+            raise ValueError("cases: every case needs a name")
         return self
 
     def design_case(self) -> OperatingCase:

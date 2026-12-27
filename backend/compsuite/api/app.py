@@ -275,6 +275,12 @@ class RunRequest(BaseModel):
 def run(req: RunRequest):
     res = _run_cached(req.project, req.level)
     out = jsonable(res)
+    # 0.7.13 (audit CF-012): the cache key ignores fields the model does not know, so this request's own list is applied here
+    from compsuite.standards.checklist import unknown_field_items
+    ck = out.get("checklist") or {}
+    ck["items"] = [i for i in ck.get("items", []) if i.get("check") != "Unrecognised input fields (not used)"] + unknown_field_items(req.project._unknown)
+    ck["counts"] = {k: sum(1 for i in ck["items"] if i["status"] == k) for k in ("pass", "fail", "attention", "review")}
+    out["input_warnings"] = list(req.project._unknown)
     cas = res["casings"][0]
     out["scene"] = _cad().scene(cas["rotor"], cas["impellers"]["impellers"])
     return JSONResponse(out)

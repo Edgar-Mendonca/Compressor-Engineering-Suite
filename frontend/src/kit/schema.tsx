@@ -37,7 +37,8 @@ export function SchemaFields({ schema, def, value, onChange, skip = [], only }: 
     if (kd.type === "boolean") return <Field key={k} label={text} title={title} value={!!v} kind="bool" onChange={set} />;
     if (kd.type === "enum") return <Field key={k} label={text} title={title} value={v ?? ""} options={kd.enum!.map((o) => [o, word(o)])} onChange={set} />;
     if (kd.type === "number" || kd.type === "integer") {
-      const range: [number, number] | undefined = kd.min !== undefined && kd.max !== undefined ? [kd.min, kd.max] : undefined;
+      // 0.7.13 (audit CF-013): a one-sided limit is enforced too (the other side open)
+      const range: [number, number] | undefined = kd.min !== undefined || kd.max !== undefined ? [kd.min ?? -Infinity, kd.max ?? Infinity] : undefined;
       const nd = kd.type === "integer" ? 0 : typeof v === "number" ? (Math.abs(v) >= 1000 || Number.isInteger(v) && Math.abs(v) >= 10 ? 0 : Math.abs(v) >= 1 ? 2 : 3) : 2;
       return <Field key={k} label={text} title={title} value={v ?? null} unit={unit || "-"} nd={nd} kind={kd.type === "integer" ? "int" : "num"} range={range}
         nullable={kd.nullable} hint={title ? <span title={title}>{title.length > 52 ? `${title.slice(0, 50)}…` : title}</span> : undefined} onChange={set} />;

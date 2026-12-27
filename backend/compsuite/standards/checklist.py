@@ -89,6 +89,17 @@ def bearing_case_items(lat: dict, tag: str, cr) -> list[dict]:
     return out
 
 
+def unknown_field_items(unknown) -> list[dict]:
+    """0.7.13 (audit CF-012): input fields the project model does not know were not used; say which, never silently."""
+    if not unknown:
+        return []
+    shown = ", ".join(unknown[:12]) + (f" and {len(unknown) - 12} more" if len(unknown) > 12 else "")
+    return [_status_item("Input", "Unrecognised input fields (not used)", "Every input field is known", f"{len(unknown)} ignored",
+                         "review", "Project file / API input", "core.model",
+                         f"{shown}. Check for a misspelt name (e.g. suction_pressure_bar for suction_pressure_bara) or a field "
+                         "from another program; the default value was used instead.")]
+
+
 PHI_MIN, PHI_MAX = 0.01, 0.16     # usual range of process stages (Lüdtke), phi = Q / ((pi/4) D2^2 u2)
 
 
@@ -517,6 +528,7 @@ def build_checklist(project, res: dict) -> dict:
             items += cfdlite_casing_items(es, tag)
     for c in (res.get("geometry") or {}).get("checks", []):
         items.append(_status_item("Geometry", c["item"], "-", c["text"], c["status"], "ASME VIII-1 / B16.5 / API 617", "drawings"))
+    items += unknown_field_items(getattr(project, "_unknown", None))
     counts = {k: sum(1 for i in items if i["status"] == k) for k in ("pass", "fail", "attention", "review")}
     return {"items": items, "counts": counts, "criteria_edition": cr.edition,
             "disclaimer": "Preliminary engineering checks. Not a certificate of compliance. Qualified review required."}
