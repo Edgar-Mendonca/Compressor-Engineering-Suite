@@ -25,14 +25,15 @@ export function ThermoPage(c: Ctx) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const comps = c.project.gas.components;
+  const pseudo = c.project.gas.pseudo;   // stable reference for the effects below (undefined when the gas has none)
   const tabs = [{ id: "results", label: "Operating cases", n: r?.cases?.length }, { id: "charts", label: "Property charts" }, { id: "how", label: "How it is calculated" }];
   const [tab, setTab] = usePageTab("thermo", tabs);
   useEffect(() => {
     setChart(null);
-    api.thermoChart({ components: comps, backend: c.project.gas.backend, t_min_c: -20, t_max_c: 200,
+    api.thermoChart({ components: comps, pseudo: pseudo ?? [], backend: c.project.gas.backend, t_min_c: -20, t_max_c: 200,
       pressures_bara: PRESSURES }).then(setChart).catch(() => setChart(false));
-  }, [comps, c.project.gas.backend]);
-  useEffect(() => { setEnv(null); }, [comps]);
+  }, [comps, pseudo, c.project.gas.backend]);
+  useEffect(() => { setEnv(null); }, [comps, pseudo]);
   const checks = checksFor(r, ["compression"]);
   const header = <PageHeader crumb={["Aero"]} title="Thermodynamics" help="thermo" tabs={tabs} tab={tab} onTab={setTab} />;
   if (!r) return <KitPage id="thermo">{header}<CheckBar items={[]} /><div className="kscroll">
@@ -42,7 +43,7 @@ export function ThermoPage(c: Ctx) {
   const st = g.suction_state;
   const computeEnv = async () => {
     setBusy(true); setErr("");
-    try { setEnv(await api.envelope({ components: comps, p_min_bara: 1, p_max_bara: 150, points: 22 })); }
+    try { setEnv(await api.envelope({ components: comps, pseudo: pseudo ?? [], p_min_bara: 1, p_max_bara: 150, points: 22 })); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const design = c.project.cases?.find((x: Json) => x.is_design) ?? c.project.cases?.[0];

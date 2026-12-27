@@ -43,18 +43,23 @@ class GasState:
 
 
 class PengRobinson:
-    def __init__(self, composition: dict[str, float], kij_override: dict | None = None):
+    def __init__(self, composition: dict[str, float], kij_override: dict | None = None, defs: dict | None = None):
+        """``defs``: this gas's own pseudo-component constants {key: Component} (0.7.13, audit CF-002); they take precedence
+        over the shared component table, so two gases using the same pseudo-component name with different properties never
+        see each other's."""
         check_composition(composition, known=False)
-        unknown = [k for k in composition if k not in COMPONENTS]
+        lib = {**COMPONENTS, **(defs or {})}
+        unknown = [k for k in composition if k not in lib]
         if unknown:
-            raise ValueError(f"Unknown components: {unknown}. Known: {sorted(COMPONENTS)}")
+            raise ValueError(f"Unknown components: {unknown}. Known: {sorted(k for k in lib if not k.startswith('PS:'))}")
         items = [(k, float(v)) for k, v in composition.items() if float(v) > 0]
         if not items:
             raise ValueError("Composition is empty")
         total = sum(v for _, v in items)
         self.keys = [k for k, _ in items]
         self.x = np.array([v / total for _, v in items])
-        comps = [COMPONENTS[k] for k in self.keys]
+        comps = [lib[k] for k in self.keys]
+        self.defs = {k: lib[k] for k in self.keys if k.startswith("PS:")}
         self.tc = np.array([c.tc for c in comps])
         self.pc = np.array([c.pc for c in comps])
         self.omega = np.array([c.omega for c in comps])

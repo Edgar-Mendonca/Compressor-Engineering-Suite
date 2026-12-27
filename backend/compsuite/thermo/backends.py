@@ -26,7 +26,7 @@ def coolprop_available() -> bool:
 class CoolPropGas:
     engine = "CoolProp HEOS"
 
-    def __init__(self, composition: dict[str, float]):
+    def __init__(self, composition: dict[str, float], defs: dict | None = None):
         import CoolProp.CoolProp as CP
         self._CP = CP
         check_composition(composition, known=False)
@@ -42,7 +42,7 @@ class CoolPropGas:
         if len(self.keys) > 1:
             self._as.set_mole_fractions(self.x)
         self.composition = dict(zip(self.keys, self.x))
-        self._pr = PengRobinson(composition)
+        self._pr = PengRobinson(composition, defs=defs)
 
     def _upd(self, T, P):
         self._as.update(self._CP.PT_INPUTS, P, T)
@@ -99,7 +99,7 @@ _GAS_CACHE: dict = {}
 _GAS_CACHE_MAX = 128
 
 
-def _gas_key(composition: dict[str, float]) -> tuple:
+def _gas_key(composition: dict[str, float], defs: dict | None = None) -> tuple:
     """Cache key: the normalised composition, plus the constants of every pseudo-component in it (they can be re-registered
     with other properties)."""
     from compsuite.thermo.components import COMPONENTS
@@ -107,25 +107,30 @@ def _gas_key(composition: dict[str, float]) -> tuple:
     tot = sum(v for _, v in items) or 1.0
     key = []
     for k, v in sorted(items):
-        c = COMPONENTS.get(k)
+        c = (defs or {}).get(k) or COMPONENTS.get(k)
         extra = (c.tc, c.pc, c.omega, c.mw, tuple(c.cp)) if c is not None and k.startswith("PS:") else ()
         key.append((k, round(v / tot, 12), extra))
     return tuple(key)
 
 
-def make_gas(composition: dict[str, float], backend: str = "pr"):
+def make_gas(composition: dict[str, float], backend: str = "pr", pseudo: list | None = None):
     """The property model of a composition. Peng-Robinson set-ups are cached per composition (the parameters, the binary
     interaction matrix and the memo of the mixing rule are reused), so every case and section with its own gas costs a
     set-up once per run, and two cases with the same gas share it. A PR gas object holds no state that a call changes
-    except that memo. CoolProp states are not shared (an AbstractState is updated in place by every call)."""
+    except that memo. CoolProp states are not shared (an AbstractState is updated in place by every call).
+
+    ``pseudo``: the gas's own pseudo-component definitions (0.7.13, audit CF-002); they are used instead of the shared
+    component table, and their constants are part of the cache key."""
+    from compsuite.thermo.pseudo import definitions
+    defs = definitions(pseudo) if pseudo else None
     if backend == "coolprop":
         if not coolprop_available():
             raise RuntimeError("CoolProp backend requested but CoolProp is not installed (pip install CoolProp)")
-        return CoolPropGas(composition)
-    k = _gas_key(composition)
+        return CoolPropGas(composition, defs)
+    k = _gas_key(composition, defs)
     gas = _GAS_CACHE.get(k)
     if gas is None:
-        gas = PengRobinson(composition)
+        gas = PengRobinson(composition, defs=defs)
         gas.engine = "Peng-Robinson (built-in)"
         if len(_GAS_CACHE) >= _GAS_CACHE_MAX:
             _GAS_CACHE.pop(next(iter(_GAS_CACHE)))

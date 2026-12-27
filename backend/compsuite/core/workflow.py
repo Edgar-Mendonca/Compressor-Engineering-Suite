@@ -66,7 +66,15 @@ def case_gas(project, case):
     """The property model of one operating case: its own gas (a case of the case book carries the composition at the inlet of its
     section) or the project gas. Set-ups are cached per composition by make_gas."""
     g = case.gas or project.gas
-    return make_gas(g.components, g.backend)
+    return make_gas(g.components, g.backend, case_pseudo(project, case))
+
+
+def case_pseudo(project, case=None) -> list:
+    """0.7.13 (audit CF-002): the pseudo-component definitions a case's gas uses: its own, then the project gas's, then the
+    case book's (the first that names one wins). They travel with the gas, so no other project or case can change them."""
+    from compsuite.thermo.pseudo import merged
+    return merged(case.gas.pseudo if case is not None and case.gas is not None else None, project.gas.pseudo,
+                  getattr(getattr(project, "case_book", None), "pseudo", None))
 
 
 def _case_gas_rows(project, cases_out) -> list[dict]:

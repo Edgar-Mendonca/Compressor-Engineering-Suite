@@ -65,6 +65,39 @@ def estimate(name: str, mw: float, liquid_density_kg_m3: float | None = None, tb
                      float(omega), _cp_alkane(max(n, 1.0)))
 
 
+_DEFS_CACHE: dict = {}
+
+
+def _as_dict(p) -> dict:
+    return p if isinstance(p, dict) else p.model_dump()
+
+
+def definitions(pseudo: list | None) -> dict:
+    """0.7.13 (audit CF-002): the constants of a gas's own pseudo-components, {"PS:<name>": Component}, without touching the
+    shared component table. Pure: the same definitions always give the same constants (cached by their values)."""
+    out = {}
+    for p in pseudo or []:
+        d = _as_dict(p)
+        sig = (key(d["name"]), float(d["mw"]), d.get("liquid_density_kg_m3"), d.get("tb_c"))
+        c = _DEFS_CACHE.get(sig)
+        if c is None:
+            c = _DEFS_CACHE[sig] = estimate(d["name"], d["mw"], d.get("liquid_density_kg_m3"), d.get("tb_c"))
+        out[c.key] = c
+    return out
+
+
+def merged(*lists) -> list:
+    """Pseudo-component lists merged by name, the first list that names one wins (a case's own gas before the project's)."""
+    seen, out = set(), []
+    for lst in lists:
+        for p in lst or []:
+            n = key(_as_dict(p)["name"])
+            if n not in seen:
+                seen.add(n)
+                out.append(p)
+    return out
+
+
 def register(pseudo: list) -> list[str]:
     """Add pseudo-components to the component table (objects or dicts with name, mw, liquid_density_kg_m3, tb_c)."""
     keys = []

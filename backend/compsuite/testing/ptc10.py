@@ -124,7 +124,7 @@ def _dimless(gas, comp, T1, P1, T2, P2, qv, N, D2, b2):
 # ---------------------------------------------------------------- specified sections
 def specified_sections(project, res: dict) -> list[dict]:
     sz = res["sizing"]
-    gas = res.get("_gas") or make_gas(project.gas.components, project.gas.backend)
+    gas = res.get("_gas") or make_gas(project.gas.components, project.gas.backend, project.gas.pseudo)
     imp = {}
     for cas, idxs in zip(res["casings"], sz["casings"]):
         for k, i in enumerate(idxs):

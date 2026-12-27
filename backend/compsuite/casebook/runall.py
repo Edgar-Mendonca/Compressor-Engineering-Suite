@@ -243,7 +243,7 @@ def run_bundle(project: Project, bi: int, with_maps: bool = True, n_points: int 
         sec["design_case"] = bd["design_case"]
         sec["_sub"] = sub
         for c, s, oc in complete_cases(book, b, si):
-            gas = gas_of(s.components, project.gas.backend)
+            gas = gas_of(s.components, project.gas.backend, book.pseudo)
             oc_d = oc.model_copy(update={"is_design": True})
             pc = p.model_copy(deep=True)
             pc.cases = [oc_d]

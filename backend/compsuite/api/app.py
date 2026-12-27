@@ -28,7 +28,7 @@ from compsuite.api.datum_mesh import router as datum_mesh_router
 from compsuite.api.printing import router as printing_router
 from compsuite.api.recovery import router as recovery_router
 from compsuite.ai.link import router as ai_router
-from compsuite.core.model import Project
+from compsuite.core.model import Project, PseudoComponent
 from compsuite.core.paths import database_path, resource_root
 from compsuite.core.storage import Store
 from compsuite.core.trace import input_hash, jsonable
@@ -204,6 +204,7 @@ def material(key: str, temperature_c: float = 20.0):
 
 class ThermoRequest(BaseModel):
     components: dict[str, float]
+    pseudo: list[PseudoComponent] = Field(default_factory=list, description="The gas's pseudo-component definitions")
     backend: Literal["pr", "coolprop"] = "pr"
     temperature_c: float = 35.0
     pressure_bara: float = 30.0
@@ -212,7 +213,7 @@ class ThermoRequest(BaseModel):
 @app.post("/api/thermo/state")
 def thermo_state(req: ThermoRequest):
     try:
-        gas = make_gas(req.components, req.backend)
+        gas = make_gas(req.components, req.backend, req.pseudo)
         st = gas.state(req.temperature_c + 273.15, req.pressure_bara * 1e5)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -221,6 +222,7 @@ def thermo_state(req: ThermoRequest):
 
 class EnvelopeRequest(BaseModel):
     components: dict[str, float]
+    pseudo: list[PseudoComponent] = Field(default_factory=list, description="The gas's pseudo-component definitions")
     p_min_bara: float = 1.0
     p_max_bara: float = 120.0
     points: int = 18
@@ -228,7 +230,7 @@ class EnvelopeRequest(BaseModel):
 
 @app.post("/api/thermo/envelope")
 def thermo_envelope(req: EnvelopeRequest):
-    gas = make_gas(req.components, "pr")
+    gas = make_gas(req.components, "pr", req.pseudo)
     env = gas.phase_envelope(req.p_min_bara * 1e5, req.p_max_bara * 1e5, req.points)
     return {"dew": [{"T_c": t - 273.15, "P_bara": p / 1e5} for t, p in env["dew"]],
             "bubble": [{"T_c": t - 273.15, "P_bara": p / 1e5} for t, p in env["bubble"]],
@@ -237,6 +239,7 @@ def thermo_envelope(req: EnvelopeRequest):
 
 class ChartRequest(BaseModel):
     components: dict[str, float]
+    pseudo: list[PseudoComponent] = Field(default_factory=list, description="The gas's pseudo-component definitions")
     backend: Literal["pr", "coolprop"] = "pr"
     t_min_c: float = 0.0
     t_max_c: float = 200.0
@@ -247,7 +250,7 @@ class ChartRequest(BaseModel):
 def thermo_chart(req: ChartRequest):
     """Property curves vs temperature at several pressures (Z, density, cp, k, sound speed)."""
     import numpy as np
-    gas = make_gas(req.components, req.backend)
+    gas = make_gas(req.components, req.backend, req.pseudo)
     out = []
     for p in req.pressures_bara:
         rows = []

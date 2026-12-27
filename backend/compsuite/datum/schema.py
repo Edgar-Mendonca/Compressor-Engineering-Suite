@@ -291,7 +291,8 @@ def train_from_design(project, res: dict, only: str | None = None) -> Train:
         op = ops[c]
         oc = next(x for x in project.cases if x.name == c)
         comp = _comp((oc.gas or project.gas).components)
-        gas = gas_of(comp, project.gas.backend)
+        from compsuite.core.workflow import case_pseudo
+        gas = gas_of(comp, project.gas.backend, case_pseudo(project, oc))
         m = float(op["mass_flow_kg_s"])
         r = (_f(op.get("recycle_kg_h")) or 0.0) / 3600
         sts = op["stages"]

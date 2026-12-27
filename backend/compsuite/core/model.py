@@ -57,12 +57,8 @@ class GasComposition(BaseModel):
         check_composition(v)          # 0.7.13 (audit CF-003): rejected before anything is normalised
         return v
 
-    @model_validator(mode="after")
-    def _register_pseudo(self):
-        if self.pseudo:
-            from compsuite.thermo.pseudo import register
-            register(self.pseudo)
-        return self
+    # 0.7.13 (audit CF-002): validating a gas no longer registers its pseudo-components in the shared table (a second gas
+    # with the same name but other properties overwrote the first); they travel with the gas to make_gas(pseudo=...).
 
 
 class OperatingCase(Checked):

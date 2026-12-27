@@ -25,10 +25,11 @@ ANCHOR_AT = "equivalent"
 _DESIGN = re.compile(r"\b(rated|design|guarantee)\b", re.I)
 
 
-def gas_of(components: dict, backend: str = "pr"):
-    """The property model of one case / section composition (cached per composition by make_gas)."""
+def gas_of(components: dict, backend: str = "pr", pseudo: list | None = None):
+    """The property model of one case / section composition (cached per composition by make_gas); ``pseudo`` = the case book's
+    pseudo-component definitions (0.7.13: the gas uses these, not whatever was registered last)."""
     comp = {k: v for k, v in components.items() if v}
-    return make_gas(comp, "pr" if any(k.startswith(PREFIX) for k in comp) else backend)
+    return make_gas(comp, "pr" if any(k.startswith(PREFIX) for k in comp) else backend, pseudo)
 
 
 def complete_cases(book, b, si: int) -> list:
@@ -155,7 +156,7 @@ def build_machine(project, bi: int) -> dict:
         if not cc:
             raise ValueError(f"{b.name} / {sname}: no complete case")
         c, s, oc = next((x for x in cc if case_label(x[0]) == dname), cc[0])
-        gas = gas_of(s.components, project.gas.backend)
+        gas = gas_of(s.components, project.gas.backend, book.pseudo)
         T1, P1, P2 = c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara), bar_to_pa(oc.discharge_pressure_bara)
         m_c = mass_flow(gas, oc)
         m_v = (s.vendor.get("mass_flow_kg_h") or 0.0) / 3600.0
@@ -322,7 +323,7 @@ def _anchor_surge(project, b, stages, D2, U2, omega, secs, rec) -> list[dict]:
                 mv = (s.vendor.get("mass_flow_kg_h") or 0) / 3600
                 if not mv or not s.vendor.get("surge_flow_m3_h"):
                     continue
-                gas = gas_of(s.components, project.gas.backend)
+                gas = gas_of(s.components, project.gas.backend, project.case_book.pseudo)
                 try:
                     x, _ = _speed_for(gas, subs[si], db, mv, c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara),
                                       bar_to_pa(oc.discharge_pressure_bara))
@@ -337,7 +338,7 @@ def _anchor_surge(project, b, stages, D2, U2, omega, secs, rec) -> list[dict]:
             qv, nv = s.vendor.get("surge_flow_m3_h"), s.vendor.get("speed_rpm")
             if not qv or not nv:
                 continue
-            gas = gas_of(s.components, project.gas.backend)
+            gas = gas_of(s.components, project.gas.backend, project.case_book.pseudo)
             T1, P1 = c_to_k(oc.suction_temperature_c), bar_to_pa(oc.suction_pressure_bara)
             rho = gas.density(T1, P1)
             k, k0 = 1.0, None
