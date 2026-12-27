@@ -3,6 +3,13 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.13 - 2026-12-27
+- **Verification shows every rotordynamic failure**: the checklist now lists the detailed lateral evaluation (minimum / nominal / maximum bearing clearance with the oil temperature range, every unbalance distribution): each failing critical speed and close-clearance station is its own fail row; before, only the simpler modal cases were checked, so the default project showed no fails while its maximum-clearance case failed separation margin. An unresolved amplification factor is a review, and a fast run says the detailed evaluation was not run
+- **Unreachable operating points always fail**: every case has an "Operating point" check first; a point that is not feasible fails with its reason (pressure not reachable or short, speed out of range, surge, stonewall, invalid stage, suction not a gas) and its surge and speed rows become diagnostics instead of passes
+- **Gas compositions checked**: negative, blank, NaN or infinite amounts, an all-zero gas and unknown components are rejected with the component named, instead of being dropped (a negative H2S no longer turns the gas into pure methane)
+- **Pseudo-components kept per gas**: two gases using the same pseudo-component name with different properties no longer overwrite each other; each gas, case and case book uses its own definitions
+- **Phase reported correctly**: the property models report the phase they find (vapour, supercritical, liquid, two-phase), not always "vapor"; a suction that is not a gas fails its check and the case is not feasible; the gas page shows the phase
+
 ## 0.7.12 - 2026-12-20
 - **Update check fixed**: when GitHub's API refuses (rate limit on shared networks, proxy) the check now reads the latest release from the GitHub releases page instead, so the launcher no longer shows "offline" while the internet works; trusted certificates from the system store plus certifi
 - **Clear reason**: when the check really fails the launcher says why — no internet, limited by GitHub, blocked by a proxy or firewall, or the connection not trusted — instead of only "offline"
