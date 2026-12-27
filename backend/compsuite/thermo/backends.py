@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 
 from compsuite.core.units import R
-from compsuite.thermo.components import COOLPROP_NAMES
+from compsuite.thermo.components import COOLPROP_NAMES, check_composition
 from compsuite.thermo.eos import GasState, PengRobinson, lee_gonzalez_eakin, _bracket_solve
 
 
@@ -29,6 +29,10 @@ class CoolPropGas:
     def __init__(self, composition: dict[str, float]):
         import CoolProp.CoolProp as CP
         self._CP = CP
+        check_composition(composition, known=False)
+        missing = [k for k, v in composition.items() if float(v) > 0 and k not in COOLPROP_NAMES]
+        if missing:
+            raise ValueError(f"Gas composition: {missing} not available in CoolProp; use the Peng-Robinson backend")
         items = [(k, float(v)) for k, v in composition.items() if float(v) > 0]
         total = sum(v for _, v in items)
         self.keys = [k for k, _ in items]

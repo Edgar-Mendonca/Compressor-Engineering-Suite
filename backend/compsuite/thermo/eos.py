@@ -17,7 +17,7 @@ import numpy as np
 from scipy.optimize import brentq
 
 from compsuite.core.units import R, P_ATM
-from compsuite.thermo.components import COMPONENTS, kij
+from compsuite.thermo.components import COMPONENTS, check_composition, kij
 
 SQRT2 = math.sqrt(2.0)
 T_REF = 298.15
@@ -44,6 +44,7 @@ class GasState:
 
 class PengRobinson:
     def __init__(self, composition: dict[str, float], kij_override: dict | None = None):
+        check_composition(composition, known=False)
         unknown = [k for k in composition if k not in COMPONENTS]
         if unknown:
             raise ValueError(f"Unknown components: {unknown}. Known: {sorted(COMPONENTS)}")

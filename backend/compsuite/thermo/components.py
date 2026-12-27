@@ -76,3 +76,30 @@ def kij(a: str, b: str) -> float:
     if a == b:
         return 0.0
     return KIJ.get(frozenset({a, b}), 0.0)
+
+
+def check_composition(composition: dict, known: bool = True, allow_empty: bool = False) -> None:
+    """0.7.13 (audit CF-003): a composition is checked before it is normalised. Negative, non-numeric, NaN or infinite
+    amounts and a composition with nothing in it are rejected with the component named; zeros are allowed (left out).
+    ``allow_empty``: a blank composition (a datasheet section that inherits another case's gas) is accepted.
+    ``known``: also reject names that are neither a library component nor a pseudo-component (PS:<name>)."""
+    import math as _m
+    bad = []
+    for k, v in (composition or {}).items():
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            bad.append(f"{k} = {v!r} is not a number")
+            continue
+        if not _m.isfinite(f):
+            bad.append(f"{k} = {v} is not a finite number")
+        elif f < 0:
+            bad.append(f"{k} = {v} is negative (amounts must be zero or positive)")
+    if known:
+        unknown = [k for k in (composition or {}) if k not in COMPONENTS and not str(k).startswith("PS:")]
+        if unknown:
+            bad.append(f"unknown components {unknown} (known: {', '.join(sorted(k for k in COMPONENTS if not k.startswith('PS:')))})")
+    if bad:
+        raise ValueError("Gas composition: " + "; ".join(bad))
+    if not allow_empty and not any(float(v) > 0 for v in (composition or {}).values()):
+        raise ValueError("Gas composition: every amount is zero; give at least one component")

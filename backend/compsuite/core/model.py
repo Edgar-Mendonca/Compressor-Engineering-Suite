@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Checked(BaseModel):
@@ -49,6 +49,13 @@ class GasComposition(BaseModel):
         description="Mole fractions or percentages (normalised internally)")
     backend: Literal["pr", "coolprop"] = "pr"
     pseudo: list[PseudoComponent] = Field(default_factory=list, description="Pseudo-components used in the composition (key PS:<name>)")
+
+    @field_validator("components")
+    @classmethod
+    def _valid_components(cls, v):
+        from compsuite.thermo.components import check_composition
+        check_composition(v)          # 0.7.13 (audit CF-003): rejected before anything is normalised
+        return v
 
     @model_validator(mode="after")
     def _register_pseudo(self):
@@ -605,6 +612,14 @@ class SectionCase(BaseModel):
     """One compressor section (stage) of one operating case, as given on the client datasheet."""
     components: dict[str, float] = Field(default_factory=dict, description="Mol % (engine keys or PS:<pseudo name>)")
     flow_value: Optional[float] = None
+
+    @field_validator("components")
+    @classmethod
+    def _valid_components(cls, v):
+        from compsuite.thermo.components import check_composition
+        check_composition(v, known=False, allow_empty=True)   # 0.7.13 (audit CF-003): no negative / NaN amounts
+        return v
+
     flow_unit: BookFlowUnit = "MMSCFD"
     flow_basis: Literal["wet", "dry"] = Field("wet", description="Dry = standard flow excludes the water in the gas")
     mass_flow_kg_h: Optional[float] = None
