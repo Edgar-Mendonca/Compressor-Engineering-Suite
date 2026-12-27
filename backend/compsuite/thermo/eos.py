@@ -39,7 +39,18 @@ class GasState:
     sound: float  # m/s
     mw: float  # kg/kmol
     mu: float  # Pa s (Lee-Gonzalez-Eakin)
-    phase: str = "vapor"
+    phase: str = "vapor"            # 0.7.13 (audit CF-004): the phase the model finds at (T, P), not the one asked for
+    phase_requested: str = "vapor"
+
+    @property
+    def single_phase_gas(self) -> bool:
+        """True when the state is a gas a compressor can take: vapour or a gas-like supercritical fluid."""
+        return self.phase in GAS_PHASES
+
+
+GAS_PHASES = ("vapor", "supercritical")
+PHASE_TEXT = {"vapor": "vapour", "supercritical": "supercritical", "liquid": "liquid", "two-phase": "two-phase",
+              "unknown": "not identified"}
 
 
 class PengRobinson:
@@ -221,6 +232,36 @@ class PengRobinson:
         dPdv = -R * T / (v_m - bm) ** 2 + am * (2 * v_m + 2 * bm) / den**2
         return dPdT, dPdv
 
+    def phase_of(self, T: float, P: float, Z: float | None = None, x=None) -> str:
+        """0.7.13 (audit CF-004): the phase of the state on the root used. Phase identification parameter
+        PIP = v [ (d2P/dv dT)/(dP/dT)_v - (d2P/dv2)_T/(dP/dv)_T ] (Venkatarathnam and Oellrich 2011): PIP > 1 liquid-like,
+        PIP <= 1 vapour-like; above the pseudo-critical temperature and pressure (Kay's rule) the fluid is supercritical.
+        A vapour root that is not the lowest Gibbs-energy root (a liquid is the stable state) is reported as liquid. This is
+        a single-phase label: whether a mixture splits into two phases is checked against its dew point."""
+        x = self.x if x is None else x
+        am, dam, bm, _ = self._mix(T, x)
+        A, B = am * P / (R * T) ** 2, bm * P / (R * T)
+        roots = self._roots(A, B)
+        Zs = roots[-1] if Z is None else Z
+        if Z is None or roots.size > 1:
+            g = [self._g_dep(z, A, B) for z in (roots[0], roots[-1])]
+            if roots.size > 1 and abs(Zs - roots[-1]) < 1e-12 and g[0] < g[1] - 1e-9:
+                return "liquid"
+        v = Zs * R * T / P
+        den = v * v + 2 * bm * v - bm * bm
+        dden = 2 * v + 2 * bm
+        dPdT = R / (v - bm) - dam / den
+        dPdv = -R * T / (v - bm) ** 2 + am * dden / den**2
+        d2Pdv2 = 2 * R * T / (v - bm) ** 3 + am * (2 / den**2 - 2 * dden**2 / den**3)
+        d2PdvdT = -R / (v - bm) ** 2 + dam * dden / den**2
+        if dPdT == 0 or dPdv == 0:
+            return "unknown"
+        pip = v * (d2PdvdT / dPdT - d2Pdv2 / dPdv)
+        tpc, ppc = float(x @ self.tc), float(x @ self.pc)
+        if T >= tpc:          # above the (pseudo-)critical temperature no liquid forms from a single phase
+            return "supercritical" if P >= ppc else "vapor"
+        return "liquid" if pip > 1 else "vapor"
+
     def state(self, T: float, P: float, phase: str = "vapor") -> GasState:
         mw = self.mw()
         h_m, s_m, Z = self._hs_molar(T, P, phase=phase)
@@ -235,7 +276,8 @@ class PengRobinson:
         rho = P * mw / 1000.0 / (Z * R * T)
         f = 1000.0 / mw
         return GasState(T=T, P=P, Z=Z, rho=rho, v=1 / rho, h=h_m * f, s=s_m * f, cp=cp_m * f, cv=cv_m * f,
-                        k=k, n_s=n_s, sound=sound, mw=mw, mu=lee_gonzalez_eakin(T, rho, mw), phase=phase)
+                        k=k, n_s=n_s, sound=sound, mw=mw, mu=lee_gonzalez_eakin(T, rho, mw), phase=self.phase_of(T, P, Z),
+                        phase_requested=phase)
 
     def T_from_hP(self, h: float, P: float, T_guess: float = 300.0) -> float:
         f = lambda T: self.h(T, P) - h

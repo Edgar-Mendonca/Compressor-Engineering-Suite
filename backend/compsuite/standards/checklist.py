@@ -254,14 +254,29 @@ def build_checklist(project, res: dict) -> dict:
     items = []
     sz = res["sizing"]
     # Process / aero
+    from compsuite.thermo.eos import GAS_PHASES, PHASE_TEXT
+    dew = (res.get("gas") or {}).get("hydrocarbon_dew_point_c")
+    design = project.design_case().name if project.cases else None
     for c in res["cases"]:
+        # 0.7.13 (audit CF-004): the gas must be a single-phase gas at the suction, as the property model finds it
+        s1 = c.get("suction")
+        ph = (s1.get("phase") if isinstance(s1, dict) else getattr(s1, "phase", None)) if s1 is not None else None
+        if ph is not None:
+            T1 = (s1["T"] if isinstance(s1, dict) else s1.T) - 273.15
+            below_dew = c["case"] == design and dew is not None and T1 < dew
+            ok = ph in GAS_PHASES and not below_dew
+            items.append(_item("Process", f"Suction state is a single-phase gas - {c['case']}", "vapour or supercritical, above the dew point",
+                               PHASE_TEXT.get(ph, ph) + (f"; {T1:.1f} degC below the hydrocarbon dew point {dew:.1f} degC" if below_dew else ""),
+                               ok, "Model validity (compression of a gas)", "thermo",
+                               "" if ok else "The compression model is for a single-phase gas: the results of this case are not valid. "
+                                             "Check the composition, suction pressure and temperature."))
         T2 = c["discharge"]["T"] - 273.15 if isinstance(c["discharge"], dict) else c["discharge"].T - 273.15
         if sz["n_sections"] == 1:
             items.append(_item("Process", f"Discharge temperature - {c['case']}", f"<= {db.max_discharge_temperature_c} degC",
                                f"{T2:.1f} degC", T2 <= db.max_discharge_temperature_c, "Design basis", "compression"))
     _REASON = {"pressure_unreachable": "discharge pressure not reachable at any speed", "pressure": "discharge pressure short",
                "speed": "speed outside the operating range", "surge": "inside the surge region", "stonewall": "beyond stonewall (choke)",
-               "stage": "stage stacking invalid"}
+               "stage": "stage stacking invalid", "phase": "suction state is not a gas"}
     for op in res["operating_points"]:
         # 0.7.13 (audit CF-005): feasibility is checked first and on its own; a point that is not feasible fails here whatever
         # else could be computed, and its margins below are diagnostics (review), never passes.

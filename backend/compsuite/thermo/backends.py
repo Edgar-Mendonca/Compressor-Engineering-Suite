@@ -74,7 +74,24 @@ class CoolPropGas:
         n_s = sound**2 * rho / P if math.isfinite(sound) else k
         mw = self.mw()
         return GasState(T=T, P=P, Z=a.compressibility_factor(), rho=rho, v=1 / rho, h=a.hmass(), s=a.smass(),
-                        cp=cp, cv=cv, k=k, n_s=n_s, sound=sound, mw=mw, mu=lee_gonzalez_eakin(T, rho, mw))
+                        cp=cp, cv=cv, k=k, n_s=n_s, sound=sound, mw=mw, mu=lee_gonzalez_eakin(T, rho, mw),
+                        phase=self._phase(a, T, P), phase_requested=phase)
+
+    def _phase(self, a, T, P) -> str:
+        """0.7.13 (audit CF-004): the phase CoolProp finds at (T, P), mapped to the labels of GasState. For a mixture CoolProp's
+        single-phase label compares with a pseudo-critical point and can call a dense gas 'liquid', so only its two-phase
+        result is used and the single phase is identified on the cubic model (phase identification parameter)."""
+        CP = self._CP
+        try:
+            ip = a.phase()
+        except ValueError:
+            return self._pr.phase_of(T, P)
+        m = {CP.iphase_gas: "vapor", CP.iphase_supercritical_gas: "vapor", CP.iphase_supercritical: "supercritical",
+             CP.iphase_critical_point: "supercritical", CP.iphase_supercritical_liquid: "liquid", CP.iphase_liquid: "liquid",
+             CP.iphase_twophase: "two-phase"}
+        if len(self.keys) > 1:
+            return "two-phase" if ip == CP.iphase_twophase else self._pr.phase_of(T, P)
+        return m.get(ip) or self._pr.phase_of(T, P)
 
     def T_from_hP(self, h, P, T_guess=300.0):
         return _bracket_solve(lambda T: self.h(T, P) - h, T_guess)

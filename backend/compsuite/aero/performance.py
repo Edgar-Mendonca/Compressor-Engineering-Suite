@@ -258,6 +258,11 @@ def operating_point(gas, sizing, project, case, control: float | None = None, m_
         notes.append("Fixed speed: excess discharge pressure must be throttled or recycled")
     # 0.7.13 (audit CF-005): why a point is not feasible, so the checklist can fail it whatever else was computed
     reasons = []
+    from compsuite.thermo.eos import GAS_PHASES, PHASE_TEXT
+    ph = getattr(gas.state(T1, P1), "phase", "vapor")
+    if ph not in GAS_PHASES:      # 0.7.13 (audit CF-004): a compressor duty needs a gas at the suction
+        reasons.append("phase")
+        notes.append(f"Suction state is {PHASE_TEXT.get(ph, ph)}, not a gas: the operating point is not valid")
     if not res.get("valid"):
         reasons.append("stonewall" if res.get("stonewall") else "stage")
         notes.append("Stage stacking failed at this flow and speed: " + ("beyond stonewall (choke)" if res.get("stonewall")

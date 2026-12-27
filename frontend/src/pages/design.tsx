@@ -14,6 +14,7 @@ import { HowTab } from "./kc2";
 // ------------------------------------------------------------------ process & aero
 const PROPS: [string, string, string][] = [["Z", "Compressibility Z", "–"], ["rho", "Density ρ", "kg/m³"], ["cp", "Heat capacity cp", "J/(kg·K)"], ["k", "Ratio cp/cv", "–"],
   ["sound", "Speed of sound a", "m/s"], ["mu", "Viscosity μ", "Pa·s"], ["h_kj_kg", "Enthalpy h", "kJ/kg"]];
+const PHASE: Record<string, string> = { vapor: "Vapour", supercritical: "Supercritical", liquid: "Liquid", "two-phase": "Two-phase", unknown: "Not identified" };
 const PRESSURES = [10, 30, 60, 90, 120];
 const BACKEND: Record<string, string> = { peng_robinson: "Peng-Robinson", coolprop: "CoolProp HEOS", coolprop_heos: "CoolProp HEOS" };
 
@@ -57,9 +58,11 @@ export function ThermoPage(c: Ctx) {
         <Field label="Components" value={cmp} kind="int" unit="-" calc hint="Non-zero, normalised to 100 %" />
         <KActs><button className="kbtn" onClick={() => c.open?.("gas")}>OPEN GAS ›</button></KActs>
       </Fold>
-      <Fold id="suction" title={`Suction state · ${design?.name ?? "design case"}`} help="c1-thermo-state" meta={foldMeta(8)}>
+      <Fold id="suction" title={`Suction state · ${design?.name ?? "design case"}`} help="c1-thermo-state" meta={st.phase && st.phase !== "vapor" && st.phase !== "supercritical" ? foldMeta(8, 0, 1) : foldMeta(9)}>
         <Field label="Suction pressure" sym="p₁" value={design?.suction_pressure_bara ?? null} unit="bar(a)" nd={2} calc hint="Design case, Gas page" />
         <Field label="Suction temperature" sym="T₁" value={design?.suction_temperature_c ?? null} unit="°C" nd={1} calc hint="Design case, Gas page" />
+        <Field label="Phase" value={PHASE[st.phase] ?? st.phase ?? "–"} kind="text" calc
+          hint={st.phase === "vapor" || st.phase === "supercritical" ? "As the property model finds it at p₁, T₁" : "Not a gas: the compression results are not valid"} />
         <Field label="Compressibility" sym="Z₁" value={st.Z} unit="-" nd={4} calc hint="At p₁, T₁" />
         <Field label="Density" sym="ρ₁" value={st.rho} unit="kg/m³" nd={2} calc />
         <Field label="Ratio cp/cv" sym="κ" value={st.k} unit="-" nd={3} calc />
