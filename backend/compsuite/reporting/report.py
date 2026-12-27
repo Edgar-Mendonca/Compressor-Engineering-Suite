@@ -100,6 +100,8 @@ TEMPLATE = """<!doctype html>
 <div class="notice">Preliminary engineering results for design studies and comparison. Not a certificate of compliance with
  API 617, API 614, API 692, ISO 15156 or other standards. Criteria basis: {{ res.checklist.criteria_edition }}.
  Detailed design and safety-critical conclusions require qualified engineering review.</div>
+{% if res.level == "fast" %}<div class="notice" style="border-color:#c0392b;color:#c0392b"><b>FAST RUN - INCOMPLETE.</b> Not evaluated:
+ {{ res.checklist.not_run | join("; ") }}. Run the full analysis before using this report.</div>{% endif %}
 
 <h2>1. Summary</h2>
 <table><tr><th>Checklist</th><td><span class="pass">{{ res.checklist.counts.pass }} pass</span> ·
@@ -230,6 +232,9 @@ def report_pdf(project, res: dict) -> bytes:
         d.page("1  Summary and datasheet")
         d.line(f"{project.description or project.name}. Revision {project.revision}; input hash {res['input_hash']}. Preliminary engineering results - not a "
                "certificate of compliance; detailed design and safety-critical conclusions require qualified review.", 8)
+        if res.get("level") == "fast":   # 0.7.13 (audit CF-016)
+            d.line("FAST RUN - INCOMPLETE. Not evaluated: " + "; ".join(res["checklist"].get("not_run", [])) + ". Run the full analysis "
+                   "before using this report.", 8, "#c0392b")
         for w in sm.get("warnings", [])[:8]:
             d.line("! " + w, 7.5, "#a8650c")
         for title, rows in datasheet(project, res):

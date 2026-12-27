@@ -59,8 +59,9 @@ def blank(name: str = "New compressor project") -> Project:
 
 EXAMPLES = {
     "export_gas": {"title": "Export gas compressor", "build": export_gas,
-                   "summary": "Sweet natural gas, 30 → 90 bara, VFD motor drive. The reference case for every module.",
-                   "tags": ["Natural gas", "Single casing", "VFD"]},
+                   "summary": "Natural gas with 0.5 mol % H2S (sour: about 0.15 bar H2S partial pressure at suction), 30 → 90 bara, "
+                              "VFD motor drive. The reference case for every module.",
+                   "tags": ["Natural gas", "0.5 % H2S", "Single casing", "VFD"]},
     "sour_reinjection": {"title": "Sour gas reinjection compressor", "build": sour_reinjection,
                          "summary": "30 % H2S, 5 % CO2, water saturated, 2.7 → 20 bara. Wet first stage: material "
                                     "assessment, SSC domains and corrosion allowance.",

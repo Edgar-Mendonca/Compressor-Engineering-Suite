@@ -538,7 +538,7 @@ def seal_analysis(gas, sizing: dict, impellers: list[dict], project, rotor_geom:
                              "Chaplygin contraction coefficient; Childs, Turbomachinery Rotordynamics (1993) ch. 5",
                              "Poncet, Chauve & Le Gal (2005), turbulent rotor-stator cavity flow with through-flow (core rotation correlation)",
                              "Lüdtke, Process Centrifugal Compressors (2004): side-cavity core rotation and seal pressures",
-                             "Aungier, Centrifugal Compressors (2000): disc-cavity flow and leakage paths", "API 617 8th ed. 2.6.5 Level I (modified Wachel)",
+                             "Aungier, Centrifugal Compressors (2000): disc-cavity flow and leakage paths", "API 617 Level I stability (modified Wachel)",
                              "Ha & Childs (1994); Kleynhans & Childs (1997): hole-pattern / honeycomb seals; Li, San Andrés & Vance (1999): pocket damper seals",
                              "API 692 (dry gas seal systems)", "API 614 Ch. 4 (seal gas modules)"])
     stages = sizing["stages"]

@@ -28,7 +28,7 @@ temperature limit, whichever is lower.
 
 References: Khonsari & Booser, Applied Tribology, 3rd ed. (2017): pivoted-pad thrust bearings and
 thermal effects; Raimondi & Boyd, Trans. ASME 77 (1955) sector-pad solutions; Ettles, ASLE Trans. (1976) pad
-temperatures; API 617 8th ed. (bearings clause): thrust bearings selected for at most 50 % of the ultimate load rating;
+temperatures; API 617 (bearings clause): thrust bearings selected for at most 50 % of the ultimate load rating;
 API 670 5th ed.: thrust pad temperature sensors at the 75/75 location.
 """
 

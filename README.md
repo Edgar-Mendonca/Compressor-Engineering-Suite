@@ -62,7 +62,7 @@ Process → Thermodynamics → Selection & aerodynamics → Impellers → Rotor 
 | Area | ✅ Available now | 🚧 Yet to build | 💡 Possible extensions |
 |---|---|---|---|
 | **Thermodynamics** | 19-component mixtures (plus R134a); Peng–Robinson (built in) or CoolProp; Z, ρ, h, s, cp/cv, sound speed, viscosity; dew/bubble points, phase envelope, water dew point; property charts | Thermal conductivity; direct GERG-2008; hydrate formation | Cantera transport properties; C7+ pseudo-components; REFPROP adapter |
-| **Compression** | Real-gas polytropic path, isentropic, Schultz and Sandberg-Colby (ASME PTC 10); head, power, efficiency; efficiency from test temperatures; flow-unit conversions | Side-stream sections in the test evaluation | ccp (Petrobras) adapter |
+| **Compression** | Real-gas polytropic path, isentropic, Schultz and Sandberg-Colby (ASME PTC 10); head, power, efficiency; efficiency from test temperatures; flow-unit conversions | Side-stream sections in the test evaluation | ccp adapter |
 | **Selection & aerodynamics** | Type screening; stages, sections, intercooling, casings; speed and D2; φ/ψ, Ns/Ds; stage-by-stage design; stage-stacked map with surge/stonewall; operating points; surge margin | Mean-line stage model; Mach effects on curves; inlet guide vanes | TurboFlow / h2iCompressor mean-line engine; vendor stage-curve import |
 | **Impellers & FEA** | Geometry, velocity triangles, slip, thrust; axisymmetric FEA validated against CalculiX; **3D cyclic-sector FEA** (centrifugal, pressure, thermal, shrink fit; elastic-plastic 115 % overspeed; modes / SAFE; Goodman and LCF fatigue); 3D viewer with element mesh, colour bands, MAX / MIN and report pictures | Blade flutter / aero-elastic forcing | Parametric impeller CAD; CFD-ready blade export |
 | **Rotor & shaft** | Stepped shaft or user geometry; balance drum from thrust; collar, couplings, sleeves; mass / CG / inertia; bending and torque; Kt, Marin, Goodman fatigue; sag and stiffness | Shrink-fit and keyway stresses under impellers; thermal bow | Drag-and-drop shaft editor |
@@ -133,7 +133,7 @@ The first analysis runs automatically when the page opens (about 10–20 s). API
 |---|---|
 | `pip install CoolProp` | Reference-quality real-gas properties (select *CoolProp* on the gas page) |
 | `pip install cadquery` | STEP export of the rotor |
-| `pip install ross-rotordynamics` | Cross-check of the rotor model against Petrobras ROSS |
+| `pip install ross-rotordynamics` | Cross-check of the rotor model against ROSS |
 | CalculiX (`ccx` on the PATH) | Cross-check of the rotor model and running the exported FE decks |
 
 **Command line** (no browser):
@@ -268,7 +268,7 @@ including:
 |---|---|
 | Simply supported shaft and Jeffcott rotor vs closed form | < 0.3 % |
 | Rotor FE vs **CalculiX** beam model | < 1 % |
-| Rotor FE vs **Petrobras ROSS** (anisotropic, cross-coupled bearings, gyroscopics) | frequency < 0.1 %, log dec < 0.002 |
+| Rotor FE vs **ROSS** (anisotropic, cross-coupled bearings, gyroscopics) | frequency < 0.1 %, log dec < 0.002 |
 | Plain journal bearing vs Ocvirk short-bearing theory | eccentricity < 0.001, attitude < 0.1° |
 | Rotating disk vs closed-form bore stress | < 0.2 % |
 | Peng–Robinson vs CoolProp (methane) | Z within 0.025, Δh within 1.5 % |
@@ -334,6 +334,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.7.11** ✅ | Centre drum | Back-to-back rotors balanced by the centre drum (no separate end piston), the drum's own leakage limit |
 | **0.7.12** ✅ | Update check fix | Falls back to the releases page when GitHub's API refuses; the launcher says why a check failed |
 | **0.7.13** ✅ | Verification correctness | Every detailed rotordynamic failure in the checklist, unreachable cases always fail, gas compositions checked, pseudo-components kept per gas, true phase reported |
+| **0.7.14** ✅ | Input checks and honest labels | Impossible inputs rejected, misspelt fields reported, ranges in the forms, fast runs marked incomplete, one API 617 edition |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 

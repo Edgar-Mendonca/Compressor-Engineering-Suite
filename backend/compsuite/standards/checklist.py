@@ -14,6 +14,17 @@ compliance with API 617, API 614, API 692, ISO 15156 or any other standard.
 
 from __future__ import annotations
 import math
+import re
+
+
+_NONFINITE = re.compile(r"(?<![a-z])(nan|-?inf)(?![a-z])", re.I)
+
+
+def _nonfinite(value) -> bool:
+    """0.7.13 (audit CF-022): a value that could not be calculated (NaN / infinite) is never an acceptance result."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    return isinstance(value, str) and bool(_NONFINITE.search(value))
 
 
 def _item(cat, desc, criterion, value, ok, ref, module, note="", attention=False):
@@ -22,12 +33,18 @@ def _item(cat, desc, criterion, value, ok, ref, module, note="", attention=False
         status = "attention"
     if ok is None:
         status = "review"
+    if _nonfinite(value):
+        status, value = "review", "not calculated"
+        note = ("The value could not be calculated (not a finite number); the check is not evaluated. " + note).strip()
     return {"category": cat, "check": desc, "criterion": criterion, "value": value, "status": status,
             "reference": ref, "module": module, "note": note}
 
 
 def _status_item(cat, desc, criterion, value, status, ref, module, note=""):
     """Item with an explicit status (pass / fail / attention / review)."""
+    if _nonfinite(value):
+        status, value = "review", "not calculated"
+        note = ("The value could not be calculated (not a finite number); the check is not evaluated. " + note).strip()
     return {"category": cat, "check": desc, "criterion": criterion, "value": value, "status": status,
             "reference": ref, "module": module, "note": note}
 
@@ -87,6 +104,35 @@ def bearing_case_items(lat: dict, tag: str, cr) -> list[dict]:
                                  f"{s['corrected_um']:.1f} um", s["qualified"], "API 617 clearance check (detailed bearing cases)",
                                  "rotordynamics.lateral", f"Scc {u.get('scc', 1):.2f}, Ap {s['ap_um']:.1f} um"))
     return out
+
+
+FAST_SKIPS = [   # (check, what is missing) - 0.7.13 (audit CF-016): the same checks exist in a fast run, as not run
+    ("Impeller finite-element stress at overspeed", "impeller_fea"),
+    ("CFD-lite flow screening of every impeller", "cfdlite"),
+    ("Complete performance map (speed lines, surge and stonewall)", "performance_map"),
+]
+
+
+def fast_not_run(res: dict) -> list[dict]:
+    """Checks a fast run does not evaluate, as review rows marked not run, so a fast result never looks complete."""
+    if res.get("level", "full") == "full":
+        return []
+    return [_status_item("Coverage", f"{name} - not run", "Run at the full level", "not run", "review", "Fast run", key,
+                         "A fast run skips this analysis; run the full analysis before relying on the result or issuing a report.")
+            for name, key in FAST_SKIPS]
+
+
+def edition_items(cr) -> list[dict]:
+    """0.7.13 (audit CF-015): the methods follow one edition; a project checked to another edition needs a review of every
+    criterion (the edition text does not switch the rules)."""
+    from compsuite.core.model import IMPLEMENTED_EDITION
+    ed = (cr.edition or "").lower()
+    if "2022" in ed or "9th" in ed:
+        return []
+    return [_status_item("Review", "Criteria edition differs from the implemented methods", f"Methods follow {IMPLEMENTED_EDITION}",
+                         cr.edition or "not stated", "review", "Criteria > edition", "standards",
+                         "The lateral, stability, torsional and test criteria are those of " + IMPLEMENTED_EDITION + ". Naming another "
+                         "edition does not change them: review every criterion against the edition of the contract.")]
 
 
 def unknown_field_items(unknown) -> list[dict]:
@@ -302,7 +348,7 @@ def build_checklist(project, res: dict) -> dict:
         rc_note = (f"On the anti-surge control line with {op['recycle_kg_h']:,.0f} kg/h recycled; without recycle "
                    f"{op['process_surge_margin']:.1%} from surge") if (op.get("recycle_kg_h") or 0) > 1 and op.get("process_surge_margin") is not None else ""
         items.append(_item("Aerodynamics", f"Surge margin - {op['case']}", f">= {cr.surge_margin_min:.0%}",
-                           f"{op['surge_margin']:.1%}", op["surge_margin"] >= cr.surge_margin_min - 1e-4, "Purchaser specification / API 617 4.x",
+                           f"{op['surge_margin']:.1%}", op["surge_margin"] >= cr.surge_margin_min - 1e-4, "Purchaser specification",
                            "aero.performance", rc_note, attention=op["surge_margin"] < cr.surge_margin_min * 1.5))
         tg = getattr(project, "targets", None)
         if tg is not None:
@@ -355,7 +401,7 @@ def build_checklist(project, res: dict) -> dict:
                 items.append(_item("Bearings", f"Babbitt temperature at the 75/75 RTD - {tag} {label}", f"<= {cr.bearing_max_babbitt_c} degC",
                                    f"{rated['babbitt_75_75_c']:.0f} degC (pad {rated['babbitt_pad']}; peak {rated['babbitt_peak_c']:.0f} degC)",
                                    rated["babbitt_75_75_c"] <= cr.bearing_max_babbitt_c,
-                                   "API 670 5th ed. (RTD at 75/75) / API 617 8th ed. bearing temperature monitoring", "bearings",
+                                   "API 670 5th ed. (RTD at 75/75) / API 617 bearing temperature monitoring", "bearings",
                                    "Pad-by-pad THD, adiabatic film (no conduction): conservative"))
             else:
                 items.append(_item("Bearings", f"Babbitt temperature (screening) - {tag} {label}", f"<= {cr.bearing_max_babbitt_c} degC",
@@ -382,38 +428,38 @@ def build_checklist(project, res: dict) -> dict:
                 req = pk["required_separation_pct"]
                 items.append(_item("Lateral rotordynamics", f"Separation margin - {tag} critical {pk['speed_rpm']:.0f} rpm (AF {pk['af']:.1f})",
                                    "AF < 2.5 or SM >= required" if req is None else f"SM >= {req:.1f} %",
-                                   f"{pk['separation_pct']:.1f} %", pk["pass"], "API 617 2.6.2.10", "rotordynamics.lateral"))
+                                   f"{pk['separation_pct']:.1f} %", pk["pass"], "API 617 separation margin", "rotordynamics.lateral"))
             for a in case["amplitude_checks"]:
                 items.append(_item("Lateral rotordynamics", f"Unbalance amplitude at MCS - {tag} mode {case['mode']} {a['location']}",
                                    f"<= {a['limit_um']:.1f} um pk-pk", f"{a['pk_pk_um_1x_unbalance']:.2f} um", a["pass"],
-                                   "API 617 2.6.2.11", "rotordynamics.lateral"))
+                                   "API 617 unbalance response", "rotordynamics.lateral"))
             worst = max(case["clearance_checks"], key=lambda c: c["ratio"]) if case["clearance_checks"] else None
             if worst:
                 items.append(_item("Lateral rotordynamics", f"Close-clearance response - {tag} mode {case['mode']} ({worst['location']})",
                                    f"<= {cr.clearance_ratio_limit:.0%} of clearance", f"{worst['ratio']:.1%}", worst["pass"],
-                                   "API 617 2.6.2.11", "rotordynamics.lateral"))
+                                   "API 617 unbalance response", "rotordynamics.lateral"))
         items.extend(bearing_case_items(lat, tag, cr))
         stab = lat["stability"]
         items.append(_item("Lateral rotordynamics", f"Level I stability log dec with Qa - {tag}", f">= {cr.lateral_logdec_min}",
-                           f"{stab['logdec_with_qa']:.3f}", stab["level1_pass"], "API 617 2.6.5", "rotordynamics.lateral",
+                           f"{stab['logdec_with_qa']:.3f}", stab["level1_pass"], "API 617 Level I stability", "rotordynamics.lateral",
                            "" if stab["level1_pass"] else "Level II stability analysis required (see Level II)",
                            attention=False) if not lat.get("stability_api617") else
                      _item("Lateral rotordynamics", f"Level I stability log dec with Qa - {tag}", f">= {cr.lateral_logdec_min}",
-                           f"{stab['logdec_with_qa']:.3f}", True, "API 617 2.6.5", "rotordynamics.lateral",
+                           f"{stab['logdec_with_qa']:.3f}", True, "API 617 Level I stability", "rotordynamics.lateral",
                            "" if stab["level1_pass"] else "Below Level I limit: Level II governs", attention=not stab["level1_pass"]))
         s2 = lat.get("stability_api617")
         if s2 and s2.get("level2"):
             lim = cr.lateral_logdec_level2_min or cr.lateral_logdec_min
             for l2 in s2["level2"]:
                 items.append(_item("Lateral rotordynamics", f"Level II stability log dec (rotor+bearings+seals) - {tag} {l2['label']}",
-                                   f">= {lim}", f"{l2['delta_f']:.3f}", l2["delta_f"] >= lim, "API 617 6.8.6", "rotordynamics.lateral"))
+                                   f">= {lim}", f"{l2['delta_f']:.3f}", l2["delta_f"] >= lim, "API 617 Level II stability", "rotordynamics.lateral"))
                 # 0.7.10 damper seals: their damping is frequency dependent, so it is read at the first forward mode's whirl frequency.
                 for sm in l2.get("seals_at_mode_min") or []:
                     if sm.get("seal_type", "labyrinth") == "labyrinth":
                         continue
                     wcpm = l2.get("whirl_min_seal_cpm")
                     items.append(_item("Lateral rotordynamics", f"Damper seal effective damping at the first forward mode - {tag} {l2['label']} {sm['label']}",
-                                       "C_eff = C - k/Omega > 0", f"{sm['C_eff'] / 1e3:.2f} kN s/m", sm["C_eff"] > 0, "API 617 6.8.6 / API 684",
+                                       "C_eff = C - k/Omega > 0", f"{sm['C_eff'] / 1e3:.2f} kN s/m", sm["C_eff"] > 0, "API 617 Level II stability / API 684",
                                        "rotordynamics.lateral", (f"At {wcpm:.0f} cpm whirl, minimum clearance; " if wcpm else "")
                                        + f"K {sm['K'] / 1e6:.2f} MN/m, k {sm['k'] / 1e6:.2f} MN/m, C {sm['C'] / 1e3:.2f} kN s/m"))
         seals = cas["seals"]
@@ -513,7 +559,7 @@ def build_checklist(project, res: dict) -> dict:
                                "Industrial practice", "piping"))
     for txt in ("Casing pressure design and nozzle loads (API 617 / ASME VIII); MAWP, hydrotest and MDMT screened above",
                 "Confirm impeller 3D FEA on the vendor CAD geometry",
-                "Rotor balancing grade and procedure (API 617 2.6.8)",
+                "Rotor balancing grade and procedure (API 617)",
                 "Confirm Level II stability with vendor seal / impeller coefficients",
                 "Detailed bearing THD analysis and vendor coefficients",
                 "Dry gas seal system design per API 692; lube console vendor data (pump curves, cooler and filter data sheets) per API 614",
@@ -529,6 +575,10 @@ def build_checklist(project, res: dict) -> dict:
     for c in (res.get("geometry") or {}).get("checks", []):
         items.append(_status_item("Geometry", c["item"], "-", c["text"], c["status"], "ASME VIII-1 / B16.5 / API 617", "drawings"))
     items += unknown_field_items(getattr(project, "_unknown", None))
+    items += edition_items(cr)
+    not_run = fast_not_run(res)
+    items += not_run
     counts = {k: sum(1 for i in items if i["status"] == k) for k in ("pass", "fail", "attention", "review")}
-    return {"items": items, "counts": counts, "criteria_edition": cr.edition,
+    return {"items": items, "counts": counts, "criteria_edition": cr.edition, "level": res.get("level", "full"),
+            "not_run": [i["check"] for i in items if i["value"] == "not run"],
             "disclaimer": "Preliminary engineering checks. Not a certificate of compliance. Qualified review required."}

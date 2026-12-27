@@ -101,7 +101,7 @@ def impeller_stress(impellers: list[dict], stages: list[dict], mat: dict, speeds
                               "Linear radial temperature drop of 20 K from rim to bore", "No shrink-fit pressure (axial-key/shrink not modelled)",
                               "Overspeed check at 115 % MCS against yield (API 617 overspeed test speed)",
                               "Burst margin from average tangential stress vs. UTS"],
-                 references=["Timoshenko & Goodier, Theory of Elasticity, rotating disks", "API 617 8th ed. 2.5 overspeed test"])
+                 references=["Timoshenko & Goodier, Theory of Elasticity, rotating disks", "API 617 overspeed test"])
     out = []
     E, nu, rho, alpha = mat["E_pa"], mat["poisson"], mat["density_kg_m3"], mat["expansion_um_mk"] * 1e-6
     w_mcs = speeds["mcs_rpm"] * math.pi / 30

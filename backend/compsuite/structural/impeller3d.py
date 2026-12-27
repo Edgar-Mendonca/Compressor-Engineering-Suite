@@ -625,7 +625,7 @@ def analyse(imp: dict, stage: dict, mat: dict, speeds: dict, opts: dict | None =
                                         "Fit pressure from interference and Lamé solid-shaft compliance; lift-off where it reaches zero; auto interference = lift-off at 1.2 x MCS",
                                         "Passage static pressure rises with r^2 (reaction 0.6); blade loading from stage torque",
                                         "Alternating stress = fraction of steady (x3 at a SAFE interference) for the Goodman check"],
-                 references=["API 617 8th ed. 2.6.2 impeller overspeed test; 4.2 rotor balancing", "Singh & Vargo SAFE diagram (1989)",
+                 references=["API 617 impeller overspeed test and rotor balancing", "Singh & Vargo SAFE diagram (1989)",
                              "Manson (1965) universal slopes", "Neuber (1961)"])
     vend = imp.get("vendor") or {}
     mo = imp.get("material_override") or {}

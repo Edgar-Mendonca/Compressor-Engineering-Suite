@@ -1,7 +1,7 @@
 """Lateral rotordynamic analysis with API 617-style evaluation.
 
 Criteria values come from ``Criteria`` in the project model. The formulas
-implemented follow the structure of API 617 8th ed. (2014) para. 2.6 /
+implemented follow API 617 9th ed. (2022) /
 API 684, and MUST be checked against the edition specified for the job.
 This module reports results against those criteria; it does not certify
 compliance.
@@ -103,7 +103,7 @@ def lateral_analysis(model: fe.RotorModel, rotor: dict, sizing: dict, project, w
                               "seals other than user-entered values not modelled",
                               "Response peaks below 10 % of the largest response are not evaluated",
                               "Level I stability: modified Wachel cross-coupling lumped at the impeller centre of mass"],
-                 references=["API 617 8th ed. (2014) 2.6", "API 684 2nd ed. (2005)", "ROSS (Petrobras) - cross-check engine"])
+                 references=["API 617 9th ed. (2022) lateral analysis", "API 684 2nd ed. (2005)", "ROSS - cross-check engine"])
     structural = model.assemble_structural()
     # Ritz reduction (40 modes) for the repeated solves; checked against the
     # full model in tests (< 0.5 % on frequency, < 1 % on log dec).

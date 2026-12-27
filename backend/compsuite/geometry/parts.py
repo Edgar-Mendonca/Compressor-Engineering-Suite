@@ -10,7 +10,7 @@ The stator is a solid annulus minus the gas path, minus the rotor with its side 
 diaphragms at the split planes (the diffuser mid-planes). Labyrinths are separate stationary parts whose teeth stand at the
 seal module's radial clearance from their rotating land.
 
-Proportions (each a named constant below): Lüdtke, Process Centrifugal Compressors (2004); API 617 8th ed.; API 671; API 692;
+Proportions (each a named constant below): Lüdtke, Process Centrifugal Compressors (2004); API 617; API 671; API 692;
 ISO 128 / 129 / 1101 / 1302 for drafting.
 """
 

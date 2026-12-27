@@ -485,6 +485,9 @@ class PipingDesign(BaseModel):
     system_static_pressure_fraction: float = Field(0.6, description="Share of rated head that is static (no flow)")
 
 
+IMPLEMENTED_EDITION = "API 617 9th ed. (2022)"   # 0.7.13 (audit CF-015): the edition the lateral, stability and torsional methods follow
+
+
 class Criteria(Checked):
     """Acceptance criteria. Values reflect common API 617 practice but MUST be
     checked against the licensed edition named here before relying on them."""
@@ -498,8 +501,16 @@ class Criteria(Checked):
                "thrust_max_babbitt_c": (40, 250, "degC"), "thrust_load_fraction_max": (1e-6, 1.0, "fraction"), "surge_margin_min": (0.0, 0.5, "flow fraction"),
                "impeller_burst_margin_min": (1.0, 5.0, "-"), "seal_balance_piston_leakage_max_pct": (1e-6, 50, "%"),
                "seal_centre_drum_leakage_max_pct": (1e-6, 50, "%")}
-    edition: str = "API 617 8th ed. (2014) - criteria to be verified by user"
+    edition: str = Field(IMPLEMENTED_EDITION + " - criteria as implemented, to be verified against the licensed edition",
+                         description="The edition the project is checked to. The calculations implement " + IMPLEMENTED_EDITION
+                                     + "; naming another edition does not change them (the checklist then asks for a review)")
     lateral_logdec_min: float = 0.1
+
+    @field_validator("edition")
+    @classmethod
+    def _old_default(cls, v):
+        """The default text of earlier versions (never a user's choice) becomes the current default."""
+        return cls.model_fields["edition"].default if v == "API 617 8th ed. (2014) - criteria to be verified by user" else v
     lateral_logdec_level2_min: Optional[float] = Field(None, description="Level II log dec limit when a purchaser specification sets one (e.g. 0.2), blank = API")
     unbalance_ua_over_ur: float = 2.0
     unbalance_g_mm_factor: float = Field(6350.0, description="Ub = factor x W / N (W kg, N rpm)")

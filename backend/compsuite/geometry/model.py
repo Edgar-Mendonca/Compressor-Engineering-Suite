@@ -77,7 +77,7 @@ def _between_bearing(project, res: dict) -> dict:
                               "Discharge collectors of square section; inlet plenums sized for the suction nozzle velocity",
                               "Casing shell: ASME VIII Div. 1 UG-27; flat covers UG-34 (C = 0.30); allowable min(UTS/3.5, Sy/1.5)",
                               "Nozzle flange class from ASME B16.5 group 1.1 with approximate temperature derating"],
-                 references=["Lüdtke, Process Centrifugal Compressors (2004)", "ASME BPVC VIII-1 UG-27 / UG-34", "ASME B16.5", "API 617 8th ed."])
+                 references=["Lüdtke, Process Centrifugal Compressors (2004)", "ASME BPVC VIII-1 UG-27 / UG-34", "ASME B16.5", "API 617"])
     book = project.case_book
     bundle = book.bundles[res["bundle"]["index"]] if res.get("bundle") else None
     con = bundle.construction if bundle else None

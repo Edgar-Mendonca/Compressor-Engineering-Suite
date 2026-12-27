@@ -3,6 +3,16 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.14 - 2026-12-27
+- **Impossible inputs rejected with a clear message**: an empty case list (was a crash), two design cases, repeated case names, a shaft section with negative length or a bore above its diameter, negative masses, an impeller count of 0, speeds out of order (minimum <= rated <= maximum continuous < trip) and negative or out-of-range acceptance criteria are refused, naming the field
+- **Misspelt fields reported**: input fields the program does not know are listed in the checklist (review) instead of being ignored silently, e.g. suction_pressure_bar for suction_pressure_bara
+- **Input ranges in the forms**: the limits the server checks are shown and enforced in the input fields, one-sided limits too
+- **Fast runs say what they skip**: the detailed bearing cases, impeller FEA, CFD-lite and complete map are review rows "not run"; the status bar shows "Fast run · incomplete" and the report carries a FAST RUN - INCOMPLETE notice. The status bar puts the number of fails first
+- **Edition label consistent**: the criteria basis is API 617 9th ed. (2022), the edition the lateral, stability and torsional methods follow; clause numbers of mixed editions removed from the check references; a project naming another edition gets a review row
+- **Values that could not be calculated never pass**: a NaN or infinite result in a check is "not calculated" (review)
+- **Export gas example described correctly**: 0.5 mol % H2S (sour), no longer called sweet
+- Company names removed from references and notes
+
 ## 0.7.13 - 2026-12-27
 - **Verification shows every rotordynamic failure**: the checklist now lists the detailed lateral evaluation (minimum / nominal / maximum bearing clearance with the oil temperature range, every unbalance distribution): each failing critical speed and close-clearance station is its own fail row; before, only the simpler modal cases were checked, so the default project showed no fails while its maximum-clearance case failed separation margin. An unresolved amplification factor is a review, and a fast run says the detailed evaluation was not run
 - **Unreachable operating points always fail**: every case has an "Operating point" check first; a point that is not feasible fails with its reason (pressure not reachable or short, speed out of range, surge, stonewall, invalid stage, suction not a gas) and its surge and speed rows become diagnostics instead of passes

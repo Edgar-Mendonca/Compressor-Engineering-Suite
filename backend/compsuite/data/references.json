@@ -45,7 +45,7 @@
   "Hodkinson, B. (1939) Estimation of the leakage through a labyrinth gland, Proc. IMechE",
   "Egli, A. (1935) The leakage of steam through labyrinth seals, Trans. ASME",
   "Wachel, J.C. & von Nimitz, W.W. (1981) Ensuring the reliability of offshore gas compression systems, J. Pet. Tech.",
-  "ROSS rotordynamics library (Petrobras), used as a cross-check engine"]},
+  "ROSS rotordynamics library, used as a cross-check engine"]},
  {"group": "System dynamics and piping", "items": [
   "Greitzer, E.M. (1976) Surge and rotating stall in axial flow compressors, ASME J. Eng. Power",
   "Gravdahl, J.T. & Egeland, O. (1999) Compressor Surge and Rotating Stall: Modeling and Control, Springer",

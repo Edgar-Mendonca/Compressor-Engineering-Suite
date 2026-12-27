@@ -97,7 +97,7 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
                               "Thrust pads pitch about their pivot line (roll not modelled); laminar adiabatic film, hot-oil carry-over as the journal "
                               "pads; the two faces share the axial float",
                               "Reverse (surge / start-up) load: the swing allowance plus the coupling friction against the residual thrust"],
-                 references=["Hanlon, Compressor Handbook (2001) ch. 3, thrust balance and couplings", "API 617 8th ed., thrust bearings",
+                 references=["Hanlon, Compressor Handbook (2001) ch. 3, thrust balance and couplings", "API 617 thrust bearings",
                              "Khonsari & Booser, Applied Tribology, 3rd ed. (2017): tilting-pad thrust film and temperature",
                              "API 670 5th ed.: thrust pad temperature sensors at the 75/75 location"])
     d = rotor["shaft_diameter_impellers_m"]
@@ -125,7 +125,7 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
     frac = criteria.thrust_load_fraction_max if criteria is not None else 0.5
     collar_speed = math.pi * th["collar_diameter_m"] * speeds["mcs_rpm"] / 60
     checks = [{"check": "Thrust bearing load / rating", "criterion": f"<= {frac:.2f}", "value": load / rating, "status": "pass" if load / rating <= frac else "fail",
-               "reference": "API 617 8th ed. bearings clause: thrust bearing at most 50 % of the ultimate load rating"},
+               "reference": "API 617 bearings clause: thrust bearing at most 50 % of the ultimate load rating"},
               {"check": "Thrust collar peripheral speed", "criterion": "<= 190 m/s", "value": collar_speed,
                "status": "pass" if collar_speed <= 190 else "fail"}]
     if film:
@@ -136,11 +136,11 @@ def thrust_analysis(rotor: dict, impellers: list[dict], stages: list[dict], spee
                            "status": "pass" if a["h_min_um"] >= lim["min_film_um"] else "fail", "reference": "Khonsari & Booser (thrust film limits) / vendor practice"})
             checks.append({"check": "Thrust pad babbitt temperature 75/75 (active face)", "criterion": f"<= {lim['babbitt_c']:g} degC",
                            "value": a["babbitt_75_75_c"], "status": "pass" if a["babbitt_75_75_c"] <= lim["babbitt_c"] else "fail",
-                           "reference": "API 670 5th ed. (RTD at 75/75) / API 617 8th ed. bearing temperature"})
+                           "reference": "API 670 5th ed. (RTD at 75/75) / API 617 bearing temperature"})
         if r["load_kn"] > 0 and r.get("load_fraction") is not None:
             checks.append({"check": "Reverse thrust load / capacity (inactive face)", "criterion": f"<= {frac:.2f}", "value": r["load_fraction"],
                            "status": "pass" if r["load_fraction"] <= frac else "fail",
-                           "reference": "API 617 8th ed. bearings clause: thrust bearing rated for both directions"})
+                           "reference": "API 617 bearings clause: thrust bearing rated for both directions"})
     _steps(rec, rows, impellers, stages, d, m_dot, total, th | {"_film_cap": bool(cap and not rating_n)}, fa, T, d_cpl, coupling_type, load, rating, rating_n,
            collar_speed, speeds["mcs_rpm"])
     if film:

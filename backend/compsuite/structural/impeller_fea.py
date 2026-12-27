@@ -166,7 +166,7 @@ def impeller_fea(impellers: list[dict], stages: list[dict], mat: dict, speeds: d
                               "Hub, backplate and shroud proportions from the stage geometry; replace with CAD for detail design",
                               "Blade root and fillet stresses not resolved (needs a 3D cyclic-sector model)"],
                  references=["Zienkiewicz & Taylor, The Finite Element Method, axisymmetric solids",
-                             "API 617 8th ed. overspeed test (115 % MCS)"])
+                             "API 617 overspeed test (115 % MCS)"])
     E, nu, rho, alpha = mat["E_pa"], mat["poisson"], mat["density_kg_m3"], mat["expansion_um_mk"] * 1e-6
     Sy = mat["yield_mpa"] * 1e6
     w = speeds["mcs_rpm"] * math.pi / 30

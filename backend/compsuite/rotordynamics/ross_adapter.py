@@ -1,4 +1,4 @@
-"""Adapter to Petrobras ROSS (https://github.com/petrobras/ross).
+"""Adapter to ROSS (pip package ross-rotordynamics).
 
 Converts a compsuite ``RotorModel`` into a ROSS ``Rotor`` element by element
 (same mesh, sections, disks and bearing coefficients) so that natural

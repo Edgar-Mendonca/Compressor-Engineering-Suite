@@ -51,7 +51,9 @@ const StatusBar = () => {
         <span class="sep" /><span>{machineWord(S().project)} · {casings() || 1} casing{casings() > 1 ? "s" : ""} · {D.names().length} case{D.names().length === 1 ? "" : "s"}</span>
         <span class="sep" />
         <Show when={S().results} fallback={<span class="muted">Not run yet</span>}>
-          <button class="chk" classList={{ okc: !n().fail, badc: !!n().fail }} onClick={() => open("verify")} title="Open the verification checklist">{n().pass}/{n().total} checks pass</button>
+          <button class="chk" classList={{ okc: !n().fail, badc: !!n().fail }} onClick={() => open("verify")} title="Open the verification checklist">{n().fail ? `${n().fail} fail · ` : ""}{n().pass}/{n().total} checks pass</button>
+          <Show when={S().results?.level === "fast"}><button class="stl" onClick={() => open("verify")}
+            title="A fast run skips the detailed lateral cases, the impeller FEA, CFD-lite and the complete map: run the full analysis before relying on the result">Fast run · incomplete</button></Show>
           <Show when={D.stale()}><button class="stl" onClick={() => CMDS.runall.run()} title="Inputs changed since the last run: Run all (F9)">Inputs changed · Run all</button></Show>
         </Show>
         <span class="sep" /><span>{edition()}</span><span class="sep" /><span>{S().project?.datasheet?.units ?? "SI"}</span>

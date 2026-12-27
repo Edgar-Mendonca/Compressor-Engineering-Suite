@@ -155,7 +155,7 @@ def fea_report(project, res: dict, others: list | None = None, images: list | No
     info = doc_info(project, f"Impeller {res['impeller']} 3D FEA report")
     buf = io.BytesIO()
     with PdfPages(buf) as pdf:
-        d = Doc(pdf, "Impeller structural analysis - 3D cyclic-sector FEA (API 617 9th ed. 4.3 / 6.x)", info)
+        d = Doc(pdf, "Impeller structural analysis - 3D cyclic-sector FEA (API 617 9th ed.)", info)
         vm = np.asarray(res["_fields"]["MCS combined"]["von_mises_mpa"])
         cover_img = (images or [{}])[0].get("png") if images else None
         d.cover(f"Impeller {res['impeller']} 3D FEA report",

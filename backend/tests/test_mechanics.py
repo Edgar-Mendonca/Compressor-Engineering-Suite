@@ -199,7 +199,7 @@ def test_piping_correlations():
 
 
 def test_rotor_fe_matches_ross():
-    """Independent cross-check against Petrobras ROSS (anisotropic, cross-coupled bearings, gyroscopics)."""
+    """Independent cross-check against ROSS (anisotropic, cross-coupled bearings, gyroscopics)."""
     pytest.importorskip("ross")
     from compsuite.rotordynamics.ross_adapter import ross_modal
     brg = fe.constant_support(kxx=5e7, kyy=7e7, kxy=1e7, kyx=-1.5e7, cxx=2e4, cyy=3e4)
