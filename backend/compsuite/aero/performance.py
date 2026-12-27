@@ -235,7 +235,7 @@ def operating_point(gas, sizing, project, case, control: float | None = None, m_
     s, notes_it = _speed_for(gas, sizing, db, m, T1, P1, P2)
     if not math.isfinite(s):
         notes.append("Required discharge pressure not reachable between 40 % and 130 % speed")
-        return {"case": case.name, "feasible": False, "notes": notes}
+        return {"case": case.name, "feasible": False, "reasons": ["pressure_unreachable"], "notes": notes}
     m_surge = _limit_flow(gas, sizing, db, T1, P1, s, sizing["mass_flow_kg_s"], "surge")
     sm_process = (m_net - m_surge) / m_net
     if control is not None and control >= 0 and (m - m_surge) / m < control - 1e-4:
@@ -256,7 +256,23 @@ def operating_point(gas, sizing, project, case, control: float | None = None, m_
                      + f"; without recycle the case would sit {sm_process * 100:.1f} % from surge; power includes the recycle")
     if fixed and res.get("P2", 0) > P2:
         notes.append("Fixed speed: excess discharge pressure must be throttled or recycled")
-    out = {"case": case.name, "feasible": res["valid"] and not res["surge"] and in_range,
+    # 0.7.13 (audit CF-005): why a point is not feasible, so the checklist can fail it whatever else was computed
+    reasons = []
+    if not res.get("valid"):
+        reasons.append("stonewall" if res.get("stonewall") else "stage")
+        notes.append("Stage stacking failed at this flow and speed: " + ("beyond stonewall (choke)" if res.get("stonewall")
+                                                                         else "a stage left its valid range"))
+    elif res.get("stonewall"):
+        reasons.append("stonewall")
+        notes.append("A stage runs beyond its stonewall (choke) limit at this flow and speed")
+    if res.get("surge"):
+        reasons.append("surge")
+    if not in_range:
+        reasons.append("speed")
+    if res.get("valid") and P2 > 0 and res.get("P2", 0) < P2 * (1 - 0.005):
+        reasons.append("pressure")
+        notes.append(f"Discharge pressure {res['P2'] / 1e5:.2f} bara is short of the required {P2 / 1e5:.2f} bara")
+    out = {"case": case.name, "feasible": not reasons, "reasons": reasons,
             "speed_frac": s, "speed_rpm": s * sizing["speed_rpm"], "eta_p": res.get("eta"),
             "discharge_bara": res.get("P2", 0) / 1e5, "discharge_c": k_to_c(res["T2"]) if res.get("valid") else None,
             "power_kw": res.get("power_kw"), "q_am3_h": m / gas.density(T1, P1) * 3600, "mass_flow_kg_s": m,

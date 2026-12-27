@@ -259,11 +259,20 @@ def build_checklist(project, res: dict) -> dict:
         if sz["n_sections"] == 1:
             items.append(_item("Process", f"Discharge temperature - {c['case']}", f"<= {db.max_discharge_temperature_c} degC",
                                f"{T2:.1f} degC", T2 <= db.max_discharge_temperature_c, "Design basis", "compression"))
+    _REASON = {"pressure_unreachable": "discharge pressure not reachable at any speed", "pressure": "discharge pressure short",
+               "speed": "speed outside the operating range", "surge": "inside the surge region", "stonewall": "beyond stonewall (choke)",
+               "stage": "stage stacking invalid"}
     for op in res["operating_points"]:
-        if not op.get("feasible", False) and "speed_frac" not in op:
-            items.append(_item("Aerodynamics", f"Operating point - {op['case']}", "Reachable on the map", "not reachable", False,
-                               "Design basis", "aero.performance", "; ".join(op.get("notes", []))))
+        # 0.7.13 (audit CF-005): feasibility is checked first and on its own; a point that is not feasible fails here whatever
+        # else could be computed, and its margins below are diagnostics (review), never passes.
+        ok = bool(op.get("feasible", False))
+        why = ", ".join(_REASON.get(r, r) for r in op.get("reasons") or [])
+        items.append(_item("Aerodynamics", f"Operating point - {op['case']}", "Reachable on the map (feasible)",
+                           "reachable" if ok else "not reachable" + (f": {why}" if why else ""), ok,
+                           "Design basis", "aero.performance", "" if ok else "; ".join(op.get("notes", []))))
+        if not ok and "speed_frac" not in op:
             continue
+        first = len(items)
         rc_note = (f"On the anti-surge control line with {op['recycle_kg_h']:,.0f} kg/h recycled; without recycle "
                    f"{op['process_surge_margin']:.1%} from surge") if (op.get("recycle_kg_h") or 0) > 1 and op.get("process_surge_margin") is not None else ""
         items.append(_item("Aerodynamics", f"Surge margin - {op['case']}", f">= {cr.surge_margin_min:.0%}",
@@ -279,6 +288,11 @@ def build_checklist(project, res: dict) -> dict:
         lo, hi = db.min_operating_speed_pct / 100, db.max_continuous_speed_pct / 100
         items.append(_item("Aerodynamics", f"Speed within operating range - {op['case']}", f"{lo:.0%} - {hi:.0%}",
                            f"{op['speed_frac']:.1%}", lo - 1e-6 <= op["speed_frac"] <= hi + 1e-6, "Design basis", "aero.performance"))
+        if not ok:
+            for it in items[first:]:
+                if it["status"] != "fail":
+                    it["status"] = "review"
+                    it["note"] = ("Diagnostic only: the operating point is not feasible. " + it["note"]).strip()
     items.append(_item("Aerodynamics", "Machine Mach number", f"<= {db.max_machine_mach}", f"{sz['machine_mach']:.3f}",
                        sz["machine_mach"] <= db.max_machine_mach + 1e-6, "Design basis", "aero.sizing"))
     items.append(phi_item(sz))

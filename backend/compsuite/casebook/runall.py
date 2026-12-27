@@ -69,7 +69,7 @@ def _at_speed(gas, sub, db, oc, s: float, control: float | None, m_min: float | 
     res = stack(gas, sub, db, m_c, T1, P1, s)
     notes = []
     if not res.get("valid") or res.get("stonewall"):
-        return {"feasible": False, "notes": ["At the bundle speed this section is beyond stonewall"]}
+        return {"feasible": False, "reasons": ["stonewall"], "notes": ["At the bundle speed this section is beyond stonewall"]}
     p2_req = oc.discharge_pressure_bara
     excess = res["P2"] / 1e5 - p2_req
     in_range = db.min_operating_speed_pct / 100 - 1e-6 <= s <= db.max_continuous_speed_pct / 100 + 1e-6
@@ -79,9 +79,14 @@ def _at_speed(gas, sub, db, oc, s: float, control: float | None, m_min: float | 
         notes.append(f"Anti-surge recycle {(m_c - m) * 3600:,.0f} kg/h: the machine passes {m_c * 3600:,.0f} kg/h "
                      + (f"on the control line {control * 100:.1f} % from surge" if control is not None and m_c > (m_min or 0) * 1.0001
                         else "(recycle shared with another section)") + "; power includes the recycle")
+    reasons = []
     if not in_range:
+        reasons.append("speed")
         notes.append(f"Bundle speed {s * 100:.1f} % outside the operating range {db.min_operating_speed_pct:.0f}-{db.max_continuous_speed_pct:.0f} %")
-    return {"feasible": in_range and excess >= -0.005 * p2_req, "speed_frac": s, "speed_rpm": s * sub["speed_rpm"], "eta_p": res["eta"],
+    if excess < -0.005 * p2_req:
+        reasons.append("pressure")
+        notes.append(f"At the bundle speed the section reaches {res['P2'] / 1e5:.2f} bara, {-excess:.2f} bar short of the required discharge pressure")
+    return {"feasible": not reasons, "reasons": reasons, "speed_frac": s, "speed_rpm": s * sub["speed_rpm"], "eta_p": res["eta"],
             "discharge_bara": res["P2"] / 1e5, "discharge_c": k_to_c(res["T2"]), "power_kw": res["power_kw"], "q_am3_h": m_c / gas.density(T1, P1) * 3600,
             "mass_flow_kg_s": m_c, "head_kj_kg": res["head"] / 1e3, "surge_margin": (m_c - m_s) / m_c, "notes": notes,
             "recycle_kg_h": (m_c - m) * 3600, "net_flow_kg_s": m, "process_surge_margin": (m - m_s) / m, "control_margin": control,
