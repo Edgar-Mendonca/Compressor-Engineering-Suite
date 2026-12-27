@@ -40,7 +40,7 @@ def test_title_block_fields_default_and_old_files_load():
 
 def test_status_and_unknown_token():
     s = c.get("/api/print/status").json()
-    assert set(s) == {"pdf", "browser"}
+    assert {"pdf", "browser"} <= set(s) and set(s) <= {"pdf", "browser", "problems", "fallback"}
     assert c.get("/api/print/doc/nope").status_code == 404
 
 

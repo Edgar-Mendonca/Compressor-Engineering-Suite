@@ -335,6 +335,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.7.12** ✅ | Update check fix | Falls back to the releases page when GitHub's API refuses; the launcher says why a check failed |
 | **0.7.13** ✅ | Verification correctness | Every detailed rotordynamic failure in the checklist, unreachable cases always fail, gas compositions checked, pseudo-components kept per gas, true phase reported |
 | **0.7.14** ✅ | Input checks and honest labels | Impossible inputs rejected, misspelt fields reported, ranges in the forms, fast runs marked incomplete, one API 617 edition |
+| **0.7.15** ✅ | Security | Local API answers its own window only, verified (SHA-256) updates, PDF printer tested before use |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 

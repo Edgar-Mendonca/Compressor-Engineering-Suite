@@ -57,7 +57,10 @@ def main(argv: list[str] | None = None) -> int:
         print(Project().model_dump_json(indent=2))
         return 0
     if args.cmd == "serve":
+        import os
         import uvicorn
+        if args.host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0"):   # the API answers the address it is served on
+            os.environ["COMPSUITE_ALLOWED_HOSTS"] = ",".join(filter(None, [os.environ.get("COMPSUITE_ALLOWED_HOSTS", ""), args.host]))
         if args.open:
             _open_when_ready(f"http://{args.host}:{args.port}")
         uvicorn.run("compsuite.api.app:app", host=args.host, port=args.port)

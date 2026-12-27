@@ -154,18 +154,60 @@ def check_update(force: bool = False):
     return _last_check["resp"]
 
 
-def _download_and_install(url: str) -> None:
+_SHA = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _official_url(url: str) -> bool:
+    """Only an installer of this program's own GitHub releases is downloaded."""
+    return url.startswith(f"https://github.com/{REPO}/releases/download/") and url.lower().endswith(".exe")
+
+
+def _expected_sha256(asset: dict) -> str | None:
+    """0.7.13 (audit CF-024): the installer's SHA-256 from GitHub's asset digest, else from the <installer>.sha256 file the
+    release workflow publishes next to it (the web fallback has no asset data). None = no checksum: do not install."""
+    d = (asset.get("digest") or "").lower()
+    if d.startswith("sha256:") and _SHA.match(d[7:]):
+        return d[7:]
+    try:
+        with _open(asset["browser_download_url"] + ".sha256", 15) as r:
+            v = r.read(200).decode("ascii", "replace").split()[0].lower()
+        return v if _SHA.match(v) else None
+    except Exception:  # noqa: BLE001 - no checksum file: the install is refused below
+        return None
+
+
+def _download_verified(asset: dict) -> Path:
+    """Download the installer to a new private folder and check its SHA-256 (and size); raise if anything does not match."""
+    import hashlib
+    url = asset["browser_download_url"]
+    if not _official_url(url):
+        raise ValueError(f"not an installer of this program's releases: {url}")
+    want = _expected_sha256(asset)
+    if not want:
+        raise ValueError("the release has no checksum to verify the installer against; download it from the releases page")
+    folder = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}-update-"))
+    dest = folder / Path(url).name
+    h = hashlib.sha256()
+    with _open(url, 30) as r, open(dest, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            _state["progress"] = done / total if total else 0.0
+    size = asset.get("size")
+    if h.hexdigest() != want or (size and done != size):
+        dest.unlink(missing_ok=True)
+        raise ValueError("the downloaded installer does not match the release checksum; nothing was installed")
+    return dest
+
+
+def _download_and_install(asset: dict) -> None:
     try:
         _state.update(phase="downloading", progress=0.0, message="Downloading update")
-        dest = Path(tempfile.gettempdir()) / f"{APP_NAME}-Setup.exe"
-        with _open(url, 30) as r, open(dest, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            done = 0
-            while chunk := r.read(1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                _state["progress"] = done / total if total else 0.0
-        _state.update(phase="installing", progress=1.0, message="Installing - CentriForge will restart")
+        dest = _download_verified(asset)
+        _state.update(phase="installing", progress=1.0, message="Checksum verified. Installing - CentriForge will restart")
         flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         subprocess.Popen([str(dest), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                          creationflags=flags, close_fds=True)
@@ -184,7 +226,7 @@ def apply_update():
     asset = _last_check.get("asset") or (check_update(True) and _last_check.get("asset"))
     if not asset:
         raise HTTPException(404, "No installer found in the latest release.")
-    threading.Thread(target=_download_and_install, args=(asset["browser_download_url"],), daemon=True).start()
+    threading.Thread(target=_download_and_install, args=(asset,), daemon=True).start()
     _state.update(phase="downloading", progress=0.0, message="Starting download")
     return _state
 

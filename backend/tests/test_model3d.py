@@ -85,12 +85,15 @@ def test_step_solids_valid_in_opencascade(runs, mt):
     parts = M.machine_parts(runs[mt][1]["geometry"])
     with tempfile.NamedTemporaryFile(suffix=".step", delete=False) as f:
         f.write(M.to_step(parts))
+    # 0.7.13 (audit CF-037): OCP 7.8 has only the static TopoDS.Solid_s; older bindings have TopoDS.Solid
+    to_solid = getattr(TopoDS, "Solid_s", None) or getattr(TopoDS, "Solid", None)
+    assert to_solid is not None, "this OCP binding has neither TopoDS.Solid_s nor TopoDS.Solid"
     rd = STEPControl_Reader()
     assert int(rd.ReadFile(f.name)) == 1
     rd.TransferRoots()
     ex, sol = TopExp_Explorer(rd.OneShape(), TopAbs_SOLID), []
     while ex.More():
-        sol.append(TopoDS.Solid(ex.Current()))
+        sol.append(to_solid(ex.Current()))
         ex.Next()
     assert len(sol) == len(parts)
     for s, p in zip(sol, parts):

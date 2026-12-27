@@ -3,6 +3,12 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.15 - 2026-12-28
+- **Local API protected**: the program's API answers its own window on this computer only. A web page of another site (or a site name pointed at this computer) can no longer read, change or delete projects; the development server on another local port still works. A server started on another address allows that address
+- **Verified updates**: one-click update downloads the installer to a new private folder and installs it only if its SHA-256 matches the release (GitHub's digest, or the checksum file now published with every release); a mismatch or a missing checksum installs nothing and says why
+- **Save as PDF tested before it is offered**: a browser counts only after it has printed a test page, so a broken browser install is skipped (the next one is tried) and the window offers Print instead of failing; the status lists the problem. The printout page loads nothing from other sites and runs no script
+- 3D export test works with current OpenCASCADE bindings
+
 ## 0.7.14 - 2026-12-27
 - **Impossible inputs rejected with a clear message**: an empty case list (was a crash), two design cases, repeated case names, a shaft section with negative length or a bore above its diameter, negative masses, an impeller count of 0, speeds out of order (minimum <= rated <= maximum continuous < trip) and negative or out-of-range acceptance criteria are refused, naming the field
 - **Misspelt fields reported**: input fields the program does not know are listed in the checklist (review) instead of being ignored silently, e.g. suction_pressure_bar for suction_pressure_bara

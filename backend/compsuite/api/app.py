@@ -38,7 +38,44 @@ from compsuite.thermo.components import COMPONENTS
 
 app = FastAPI(title=APP_NAME, version=__version__,
               description="Preliminary compressor engineering calculations. Not a certificate of compliance.")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# 0.7.13 (audit CF-014): the API answers this computer's own pages only. Cross-origin requests are allowed from a local
+# origin (the app window, the development server on another port), and every /api request must name a local host (a web
+# page of another site, or a site name that resolves to this computer - DNS rebinding - is refused). A server started on
+# another address adds it with COMPSUITE_ALLOWED_HOSTS (comma separated).
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1", "testserver"}
+_LOCAL_ORIGIN = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+
+
+def _allowed_hosts() -> set:
+    import os
+    extra = {h.strip().lower() for h in os.environ.get("COMPSUITE_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    return LOCAL_HOSTS | extra
+
+
+def _host_of(value: str) -> str:
+    v = value.split("//", 1)[-1].split("/", 1)[0].lower()
+    if v.startswith("["):
+        return v.split("]", 1)[0] + "]"
+    return v.rsplit(":", 1)[0] if v.count(":") == 1 else v
+
+
+app.add_middleware(CORSMiddleware, allow_origin_regex=_LOCAL_ORIGIN, allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def _local_only(request, call_next):
+    if request.url.path.startswith("/api"):
+        ok = _allowed_hosts()
+        host = _host_of(request.headers.get("host") or "")
+        origin = request.headers.get("origin")
+        bad = host not in ok
+        if origin is not None:
+            bad = bad or origin == "null" or _host_of(origin) not in ok
+        bad = bad or request.headers.get("sec-fetch-site") == "cross-site"
+        if bad:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=403, content={"detail": "CentriForge's API answers its own window on this computer only."})
+    return await call_next(request)
 
 
 @app.exception_handler(Exception)

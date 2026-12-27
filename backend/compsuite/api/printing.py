@@ -63,12 +63,49 @@ def _candidates() -> list[str]:
     return out
 
 
-def find_browser() -> Optional[str]:
-    """Path of a Chromium-based browser that can print to PDF, or None."""
+_PROBED: dict[str, tuple[float, bool, str]] = {}   # path -> (file mtime, works, reason)
+PROBE_TIMEOUT_S = 45.0
+
+
+def _probe(path: str) -> tuple[bool, str]:
+    """0.7.13 (audit CF-038): a browser counts only once it has really printed a small page to PDF (an executable file that
+    cannot start - a broken wrapper, a missing binary - does not). The result is kept until the file changes."""
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return False, "not found"
+    hit = _PROBED.get(path)
+    if hit and hit[0] == mt:
+        return hit[1], hit[2]
+    try:
+        html_to_pdf("data:text/html,%3Cp%3Eprobe%3C/p%3E", path, timeout=PROBE_TIMEOUT_S)
+        ok, why = True, ""
+    except HTTPException as exc:
+        ok, why = False, str(exc.detail)
+    except OSError as exc:
+        ok, why = False, str(exc)
+    _PROBED[path] = (mt, ok, why)
+    return ok, why
+
+
+def find_browser(probe: bool = True) -> Optional[str]:
+    """Path of a Chromium-based browser that prints to PDF, or None; with ``probe`` each candidate is tried for real and a
+    broken one is skipped for the next."""
     for c in _candidates():
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
-            return c
+            if not probe or _probe(c)[0]:
+                return c
     return None
+
+
+def browser_report() -> list[dict]:
+    """Every candidate found, whether it printed and why not (for the status and the diagnostics)."""
+    out = []
+    for c in dict.fromkeys(_candidates()):
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            ok, why = _probe(c)
+            out.append({"browser": Path(c).name, "path": c, "works": ok, "reason": why})
+    return out
 
 
 def html_to_pdf(url: str, browser: str, timeout: float = TIMEOUT_S) -> bytes:
@@ -103,7 +140,16 @@ class PdfRequest(BaseModel):
 @router.get("/status")
 def status():
     b = find_browser()
-    return JSONResponse({"pdf": b is not None, "browser": Path(b).name if b else None})
+    bad = [r for r in browser_report() if not r["works"]] if b is None else []
+    return JSONResponse({"pdf": b is not None, "browser": Path(b).name if b else None,
+                         "problems": [f"{r['browser']}: {r['reason']}" for r in bad],
+                         "fallback": None if b else "Use Print and choose a PDF printer (system dialog)"})
+
+
+# 0.7.13 (audit CF-039): the printout is our own static HTML: the headless browser may load this server's fonts and
+# images, nothing from another site, and runs no script.
+PRINT_CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline' data:; font-src 'self' data:; img-src 'self' data: blob:; "
+             "script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
 
 
 @router.get("/doc/{token}", include_in_schema=False)
@@ -112,7 +158,7 @@ def doc(token: str):
         item = _DOCS.get(token)
     if not item:
         raise HTTPException(404, "No such printout")
-    return HTMLResponse(item[1], headers={"Cache-Control": "no-store"})
+    return HTMLResponse(item[1], headers={"Cache-Control": "no-store", "Content-Security-Policy": PRINT_CSP})
 
 
 @router.post("/pdf")
@@ -133,7 +179,16 @@ def pdf(req: PdfRequest, request: Request):
     if host in ("localhost", "0.0.0.0", "::"):
         base = base.replace(host, "127.0.0.1", 1)
     try:
-        data = html_to_pdf(f"{base}/api/print/doc/{token}", browser)
+        try:
+            data = html_to_pdf(f"{base}/api/print/doc/{token}", browser)
+        except HTTPException as exc:
+            if exc.status_code != 500:
+                raise
+            _PROBED[browser] = (os.path.getmtime(browser) if os.path.exists(browser) else 0.0, False, str(exc.detail))
+            nxt = find_browser()          # that browser failed for real: try the next one once
+            if not nxt:
+                raise HTTPException(501, f"Save as PDF failed ({exc.detail}). Use Print and choose a PDF printer.") from exc
+            data = html_to_pdf(f"{base}/api/print/doc/{token}", nxt)
     finally:
         with _LOCK:
             _DOCS.pop(token, None)
