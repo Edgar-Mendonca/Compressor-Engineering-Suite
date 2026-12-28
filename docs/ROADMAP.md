@@ -45,4 +45,4 @@ Legend: **Done** = implemented and tested in this repository ·
    h2iCompressor) and add vendor-curve import.
 3. Add bulk-flow seal coefficients and run Level II stability.
 4. Add a THD bearing model or import vendor bearing coefficients per speed.
-5. ~~Choose a project licence~~ Done: proprietary, all rights reserved (LICENSE).
+5. ~~Choose a project licence~~ Done: MIT (LICENSE).

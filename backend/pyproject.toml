@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "compsuite"
 version = "0.7.16"
 description = "CentriForge: integrated compressor engineering, design, simulation and selection suite (preliminary engineering)."
-license = {text = "Proprietary - all rights reserved"}
+license = {text = "MIT"}
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

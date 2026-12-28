@@ -35,9 +35,9 @@ redistributed. Entries marked *confirm* are ones we have not verified.
 * GPL solvers (CalculiX, Code_Aster) are invoked as separate executables via
   text input decks; the suite does not link them. Keep it that way unless the
   project licence is chosen to be GPL-compatible.
-* The suite itself is proprietary, all rights reserved (see `LICENSE`); the
-  components it bundles are listed in `THIRD_PARTY_NOTICES.md`. Every bundled
-  licence above allows use in a closed-source program. Do not link GPL code.
+* The suite itself is MIT licensed (see `LICENSE`); the components it bundles
+  are listed in `THIRD_PARTY_NOTICES.md`, all compatible with MIT. Do not link
+  GPL code (it would change the terms of the whole program).
 * Material data in `compsuite/data/materials.json` are typical handbook values
   entered for preliminary design. Standards bodies' data (ASME, ASTM, API) are
   copyrighted; only reference them, and keep project-specific limits in the

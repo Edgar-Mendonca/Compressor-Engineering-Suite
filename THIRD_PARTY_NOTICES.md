@@ -1,10 +1,10 @@
 # Third-party notices
 
-CentriForge itself is proprietary (see [LICENSE](LICENSE)). It uses the open-source
+CentriForge itself is under the MIT licence (see [LICENSE](LICENSE)). It uses the open-source
 components below, each under its own licence; their copyright notices and licence texts
 are included in the installed program next to each component (Python packages: their
-`*.dist-info` folder; web libraries: the built page's licence comments). These licences
-allow use in a closed-source program.
+`*.dist-info` folder; web libraries: the built page's licence comments). All of them are
+compatible with distributing CentriForge under MIT.
 
 ## Desktop application (bundled in the Windows installer)
 
@@ -29,7 +29,7 @@ allow use in a closed-source program.
 | Shapely (and GEOS) | Drawing geometry | BSD-3-Clause (GEOS: LGPL-2.1, dynamically linked) |
 | CoolProp | Reference gas properties | MIT |
 | pywebview | Desktop window | BSD-3-Clause |
-| PyInstaller bootloader | Program packaging | GPL-2.0 with the bootloader exception (allows closed-source programs) |
+| PyInstaller bootloader | Program packaging | GPL-2.0 with the bootloader exception (does not extend to the packaged program) |
 | React, React DOM | Window (module pages) | MIT |
 | SolidJS | Window shell | MIT |
 | three.js | 3D views | MIT |

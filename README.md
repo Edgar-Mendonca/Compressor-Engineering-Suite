@@ -11,7 +11,7 @@
   <a href="https://edgar-mendonca.github.io/Compressor-Engineering-Suite/"><img src="https://img.shields.io/badge/3D%20explorer-open-0b5cad" alt="3D compressor explorer"></a>
 </p>
 
-**CentriForge** is a compressor engineering suite, a Windows desktop app (or browser app) for the
+**CentriForge** is a free, open-source (MIT) compressor engineering suite, a Windows desktop app (or browser app) for the
 preliminary design, selection, simulation and technical evaluation of industrial centrifugal compressors. Every module works on one shared
 engineering model, so a change to the gas, an operating case, the shaft or a bearing propagates through
 thermodynamics, aerodynamics, mechanics, rotordynamics and verification in a single run.
@@ -362,8 +362,9 @@ independent code, and should record their assumptions in the result trace.
 
 ## Licence
 
-Copyright (c) 2026 Edgar Mendonca. **All rights reserved.** CentriForge is proprietary software: the source is
-visible here, but copying, modifying, distributing or reusing it needs written permission. See [LICENSE](LICENSE).
+Copyright (c) 2026 Edgar Mendonca. CentriForge is free and open source under the **MIT licence**: anyone may use,
+copy, modify and share it, keeping the copyright notice. It comes without warranty; its results are preliminary
+engineering estimates, not a certificate of compliance, and need review by a qualified engineer. See [LICENSE](LICENSE).
 
 The open-source components it uses stay under their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 and [docs/LIBRARY_EVALUATION.md](docs/LIBRARY_EVALUATION.md).

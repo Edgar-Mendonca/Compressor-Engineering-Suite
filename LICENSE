@@ -1,22 +1,21 @@
-CentriForge - compressor engineering suite
-Copyright (c) 2026 Edgar Mendonca. All rights reserved.
+MIT License
 
-This software, its source code, documentation, data files, drawings, models and the
-CentriForge explorer web page are the property of the copyright holder.
+Copyright (c) 2026 Edgar Mendonca
 
-No permission is granted to copy, modify, merge, publish, distribute, sublicense or
-sell this software or any part of it, or to use it to build another product, without
-the prior written permission of the copyright holder. Viewing the source code where it
-is published does not grant any of these rights.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-The software includes third-party components that remain under their own licences;
-see THIRD_PARTY_NOTICES.md. Nothing in this notice limits the rights those licences
-give for those components.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
-INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NON-INFRINGEMENT. ITS RESULTS ARE PRELIMINARY ENGINEERING
-ESTIMATES, NOT A CERTIFICATE OF COMPLIANCE WITH ANY STANDARD; DESIGN AND
-SAFETY-CRITICAL DECISIONS REQUIRE REVIEW BY A QUALIFIED ENGINEER. IN NO EVENT SHALL
-THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
