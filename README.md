@@ -11,7 +11,7 @@
   <a href="https://edgar-mendonca.github.io/Compressor-Engineering-Suite/"><img src="https://img.shields.io/badge/3D%20explorer-open-0b5cad" alt="3D compressor explorer"></a>
 </p>
 
-**CentriForge** is an open-source compressor engineering suite, a Windows desktop app (or browser app) for the
+**CentriForge** is a compressor engineering suite, a Windows desktop app (or browser app) for the
 preliminary design, selection, simulation and technical evaluation of industrial centrifugal compressors. Every module works on one shared
 engineering model, so a change to the gas, an operating case, the shaft or a bearing propagates through
 thermodynamics, aerodynamics, mechanics, rotordynamics and verification in a single run.
@@ -294,7 +294,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 
 - [Architecture](docs/ARCHITECTURE.md): data model, workflow, numerical methods, how to extend
 - [Validation](docs/VALIDATION.md): reference cases and tolerances
-- [Library evaluation](docs/LIBRARY_EVALUATION.md): the open-source projects considered, how each is used, licence notes
+- [Library evaluation](docs/LIBRARY_EVALUATION.md): the open-source libraries considered, how each is used, licence notes
 - [Status and roadmap](docs/ROADMAP.md): what is implemented against the original proposal, and what is next
 
 ## Release plan
@@ -361,5 +361,8 @@ independent code, and should record their assumptions in the result trace.
 
 ## Licence
 
-No licence has been chosen yet, so the default copyright rules apply until one is added. See
-[docs/LIBRARY_EVALUATION.md](docs/LIBRARY_EVALUATION.md) for the licences of the libraries the suite uses.
+Copyright (c) 2026 Edgar Mendonca. **All rights reserved.** CentriForge is proprietary software: the source is
+visible here, but copying, modifying, distributing or reusing it needs written permission. See [LICENSE](LICENSE).
+
+The open-source components it uses stay under their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+and [docs/LIBRARY_EVALUATION.md](docs/LIBRARY_EVALUATION.md).

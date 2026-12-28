@@ -1,0 +1,22 @@
+CentriForge - compressor engineering suite
+Copyright (c) 2026 Edgar Mendonca. All rights reserved.
+
+This software, its source code, documentation, data files, drawings, models and the
+CentriForge explorer web page are the property of the copyright holder.
+
+No permission is granted to copy, modify, merge, publish, distribute, sublicense or
+sell this software or any part of it, or to use it to build another product, without
+the prior written permission of the copyright holder. Viewing the source code where it
+is published does not grant any of these rights.
+
+The software includes third-party components that remain under their own licences;
+see THIRD_PARTY_NOTICES.md. Nothing in this notice limits the rights those licences
+give for those components.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NON-INFRINGEMENT. ITS RESULTS ARE PRELIMINARY ENGINEERING
+ESTIMATES, NOT A CERTIFICATE OF COMPLIANCE WITH ANY STANDARD; DESIGN AND
+SAFETY-CRITICAL DECISIONS REQUIRE REVIEW BY A QUALIFIED ENGINEER. IN NO EVENT SHALL
+THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.

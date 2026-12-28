@@ -18,11 +18,11 @@ redistributed. Entries marked *confirm* are ones we have not verified.
 | 2 | Cantera | Transport properties, reacting mixtures | Not integrated. Candidate for transport properties (viscosity, conductivity) to replace the Lee–Gonzalez–Eakin correlation | BSD-3-Clause |
 | 3 | fluids (Caleb Bell) | Piping, friction, valves, meters | **Adapter**: when installed, the Colebrook friction factor is cross-checked (`piping/flow.py`). Built-in implementations of Colebrook, IEC 60534 and ISO 5167 are used otherwise | MIT |
 | 4 | ccp | Centrifugal compressor performance (test evaluation, curve conversion) | Not integrated (installed as a ROSS dependency). Intended for ASME PTC 10 test evaluation and vendor-curve conversion between conditions | Apache-2.0 (package metadata, `ccp-performance` 0.4.1) |
-| 5 | SINTEF h2iCompressor | Preliminary design / off-design of centrifugal stages | Not integrated. Candidate to replace the generic stage curves (`aero/stage.py`) with a mean-line model | *confirm* |
+| 5 | h2iCompressor | Preliminary design / off-design of centrifugal stages | Not integrated. Candidate to replace the generic stage curves (`aero/stage.py`) with a mean-line model | *confirm* |
 | 6 | OpenMDAO pyCycle | Thermodynamic cycles, compressor maps | Not integrated. Relevant for driver (gas turbine) cycle coupling | Apache-2.0 |
 | 7 | TurboFlow | Mean-line turbomachinery models | Not integrated. Candidate mean-line engine (see 5) | *confirm* |
 | 8 | ROSS | Lateral rotordynamics | **Adapter** `rotordynamics/ross_adapter.py` converts the suite rotor model to ROSS element by element; used in tests as an independent cross-check (frequencies within 0.1 %, log dec within 0.002) | Apache-2.0 (package metadata, `ross-rotordynamics` 3.0.0) |
-| 9 | openTorsion (Aalto) | Torsional vibration | Not integrated. Built-in lumped model covers the standard train; openTorsion is the path for branched trains and electrical coupling | *confirm* |
+| 9 | openTorsion | Torsional vibration | Not integrated. Built-in lumped model covers the standard train; openTorsion is the path for branched trains and electrical coupling | *confirm* |
 | 10 | CalculiX | Structural FE | **Integrated as external solver**: beam (frequency) and axisymmetric (centrifugal stress) input decks are exported and can be run with `ccx`; the beam deck is used in tests to cross-check the rotor FE (agreement < 1 %) | GPL-2.0 (external executable; not linked) |
 | 11 | Code_Aster | Advanced structural FE | Not integrated. Same deck-export pattern as CalculiX is the intended route | GPL-3.0 (external executable) |
 | 12 | CadQuery | Parametric CAD | **Integrated (optional)**: STEP export of the rotor (`cad/geometry.py`). STL export works without it | Apache-2.0 |
@@ -35,9 +35,9 @@ redistributed. Entries marked *confirm* are ones we have not verified.
 * GPL solvers (CalculiX, Code_Aster) are invoked as separate executables via
   text input decks; the suite does not link them. Keep it that way unless the
   project licence is chosen to be GPL-compatible.
-* The suite itself has no licence file yet. Choosing one (for example
-  Apache-2.0 or MIT for broad reuse, or GPL-3.0 if GPL code is to be linked)
-  is a project decision that should be made before the first public release.
+* The suite itself is proprietary, all rights reserved (see `LICENSE`); the
+  components it bundles are listed in `THIRD_PARTY_NOTICES.md`. Every bundled
+  licence above allows use in a closed-source program. Do not link GPL code.
 * Material data in `compsuite/data/materials.json` are typical handbook values
   entered for preliminary design. Standards bodies' data (ASME, ASTM, API) are
   copyrighted; only reference them, and keep project-specific limits in the
