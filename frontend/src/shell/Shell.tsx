@@ -46,7 +46,7 @@ const StatusBar = () => {
   return (
     <footer class="sbar" data-testid="statusbar">
       <Show when={S().running} fallback={<span>Ready</span>}>
-        <span class="runp">Running… {Math.max(0, Math.round((now() - S().started) / 1000))} s<button class="fb sm" onClick={cancel}>Cancel</button></span></Show>
+        <span class="runp">Running… {Math.max(0, Math.round((now() - S().started) / 1000))} s{S().stage ? ` · ${S().stage}` : ""}<button class="fb sm" onClick={cancel}>Cancel</button></span></Show>
       <Show when={S().project}>
         <span class="sep" /><span>{machineWord(S().project)} · {casings() || 1} casing{casings() > 1 ? "s" : ""} · {D.names().length} case{D.names().length === 1 ? "" : "s"}</span>
         <span class="sep" />

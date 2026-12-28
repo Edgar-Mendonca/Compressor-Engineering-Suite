@@ -4,9 +4,11 @@
 import { api, type Json } from "./api";
 import { bridge, onToast, openProject, saveProject } from "./files";
 
-/** The case book as far as it changes the results: only in bundle analysis, without the case picked and the machine decision. */
+/** The case book as far as it changes the results: in bundle analysis without the case picked and the machine decision;
+ * otherwise only its pseudo-component definitions (case gases may use them). Mirrors core.trace.result_inputs on the server,
+ * which decides (0.7.16, audit CF-023): this local key only answers until the server's hash arrives. */
 const bookRunKey = (b: Json) => (b?.bundle_analysis ? { ...b, active_case: undefined, source: undefined,
-  bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) } : undefined);
+  bundles: (b.bundles ?? []).map((x: Json) => ({ ...x, machine_fixed: undefined, fixed_inputs: undefined })) } : { pseudo: b?.pseudo ?? [] });
 /** Project inputs that change results (report labels such as test tags and document data excluded). */
 export const runKey = (p: Json) => JSON.stringify(p ? { ...p, test_tags: undefined, test_doc: undefined, dynamics: undefined, drawings: undefined, report: undefined, case_book: bookRunKey(p.case_book), datasheet: undefined } : p);
 
@@ -15,6 +17,8 @@ export type ToastItem = { id: number; text: string; path?: string; error?: boole
 export type Recovered = { session: string; doc: string; name: string; path: string | null; saved: number; project: Json };
 export type State = {
   schema: Json; project: Json; results: Json; ranWith: string; running: boolean; started: number; error: string;
+  /** Stage of the running analysis, as the server reports it (0.7.16). */
+  stage: string;
   /** The view in the window (a view id of shell/views.ts). */
   page: string;
   /** File page (backstage) section, or null when the window shows the views. */
@@ -30,7 +34,7 @@ export type State = {
   theme: string; size: string; zoom: number; autosave: boolean;
 };
 /** The fields of State that belong to one document (tab); the rest belong to the window. */
-const DOC_KEYS = ["project", "results", "ranWith", "running", "started", "error", "page", "savedId", "casing", "caseIdx", "filePath", "dirty", "undo", "redo"] as const;
+const DOC_KEYS = ["project", "results", "ranWith", "running", "started", "stage", "error", "page", "savedId", "casing", "caseIdx", "filePath", "dirty", "undo", "redo"] as const;
 type DocFields = Pick<State, (typeof DOC_KEYS)[number]>;
 export type Doc = DocFields & { id: string };
 
@@ -44,7 +48,7 @@ export const ls = {
 
 let docN = 0;
 const newId = () => `d${Date.now().toString(36)}${(docN++).toString(36)}`;
-const blank = (): DocFields => ({ project: null, results: null, ranWith: "", running: false, started: 0, error: "", page: "dashboard", savedId: null,
+const blank = (): DocFields => ({ project: null, results: null, ranWith: "", running: false, started: 0, stage: "", error: "", page: "dashboard", savedId: null,
   casing: 0, caseIdx: 0, filePath: null, dirty: false, undo: [], redo: [] });
 const first = newId();
 
@@ -63,12 +67,35 @@ export const store = {
 };
 
 // ---- derived values (cached on the objects they come from)
-let staleMemo: [Json, Json, string, boolean] = [undefined, undefined, "", false];
-/** The inputs changed since the results were computed. */
+let staleMemo: [Json, Json, string, string | undefined, boolean] = [undefined, undefined, "", undefined, false];
+/** The server's input hash of a project object (0.7.16, audit CF-023): the one definition of "inputs changed". */
+const serverHash = new WeakMap<object, string>();
+/** The inputs changed since the results were computed: the server's hash of the project against the hash the results carry;
+ * until that answer arrives (or for results without a hash) the local key decides. */
 export const isStale = (s: State = state) => {
-  const [p, r, w] = staleMemo;
-  if (p !== s.project || r !== s.results || w !== s.ranWith) staleMemo = [s.project, s.results, s.ranWith, !!s.results && runKey(s.project) !== s.ranWith];
-  return staleMemo[3];
+  const [p, r, w, h0] = staleMemo;
+  const h = s.project && typeof s.project === "object" ? serverHash.get(s.project) : undefined;
+  if (p !== s.project || r !== s.results || w !== s.ranWith || h0 !== h) {
+    const local = !!s.results && runKey(s.project) !== s.ranWith;
+    const byServer = s.results?.input_hash && h ? h !== s.results.input_hash : undefined;
+    staleMemo = [s.project, s.results, s.ranWith, h, !!s.results && (byServer ?? local)];
+  }
+  return staleMemo[4];
+};
+let hashT = 0;
+let hashFor: Json = null;
+/** Ask the server for the project's input hash once edits pause (only while there are results to compare with). */
+const checkHash = () => {
+  const p = state.project;
+  if (!p || typeof p !== "object" || !state.results?.input_hash || serverHash.has(p) || hashFor === p) return;
+  hashFor = p;
+  window.clearTimeout(hashT);
+  hashT = window.setTimeout(async () => {
+    try {
+      const r = await api.inputsHash(p);
+      if (r?.hash) { serverHash.set(p, r.hash); if (state.project === p) store.set({}); }
+    } catch { /* invalid project or no server: the local key keeps deciding */ } finally { if (hashFor === p) hashFor = null; }
+  }, 400);
 };
 export const caseNames = (s: State = state): string[] =>
   (s.results?.operating_points ?? s.project?.cases ?? []).map((x: Json, i: number) => x.case ?? x.name ?? `Case ${i + 1}`);
@@ -118,6 +145,7 @@ export const newDoc = () => {
 export const closeDoc = (id: string) => {
   aborts.get(id)?.abort();
   aborts.delete(id);
+  stopJob(id);
   const docs = docList(), i = docs.findIndex((d) => d.id === id);
   if (i < 0) return;
   if (docs.length === 1) { const nid = newId(); store.set({ ...blank(), docs: [{ id: nid, ...blank() }], active: nid, backstage: "home", tour: null }); }
@@ -164,22 +192,33 @@ export const redo = () => {
 
 /** Runs of each document (a run keeps going and lands in its own tab when another tab is shown). */
 const aborts = new Map<string, AbortController>();
+/** Server job of each document's run (0.7.16, audit CF-019): Cancel, or a newer run, stops the server's calculation too. */
+const jobs = new Map<string, string>();
+const stopJob = (doc: string) => { const j = jobs.get(doc); jobs.delete(doc); if (j) api.runCancel(j).catch(() => undefined); };
 export async function run(p: Json, level: "full" | "fast" = "full") {
   const doc = state.active;
   aborts.get(doc)?.abort();
+  stopJob(doc);
   const ac = new AbortController();
+  const job = `${doc}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   aborts.set(doc, ac);
-  store.set({ running: true, started: Date.now(), error: "" });
+  jobs.set(doc, job);
+  store.set({ running: true, started: Date.now(), stage: "Starting", error: "" });
+  const poll = setInterval(async () => {
+    try { const s = await api.runStatus(job); if (jobs.get(doc) === job && s?.stage) patchDoc(doc, { stage: s.stage }); } catch { /* the next poll tries again */ }
+  }, 1000);
   try {
-    const r = await api.run(p, level, ac.signal);
+    const r = await api.run(p, level, ac.signal, job);
     patchDoc(doc, { results: r, ranWith: runKey(p), casing: 0 });
   } catch (e) {
     if (!ac.signal.aborted) patchDoc(doc, { error: (e as Error).message });
   } finally {
-    if (aborts.get(doc) === ac) { aborts.delete(doc); patchDoc(doc, { running: false }); }
+    clearInterval(poll);
+    if (jobs.get(doc) === job) jobs.delete(doc);
+    if (aborts.get(doc) === ac) { aborts.delete(doc); patchDoc(doc, { running: false, stage: "" }); }
   }
 }
-export const cancel = () => { aborts.get(state.active)?.abort(); aborts.delete(state.active); store.set({ running: false }); };
+export const cancel = () => { aborts.get(state.active)?.abort(); aborts.delete(state.active); stopJob(state.active); store.set({ running: false, stage: "" }); };
 
 /** Open a project in the window (the defaults fill what it leaves out): in the active tab when it is empty, else in a new tab. */
 export async function start(p: Json, id: number | null = null, page = "project", extra: Partial<DocFields> = {}) {
@@ -283,6 +322,7 @@ export function init() {
   addEventListener("pagehide", () => navigator.sendBeacon?.(`/api/recovery/${SESSION}/clear`));
   fetch(`/api/recovery?session=${SESSION}`).then((r) => r.json()).then((d) => { if (d.items?.length) store.set({ recovery: d.items }); }).catch(() => undefined);
   store.subscribe(setWindowTitle);
+  store.subscribe(checkHash);
   // Autosave every 2 minutes (recovered from File › Home after a crash).
   setInterval(() => {
     if (!state.project || !state.autosave) return;

@@ -45,13 +45,32 @@ def jsonable(obj: Any) -> Any:
     return obj
 
 
-REPORT_ONLY = ("test_tags", "test_doc", "dynamics", "drawings", "report")   # project fields that only label reports; they do not change results
+REPORT_ONLY = ("test_tags", "test_doc", "dynamics", "drawings", "report", "datasheet")   # project fields that only label reports or
+# fill the datasheet page; they do not change the results of a run
+
+
+def result_inputs(data: dict) -> dict:
+    """0.7.16 (audit CF-023): the one definition of the project inputs a run's results depend on. The window's "inputs
+    changed" marker uses the hash of this (POST /api/inputs/hash), the run cache and every result carry it, so all agree.
+    The case book counts in bundle analysis (without the case picked, the imported-file note and the machine-fixed
+    decision); outside it only its pseudo-component definitions reach the results (case gases may use them)."""
+    out = {k: v for k, v in data.items() if k not in REPORT_ONLY}
+    book = out.get("case_book")
+    if isinstance(book, dict):
+        if book.get("bundle_analysis"):
+            book = {k: v for k, v in book.items() if k not in ("active_case", "source")}
+            book["bundles"] = [{k: v for k, v in b.items() if k not in ("machine_fixed", "fixed_inputs")} if isinstance(b, dict) else b
+                               for b in book.get("bundles") or []]
+        else:
+            book = {"pseudo": book.get("pseudo") or []}
+        out["case_book"] = book
+    return out
 
 
 def input_hash(inputs: Any) -> str:
     data = jsonable(inputs)
     if isinstance(data, dict):
-        data = {k: v for k, v in data.items() if k not in REPORT_ONLY}
+        data = result_inputs(data)
     payload = json.dumps(data, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 

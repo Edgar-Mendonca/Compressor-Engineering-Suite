@@ -306,11 +306,52 @@ def thermo_chart(req: ChartRequest):
 class RunRequest(BaseModel):
     project: Project
     level: Literal["full", "fast"] = "full"
+    job_id: Optional[str] = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$",
+                                  description="0.7.16: a run id chosen by the window, for cancel and progress")
+
+
+class JobRequest(BaseModel):
+    job_id: str = Field(max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
+
+
+class HashRequest(BaseModel):
+    project: Project
+
+
+@app.post("/api/inputs/hash")
+def inputs_hash(req: HashRequest):
+    """0.7.16 (audit CF-023): the input hash a run of this project would carry; the window compares it with its results'
+    input_hash to mark them out of date (one definition, core.trace.result_inputs)."""
+    return {"hash": input_hash(req.project)}
+
+
+@app.post("/api/run/cancel")
+def run_cancel(req: JobRequest):
+    """0.7.16 (audit CF-019): stop a run at its next checkpoint (between steps), releasing the CPU."""
+    from compsuite.core import jobs
+    return jobs.cancel(req.job_id)
+
+
+@app.get("/api/run/status/{job_id}")
+def run_status(job_id: str):
+    """Stage and elapsed time of a run (running, done, cancelled, failed)."""
+    from compsuite.core import jobs
+    return jobs.status(job_id)
 
 
 @app.post("/api/run")
 def run(req: RunRequest):
-    res = _run_cached(req.project, req.level)
+    from compsuite.core import jobs
+    token, state = (jobs.start(req.job_id), "failed") if req.job_id else (None, "")
+    try:
+        res = _run_cached(req.project, req.level)
+        state = "done"
+    except jobs.Cancelled as exc:
+        state = "cancelled"
+        raise HTTPException(409, str(exc)) from exc
+    finally:
+        if token is not None:
+            jobs.finish(req.job_id, token, state)
     out = jsonable(res)
     # 0.7.13 (audit CF-012): the cache key ignores fields the model does not know, so this request's own list is applied here
     from compsuite.standards.checklist import unknown_field_items

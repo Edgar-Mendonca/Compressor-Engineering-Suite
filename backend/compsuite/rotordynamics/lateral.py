@@ -253,7 +253,9 @@ def lateral_analysis(model: fe.RotorModel, rotor: dict, sizing: dict, project, w
     from compsuite.rotordynamics.supports import support_params
     sup_p = support_params(project.bearings, rotor["journal_diameter_m"], rotor.get("journal_length_m") or 0.4 * rotor["journal_diameter_m"])
     rec.assumptions.append(sup_p["text"])
+    from compsuite.core.jobs import checkpoint
     for bc in bearing_cases or [None]:
+        checkpoint(f"Lateral analysis - {(bc or {}).get('label', 'nominal bearing case')}")
         mc = _case_model(model, rotor, bc, project.bearings, seal_sup)
         case = bc or {"key": "nominal", "label": "Nominal clearance / nominal oil inlet temperature",
                       "oil_inlet_c": project.bearings.oil_supply_temperature_c}

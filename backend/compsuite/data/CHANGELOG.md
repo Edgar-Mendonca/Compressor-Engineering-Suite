@@ -3,6 +3,12 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.16 - 2026-12-28
+- **Cancel stops the calculation**: Cancel (and starting a new run, or closing the tab) now stops the analysis on the server within moments, between its steps, instead of letting it run to the end in the background; a cancelled run is never cached or shown
+- **Progress while running**: the status bar shows the step the analysis is on (e.g. "Lateral analysis - max clearance") next to the elapsed time
+- **"Inputs changed" is exact**: the server now decides which inputs the results depend on, and the window compares its hash with the results' own; the case book's pseudo-component definitions count (they reach the case gases), report labels and the datasheet page do not
+- Licence: proprietary, all rights reserved (LICENSE); third-party notices installed with the program
+
 ## 0.7.15 - 2026-12-28
 - **Local API protected**: the program's API answers its own window on this computer only. A web page of another site (or a site name pointed at this computer) can no longer read, change or delete projects; the development server on another local port still works. A server started on another address allows that address
 - **Verified updates**: one-click update downloads the installer to a new private folder and installs it only if its SHA-256 matches the release (GitHub's digest, or the checksum file now published with every release); a mismatch or a missing checksum installs nothing and says why

@@ -44,6 +44,7 @@ from compsuite.structural.disk import impeller_stress
 from compsuite.structural.impeller_fea import impeller_fea
 from compsuite.mechanical.thrust import thrust_analysis
 from compsuite.thermo.backends import make_gas
+from compsuite.core.jobs import checkpoint
 from compsuite.torsional.train import build_train, torsional_analysis
 
 
@@ -120,6 +121,7 @@ def bearing_oil(casings: list[dict]) -> list[dict]:
 
 def run_project(project, level: str = "full") -> dict:
     t0 = time.time()
+    checkpoint("Gas properties")
     res: dict = {"project": project.name, "revision": project.revision, "software_version": __version__,
                  "input_hash": input_hash(project), "level": level}
     # Every case runs with its own gas (case.gas, else the project gas); the design case's gas sizes the machine and is the one
@@ -128,6 +130,7 @@ def run_project(project, level: str = "full") -> dict:
     gas = case_gas(project, project.design_case())
     res["gas"] = _gas_summary(gas, project)
 
+    checkpoint("Selection and stage design")
     # Step 4: selection and stage design on the design case. With a case book in bundle mode the machine is the whole bundle
     # (every section on one shaft); the operating points and the map are those of the selected section on that machine.
     book = project.case_book
@@ -139,6 +142,7 @@ def run_project(project, level: str = "full") -> dict:
     else:
         sizing = size_compressor(gas, project)
     res["sizing"] = full or sizing
+    checkpoint("Operating cases")
     # Step 3: every operating case on the real-gas model; efficiency from the map when not given. Left of the anti-surge control
     # line a case runs on the line with the excess recycled (power includes the recycle).
     ctl = [(project.design_basis.surge_control_margin, None)] * len(project.cases)
@@ -242,6 +246,7 @@ def run_project(project, level: str = "full") -> dict:
     db = project.design_basis
     simple = project.geometry.machine_type == "between_bearing"
     for ci, idxs in enumerate(sizing["casings"]):
+        checkpoint(f"Rotor, bearings and rotordynamics - casing {ci + 1}")
         stages = [sizing["stages"][i] for i in idxs]
         power_w = sum(s["power_kw"] for s in stages) * 1e3 * (1 + db.mechanical_loss_fraction)
         sub = dict(sizing, stages=stages)
@@ -280,6 +285,7 @@ def run_project(project, level: str = "full") -> dict:
     design_idx = next((i for i, c in enumerate(project.cases) if c.is_design), 0)
     res["piping"] = piping_analysis(gas, cases[design_idx], res["performance_map"], project)
 
+    checkpoint("Machine geometry")
     # Step 13: machine geometry (stator, casing, nozzles) for the drawings and the 3D model.
     from compsuite.geometry import machine_geometry
     res["geometry"] = machine_geometry(project, res)
@@ -294,12 +300,14 @@ def run_project(project, level: str = "full") -> dict:
         casings = res["casings"]
         _bundle_checks(res, project, full, casings)
     else:
+        checkpoint("Torsional analysis")
         # Step 10: torsional train (driver + first casing).
         train = build_train(project, casings[0]["rotor"], sizing, shaft_mat)
         res["torsional"] = torsional_analysis(project, train, sizing, shaft_mat)
         if len(casings) > 1:
             res["torsional"]["trace"].warn("Multi-casing train: torsional model includes the driver and casing 1 only")
 
+    checkpoint("Lube oil and auxiliaries")
     # Step 12: auxiliaries.
     cas0 = casings[0]
     # Per-bearing oil interface for the lube system (0.7.10): every journal and thrust bearing with loss_kw, oil_flow_lpm, oil_out_c.
@@ -314,11 +322,13 @@ def run_project(project, level: str = "full") -> dict:
 
     # Step 13b: CFD-lite of every impeller (full level only) for the checklist and the dashboard.
     if level == "full":
+        checkpoint("CFD-lite of every impeller")
         from compsuite.aero.cfdlite import project_screen
         t_cfd = time.time()
         res["cfdlite"] = project_screen(res, gas, project.geometry.diffuser_wall_roughness_um * 1e-6)
         res["cfdlite_elapsed_s"] = time.time() - t_cfd
 
+    checkpoint("Pressure design and sour service")
     # Step 13c: casing pressure / temperature / MDMT and sour-service checks over every case and section (0.7.5).
     from compsuite.materials.service import sour_service
     from compsuite.mechanical.pressure import pressure_design
@@ -333,6 +343,7 @@ def run_project(project, level: str = "full") -> dict:
     res["pressure_design"] = pressure_design(project, res, p_rows, sop, con)
     res["sour_service"] = sour_service(project, p_rows, sop, con, res["material_assessment"])
 
+    checkpoint("Verification")
     # Step 14: verification.
     res["checklist"] = build_checklist(project, res)
     res["summary"] = summary(res)

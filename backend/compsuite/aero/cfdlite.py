@@ -513,6 +513,8 @@ def project_screen(res: dict, gas_model=None, ks_m: float | None = None) -> list
             by_sec.setdefault(stages[imp["index"]].get("section", 0), []).append(imp["index"])
         studied = {v[0] for v in by_sec.values()} | {v[-1] for v in by_sec.values()}
         for imp in imps:
+            from compsuite.core.jobs import checkpoint
+            checkpoint(f"CFD-lite - {tag} impeller {imp['index'] + 1}")
             t0 = time.perf_counter()
             o = analyse(imp, stages[imp["index"]], case["suction"], gas_model=gas_model, ks_m=ks_m,
                         grid_convergence=imp["index"] in studied, n_lines=0)
