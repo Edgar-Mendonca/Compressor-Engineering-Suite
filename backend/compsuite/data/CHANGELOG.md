@@ -3,6 +3,9 @@
 Release notes shown on the launcher. Newest first. Releases are published
 from version tags (vX.Y.Z) with a Windows installer attached.
 
+## 0.7.17 - 2026-12-28
+- **MIT licence**: CentriForge is free and open source under the MIT licence; the installed LICENSE.txt carries the MIT text (0.7.16 still had the earlier all-rights-reserved notice)
+
 ## 0.7.16 - 2026-12-28
 - **Cancel stops the calculation**: Cancel (and starting a new run, or closing the tab) now stops the analysis on the server within moments, between its steps, instead of letting it run to the end in the background; a cancelled run is never cached or shown
 - **Progress while running**: the status bar shows the step the analysis is on (e.g. "Lateral analysis - max clearance") next to the elapsed time

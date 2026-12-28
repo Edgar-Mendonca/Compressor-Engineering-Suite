@@ -337,6 +337,7 @@ packaging/          desktop app bundle (PyInstaller), Windows installer (Inno Se
 | **0.7.14** ✅ | Input checks and honest labels | Impossible inputs rejected, misspelt fields reported, ranges in the forms, fast runs marked incomplete, one API 617 edition |
 | **0.7.15** ✅ | Security | Local API answers its own window only, verified (SHA-256) updates, PDF printer tested before use |
 | **0.7.16** ✅ | Cancel and up-to-date marker | Cancel stops the server's calculation, progress shown while running, one definition of "inputs changed" |
+| **0.7.17** ✅ | MIT licence | Free and open source under the MIT licence |
 | 0.8.0 | Reciprocating compressors | API 618 cylinders, valves, rod load, packing, pulsation |
 | 0.9.0 / 1.0.0 | Screw and PD types; plant level | API 619, foundations, packaging, life-cycle cost |
 
